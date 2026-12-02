@@ -9,6 +9,7 @@ import { HoldingsProvider, HoldingToggles } from "@/components/holding-toggles";
 import { AddToCollection } from "@/components/add-to-collection";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
+import { CharsiListings } from "@/components/charsi-listings";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { PrintingPicker } from "@/components/printing-picker";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
@@ -257,6 +258,7 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
                 hideDetailsLink
               />
             </section>
+            <CharsiListings cardId={card.id} printSlug={activeKey ? printingSlug(activeKey) : null} />
             {card.attacks.length > 0 ? (
               <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Attacks</h3>

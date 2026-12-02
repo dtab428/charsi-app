@@ -1,0 +1,78 @@
+import { getCatalog } from "@/lib/catalog";
+import { listCollection } from "@/lib/collection-store";
+import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
+import { asNotes, asPriceCents, asQuantity, listingUrl } from "@/lib/marketplace";
+import { createListing, listListings } from "@/lib/marketplace-store";
+import type { ListingStatus } from "@/lib/marketplace";
+
+function asLimit(value: string | null, fallback: number): number {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+export async function GET(request: Request) {
+  const checked = await guardRead(request, "listings");
+  if ("response" in checked) return checked.response;
+  const url = new URL(request.url);
+  const statusParam = url.searchParams.get("status");
+  const status: ListingStatus | "all" =
+    statusParam === "all" || statusParam === "active" || statusParam === "reserved" || statusParam === "sold" || statusParam === "cancelled"
+      ? statusParam
+      : "active";
+  try {
+    const listings = await listListings({
+      cardId: url.searchParams.get("cardId") ?? undefined,
+      printSlug: url.searchParams.get("printSlug") ?? undefined,
+      sellerId: url.searchParams.get("seller") ?? undefined,
+      status,
+      limit: asLimit(url.searchParams.get("limit"), 24),
+      offset: asLimit(url.searchParams.get("offset"), 0),
+    });
+    return Response.json({ listings }, { headers: noStore });
+  } catch (error) {
+    return dbErrorResponse(error);
+  }
+}
+
+/**
+ * List a copy from the seller's own collection. The server reads the
+ * collection entry — card, print, kind, grade and wear all come from it, so
+ * a listing can never describe a card the seller does not hold.
+ */
+export async function POST(request: Request) {
+  const checked = await guardWrite(request, "listings");
+  if ("response" in checked) return checked.response;
+  const input = await readBody(request);
+  if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
+  const entryId = typeof input.collectionEntryId === "string" ? input.collectionEntryId : "";
+  const priceCents = asPriceCents(input.priceCents);
+  const notes = asNotes(input.notes ?? "");
+  if (!entryId || priceCents === null || notes === null) {
+    return Response.json({ error: "Pick a copy from your collection and a price between $0.50 and $100,000." }, { status: 400 });
+  }
+  try {
+    const entries = await listCollection(checked.user.id);
+    const entry = entries.find((candidate) => candidate.id === entryId);
+    if (!entry) return Response.json({ error: "That copy isn’t in your collection." }, { status: 404 });
+    if (!getCatalog().cards.some((card) => card.id === entry.cardId)) {
+      return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
+    }
+    const listing = await createListing({
+      sellerId: checked.user.id,
+      sellerName: checked.user.name,
+      sellerAvatar: checked.user.avatar,
+      cardId: entry.cardId,
+      printSlug: entry.printing ?? "normal",
+      kind: entry.kind,
+      company: entry.company,
+      grade: entry.grade,
+      wear: entry.wear,
+      quantity: asQuantity(input.quantity ?? 1, entry.quantity) ?? 1,
+      priceCents,
+      notes,
+    });
+    return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
+  } catch (error) {
+    return dbErrorResponse(error);
+  }
+}

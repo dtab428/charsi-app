@@ -30,7 +30,7 @@ type Entry = {
 
 type Tab = "all" | "raw" | "graded";
 
-function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void }) {
+function Tile({ entry, value, onQuantity, onRemove, listable }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; listable: boolean }) {
   const { format } = useCurrency();
   const finish = finishOf(entry.printing);
   const picture = (
@@ -76,7 +76,12 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
           <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
             +
           </Button>
-          <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={() => onRemove(entry)}>
+          {listable ? (
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto text-sm text-[#ecd0ab] hover:underline">
+              List this copy
+            </Pressable>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" onClick={() => onRemove(entry)}>
             Remove
           </Button>
         </div>
@@ -231,7 +236,7 @@ function Holdings({
             ) : (
               <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {shown.map((entry) => (
-                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} />
+                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} listable={endpoint === "/api/collection"} />
                 ))}
               </ul>
             )}
