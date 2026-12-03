@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { DatabaseUnavailableError } from "./db";
 import { requireViewer } from "./guard";
 import { limited } from "./rate-limit";
@@ -65,6 +66,17 @@ export function dbErrorResponse(error: unknown): Response {
 }
 
 /**
+ * Constant-time string compare: timingSafeEqual throws on unequal lengths,
+ * so the length check comes first (a length leak only — the old !== leaked
+ * the same through its early exit).
+ */
+function secretsEqual(a: string, b: string): boolean {
+  const aa = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return aa.length === bb.length && timingSafeEqual(aa, bb);
+}
+
+/**
  * Guard for Vercel Cron routes. Vercel sends `Authorization: Bearer
  * <CRON_SECRET>` for a scheduled call. Until Dan sets CRON_SECRET, the
  * route answers 503 with setup instructions instead of running — same
@@ -79,7 +91,7 @@ export function cronGuard(request: Request): Response | null {
       { status: 503 },
     );
   }
-  if (request.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!secretsEqual(request.headers.get("authorization") ?? "", `Bearer ${secret}`)) {
     return Response.json({ error: "Not allowed." }, { status: 401 });
   }
   return null;

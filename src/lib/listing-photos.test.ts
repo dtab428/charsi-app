@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { isListingPhotoFile, photoExtension, photoListError, remainingPhotoSlots } from "./listing-photos";
+
+describe("photoExtension", () => {
+  it("sniffs JPEG, PNG, and WebP off the first bytes and rejects anything else", () => {
+    assert.equal(photoExtension(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "jpg");
+    assert.equal(photoExtension(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), "png");
+    assert.equal(photoExtension(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])), "webp");
+    // GIF, a truncated PNG, and an empty file are not listing photos.
+    assert.equal(photoExtension(new Uint8Array([0x47, 0x49, 0x46, 0x38])), null);
+    assert.equal(photoExtension(new Uint8Array([0x89, 0x50, 0x4e])), null);
+    assert.equal(photoExtension(new Uint8Array([])), null);
+    // A RIFF file that is not WebP is not a listing photo either.
+    assert.equal(photoExtension(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x41, 0x56, 0x49, 0x20])), null);
+  });
+});
+
+describe("isListingPhotoFile", () => {
+  it("accepts JPEG, PNG, and WebP up to 700 KB and rejects the rest", () => {
+    assert.equal(isListingPhotoFile({ size: 100_000, type: "image/jpeg" }), true);
+    assert.equal(isListingPhotoFile({ size: 700_000, type: "image/png" }), true);
+    assert.equal(isListingPhotoFile({ size: 700_000, type: "image/webp" }), true);
+    assert.equal(isListingPhotoFile({ size: 700_001, type: "image/jpeg" }), false);
+    assert.equal(isListingPhotoFile({ size: 0, type: "image/jpeg" }), false);
+    assert.equal(isListingPhotoFile({ size: 100_000, type: "image/gif" }), false);
+    assert.equal(isListingPhotoFile({ size: 100_000, type: "image/heic" }), false);
+    assert.equal(isListingPhotoFile({ size: 100_000, type: "" }), false);
+  });
+});
+
+describe("photoListError", () => {
+  it("is null for a good set and names the limit when any file is bad", () => {
+    assert.equal(photoListError([]), null);
+    assert.equal(photoListError([{ size: 100_000, type: "image/jpeg" }]), null);
+    assert.equal(
+      photoListError([
+        { size: 100_000, type: "image/jpeg" },
+        { size: 800_000, type: "image/jpeg" },
+      ]),
+      "Each photo must be a JPEG, PNG, or WebP under 700 KB.",
+    );
+    assert.equal(photoListError([{ size: 100_000, type: "image/gif" }]), "Each photo must be a JPEG, PNG, or WebP under 700 KB.");
+  });
+});
+
+describe("remainingPhotoSlots", () => {
+  it("counts down from 6 and never goes below 0", () => {
+    assert.equal(remainingPhotoSlots(0), 6);
+    assert.equal(remainingPhotoSlots(4), 2);
+    assert.equal(remainingPhotoSlots(6), 0);
+    assert.equal(remainingPhotoSlots(9), 0);
+  });
+});

@@ -1,0 +1,38 @@
+import { MAX_LISTING_PHOTOS } from "./marketplace";
+
+/**
+ * Seller listing photos, shared by the create-listing form, the draft
+ * review, the live-listing photo section, and the upload route.
+ *
+ * Limits (unchanged): JPEG, PNG or WebP, 700 KB each, at most 6 per
+ * listing. The route still re-checks every file and sniffs its bytes —
+ * the client-side checks here are only for instant feedback, so a bad
+ * pick never makes a wasted upload round trip.
+ */
+export const MAX_LISTING_PHOTO_BYTES = 700_000;
+
+export const LISTING_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+/** Sniff the image type off the first bytes — the file's own type label can't be trusted. */
+export function photoExtension(bytes: Uint8Array): "jpg" | "png" | "webp" | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "jpg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "webp";
+  return null;
+}
+
+/** One picked file: non-empty, within the size limit, and a JPEG, PNG or WebP. */
+export function isListingPhotoFile(file: { size: number; type: string }): boolean {
+  return file.size > 0 && file.size <= MAX_LISTING_PHOTO_BYTES && (LISTING_PHOTO_TYPES as readonly string[]).includes(file.type);
+}
+
+/** The message the form shows when a picked set has a bad file — null when every file is fine. */
+export function photoListError(files: readonly { size: number; type: string }[]): string | null {
+  if (files.some((file) => !isListingPhotoFile(file))) return "Each photo must be a JPEG, PNG, or WebP under 700 KB.";
+  return null;
+}
+
+/** How many more photos fit alongside the ones already on the listing (uploads plus inherited slab photos). */
+export function remainingPhotoSlots(photoCount: number): number {
+  return Math.max(0, MAX_LISTING_PHOTOS - photoCount);
+}

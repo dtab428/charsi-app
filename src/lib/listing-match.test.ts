@@ -36,6 +36,19 @@ test("a reverse holo keeps a reverse title and drops a plain Rare Holo", () => {
   assert.equal(finishClause("holo"), "-reverse");
 });
 
+test("a bare number only counts zero-padded to 3 digits — grades, lot sizes, and other fractions don't", () => {
+  // Grok Build regression: the old bare-number fallback read the grade digit,
+  // a lot size, or another card's fraction numerator as the card number.
+  assert.equal(listingMatchesNumber("Charizard Expedition 40/165 PSA 6", "6", 165), false);
+  assert.equal(listingMatchesNumber("Charizard Expedition 39/165 PSA 6", "6", 165), false);
+  assert.equal(listingMatchesNumber("Dark Dragonite 5/82 PSA 8", "5", 109), false);
+  assert.equal(listingMatchesNumber("Pikachu lot of 6 cards", "6", 102), false);
+  // And the Rayquaza 039 case that the fallback was added for still matches.
+  assert.equal(listingMatchesNumber("Rayquaza ex Black Star Promo 039 PSA 8", "39", 40), true);
+  assert.equal(listingMatchesNumber("Rayquaza ex Black Star Promo #039 PSA 8", "39", 40), true);
+  assert.equal(listingMatchesNumber("Dark Dragonite 015 PSA 8 Reverse Holo", "15", 109), true);
+});
+
 test("a number keeps 4/113 and #4, and drops another card’s number", () => {
   assert.equal(listingMatchesNumber("Espeon 4/113 Reverse Holo", "4", 113), true);
   assert.equal(listingMatchesNumber("ESPEON #4 REVERSE FOIL PSA 8", "4", 113), true);

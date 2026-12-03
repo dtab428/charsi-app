@@ -115,6 +115,24 @@ export function asMessage(value: unknown): string | null {
 /** Listing photos: 1–6 https URLs, each short enough to be a real link. Order is display order. */
 export const MAX_LISTING_PHOTOS = 6;
 
+/**
+ * Hosts a listing photo may come from — nothing else. Uploads land on
+ * Vercel Blob, slab photos come from PSA's image host, and imported drafts
+ * keep their eBay / Reddit / Imgur photos (the detail page PATCHes the
+ * whole photo list back through here, imported URLs included, so those
+ * hosts have to stay). Any other https host is rejected.
+ */
+export const ALLOWED_PHOTO_HOSTS = new Set([
+  "public.blob.vercel-storage.com",
+  "images.psacard.com",
+  "i.ebayimg.com",
+  "i.redd.it",
+  "preview.redd.it",
+  "external-preview.redd.it",
+  "i.imgur.com",
+  "imgur.com",
+]);
+
 export function asPhotoUrls(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   if (value.length === 0 || value.length > MAX_LISTING_PHOTOS) return null;
@@ -122,7 +140,16 @@ export function asPhotoUrls(value: unknown): string[] | null {
   for (const entry of value) {
     if (typeof entry !== "string") return null;
     const url = entry.trim();
-    if (!/^https:\/\/[^/\s]+\/\S+$/.test(url) || url.length > 2048) return null;
+    if (url.length > 2048) return null;
+    let host: string;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || !parsed.pathname || parsed.pathname === "/") return null;
+      host = parsed.hostname.toLowerCase();
+    } catch {
+      return null;
+    }
+    if (!ALLOWED_PHOTO_HOSTS.has(host)) return null;
     if (!urls.includes(url)) urls.push(url);
   }
   return urls;
