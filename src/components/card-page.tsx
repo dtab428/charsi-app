@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { SiteHeader } from "@/components/account-menu";
 import { HoldingsProvider, HoldingToggles } from "@/components/holding-toggles";
 import { AddToCollection } from "@/components/add-to-collection";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
+import { CharsiListings } from "@/components/charsi-listings";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { PrintingPicker } from "@/components/printing-picker";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
@@ -36,7 +37,20 @@ function facts(card: PublicCard): [string, string][] {
   return rows;
 }
 
-export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; printing: string | null; siblings?: PublicCard[] }) {
+export function CardPage({
+  card,
+  printing,
+  siblings = [],
+  solds,
+  priceHistory,
+}: {
+  card: PublicCard;
+  printing: string | null;
+  siblings?: PublicCard[];
+  /** Server-rendered sold-price sections for the selected print, passed in by the card page route. */
+  solds?: ReactNode;
+  priceHistory?: ReactNode;
+}) {
   const [quote, setQuote] = useState<PriceQuote | null | undefined>(undefined);
   const [siblingQuotes, setSiblingQuotes] = useState<Record<string, PriceQuote | null>>({});
   const [loading, setLoading] = useState(true);
@@ -257,6 +271,9 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
                 hideDetailsLink
               />
             </section>
+            <CharsiListings cardId={card.id} printSlug={activeKey ? printingSlug(activeKey) : null} />
+            {solds}
+            {priceHistory}
             {card.attacks.length > 0 ? (
               <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Attacks</h3>

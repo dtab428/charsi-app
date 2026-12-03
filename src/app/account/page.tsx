@@ -1,0 +1,208 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { CancelListingButton } from "@/components/cancel-listing-button";
+import { DatabaseSetupNotice } from "@/components/listings";
+import { Button } from "@/components/ui/button";
+import { DatabaseUnavailableError } from "@/lib/db";
+import { getAlertSettings, setAlertsEnabled, upsertAlertSettings, validateAlertEmail } from "@/lib/favorites-store";
+import { money } from "@/lib/format";
+import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
+import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
+import { currentUser } from "@/lib/session";
+import { stripeStatus } from "@/lib/stripe";
+
+export const metadata: Metadata = { title: "Account · Charsi" };
+
+const ALERT_NOTICES: Record<string, string> = {
+  saved: "Alert email saved. You’ll get one email when a card on your wishlist gets a new listing.",
+  disabled: "Listing alerts turned off.",
+  invalid: "Enter a valid email address.",
+  error: "Alerts live in the database, which isn’t configured yet.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string }> }) {
+  const user = await currentUser();
+  const { alerts } = (await searchParams) ?? {};
+
+  return (
+    <div className="min-h-screen">
+      <SiteHeader />
+      <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
+        <div>
+          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Account</h1>
+          <p className="mt-2 text-sm text-[#b3a694]">Your listings, your offers, and your order history.</p>
+        </div>
+        {!user ? (
+          <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
+            <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
+            <AccountMenu />
+          </div>
+        ) : (
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+/** Save the alert email from the account-page form, then reload with a one-line notice. */
+async function saveAlertEmail(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?alerts=error");
+  const enabled = formData.get("enabled") === "on";
+  const email = validateAlertEmail(formData.get("email"));
+  let outcome: "saved" | "disabled" | "invalid" | "error";
+  try {
+    if (!email) {
+      // No (valid) email typed: the only thing left to do is turn off a saved address.
+      if (!enabled && (await setAlertsEnabled(user.id, false))) outcome = "disabled";
+      else outcome = "invalid";
+    } else {
+      await upsertAlertSettings(user.id, email, enabled);
+      outcome = enabled ? "saved" : "disabled";
+    }
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) outcome = "error";
+    else throw error;
+  }
+  redirect(`/account?alerts=${outcome}`);
+}
+
+async function AccountBody({ userId, userName, alertsNotice }: { userId: string; userName: string; alertsNotice: string | null }) {
+  let listings = null as Awaited<ReturnType<typeof listListings>> | null;
+  let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
+  let unconfigured = false;
+  try {
+    [listings, offers] = await Promise.all([listListings({ sellerId: userId, status: "all", limit: 50 }), listBuyerOffers(userId)]);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) unconfigured = true;
+    else throw error;
+  }
+  const stripe = stripeStatus();
+  let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
+  let alertsUnconfigured = false;
+  try {
+    alertSettings = await getAlertSettings(userId);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) alertsUnconfigured = true;
+    else throw error;
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Signed in</h3>
+        <p className="text-sm text-[#f3ecdf]">
+          {userName} · Discord
+        </p>
+        <p className="mt-2 text-sm text-[#b3a694]">
+          Stripe:{" "}
+          {stripe === "test"
+            ? "connected in test mode — checkouts open a test page and no real money moves."
+            : stripe === "live-refused"
+              ? "a live key was found and is refused. Set STRIPE_SECRET_KEY to a test key (sk_test_…)."
+              : "not connected. Set STRIPE_SECRET_KEY to a test key (sk_test_…) to try test checkout."}
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
+        {alertsUnconfigured ? (
+          <p className="text-sm text-[#b3a694]">Alerts live in the database, which isn’t configured yet.</p>
+        ) : (
+          <form action={saveAlertEmail} className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">
+              Get one email when a card on your wishlist gets a new listing. Discord sign-in doesn’t share your email, so type the address to use.
+            </p>
+            <label className="flex w-full max-w-sm flex-col gap-1 text-sm text-[#f3ecdf]">
+              Email for alerts
+              <input
+                type="email"
+                name="email"
+                required={!alertSettings?.email}
+                defaultValue={alertSettings?.email ?? ""}
+                placeholder="you@example.com"
+                className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
+              <input type="checkbox" name="enabled" defaultChecked={alertSettings?.enabled ?? true} />
+              Email me about new listings
+            </label>
+            {alertsNotice ? <p className="text-sm text-[#ecd0ab]">{alertsNotice}</p> : null}
+            <Button type="submit">Save alerts</Button>
+          </form>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My listings</h3>
+        {unconfigured ? (
+          <DatabaseSetupNotice />
+        ) : listings && listings.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {listings.map((listing) => (
+              <li key={listing.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  <Link href={`/listings/${listing.id}`} className="text-[#f3ecdf] hover:underline">
+                    {listing.card?.name ?? listing.cardId} · {listing.printLabel}
+                  </Link>{" "}
+                  <span className="text-[#b3a694]">
+                    {money(listing.priceCents / 100, "USD")} · {listing.status}
+                  </span>
+                </span>
+                {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-[#b3a694]">No listings yet. List a copy from your collection.</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My offers</h3>
+        {unconfigured ? (
+          <p className="text-sm text-[#b3a694]">Offers live in the database, which isn’t configured yet.</p>
+        ) : offers && offers.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {offers.map((offer) => (
+              <li key={offer.id} className="text-sm">
+                <Link href={`/listings/${offer.listingId}`} className="text-[#f3ecdf] hover:underline">
+                  {money(offer.amountCents / 100, "USD")}
+                </Link>{" "}
+                <span className="text-[#b3a694]">· {offer.status}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-[#b3a694]">No offers yet.</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Order history</h3>
+        <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
+        <ul className="flex flex-col gap-3">
+          {SEED_ORDERS.map((order) => (
+            <li key={order.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <span className="text-[#f3ecdf]">
+                {order.cardName} · {order.printLabel}{" "}
+                <span className="text-[#b3a694]">
+                  {order.role === "sold" ? "sold" : "bought"} · {order.date}
+                </span>
+              </span>
+              <span className="flex items-baseline gap-3">
+                <span className="text-xs text-[#b3a694]">{order.status}</span>
+                <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

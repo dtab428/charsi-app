@@ -136,3 +136,53 @@ export function removeFromCollection(userId: string, id: string, bucket: Bucket 
     return entries;
   });
 }
+
+/**
+ * Every user's entries in one bucket, for server-side jobs (cron alerts,
+ * price refreshes) that work across users instead of one signed-in viewer.
+ * With Redis it SCANs `charsi:<bucket>:*`; without it, it reads the local
+ * files. On Vercel the local files do not persist across instances, so a
+ * cron job effectively needs Redis configured. Capped at 500 users per call
+ * so one cron run stays bounded.
+ */
+export async function listAllInBucket(bucket: Bucket): Promise<{ userId: string; entries: CollectionEntry[] }[]> {
+  const config = redis();
+  if (config) {
+    const userIds: string[] = [];
+    let cursor = "0";
+    do {
+      const result = (await command(config, ["SCAN", cursor, "MATCH", `charsi:${bucket}:*`, "COUNT", "100"])) as [string, string[]];
+      cursor = result[0];
+      for (const key of result[1]) {
+        const userId = key.slice(`charsi:${bucket}:`.length);
+        if (userId) userIds.push(userId);
+      }
+    } while (cursor !== "0" && userIds.length < 500);
+    const out: { userId: string; entries: CollectionEntry[] }[] = [];
+    for (const userId of userIds.slice(0, 500)) {
+      try {
+        out.push({ userId, entries: await read(userId, bucket) });
+      } catch {
+        // One unreadable list must not fail the whole job.
+      }
+    }
+    return out;
+  }
+  const root = process.env.VERCEL ? path.join(os.tmpdir(), "charsi", bucket) : path.join(process.cwd(), ".data", bucket);
+  let names: string[] = [];
+  try {
+    names = await fs.readdir(root);
+  } catch {
+    return [];
+  }
+  const out: { userId: string; entries: CollectionEntry[] }[] = [];
+  for (const name of names.filter((entry) => entry.endsWith(".json")).slice(0, 500)) {
+    const userId = name.slice(0, -".json".length);
+    try {
+      out.push({ userId, entries: await read(userId, bucket) });
+    } catch {
+      // Skip one bad file; the rest still count.
+    }
+  }
+  return out;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
@@ -30,7 +30,7 @@ type Entry = {
 
 type Tab = "all" | "raw" | "graded";
 
-function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void }) {
+function Tile({ entry, value, onQuantity, onRemove, listable, newCount }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; listable: boolean; newCount?: number }) {
   const { format } = useCurrency();
   const finish = finishOf(entry.printing);
   const picture = (
@@ -58,6 +58,12 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
         <a href={cardHref(entry.cardId, entry.printing)} className="truncate font-serif text-xl leading-tight hover:underline">
           {entry.card.name}
         </a>
+        {newCount != null && newCount > 0 ? (
+          <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#7db4ff]">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-[#3b82f6]" />
+            {newCount} new
+          </p>
+        ) : null}
         <p className="mt-0.5 text-xs text-[#b3a694]">
           {[entry.card.setName, releaseYear(entry.card.releaseDate), entry.card.printedTotal ? `${entry.card.number}/${entry.card.printedTotal}` : entry.card.number, entry.printing ? printingName(entry.printing) : ""].filter(Boolean).join(" · ")}
         </p>
@@ -76,7 +82,12 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
           <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
             +
           </Button>
-          <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={() => onRemove(entry)}>
+          {listable ? (
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto text-sm text-[#ecd0ab] hover:underline">
+              List this copy
+            </Pressable>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" onClick={() => onRemove(entry)}>
             Remove
           </Button>
         </div>
@@ -109,6 +120,9 @@ function Holdings({
   const [year, setYear] = useState("");
   const [artist, setArtist] = useState("");
   const [quotes, setQuotes] = useState<Record<string, PriceQuote | null>>({});
+  const [newCounts, setNewCounts] = useState<Record<string, number> | null>(null);
+  const seenMarked = useRef(false);
+  const isWishlist = endpoint === "/api/wishlist";
 
   useEffect(() => {
     let live = true;
@@ -135,6 +149,29 @@ function Holdings({
   }, [endpoint]);
 
   const rawIds = useMemo(() => [...new Set((entries ?? []).filter((entry) => entry.kind === "raw").map((entry) => entry.cardId))].slice(0, 80), [entries]);
+
+  // Wishlist only: show a blue dot with how many listings are new since
+  // the last visit, then mark everything seen so the next visit starts
+  // fresh. Runs once per page load; a failed counts fetch stays silent
+  // (no badge) instead of breaking the wishlist.
+  useEffect(() => {
+    if (!isWishlist || entries === null || entries.length === 0 || seenMarked.current) return;
+    seenMarked.current = true;
+    let live = true;
+    fetch("/api/favorites/new")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { counts?: { cardId: string; printSlug: string; newCount: number }[] } | null) => {
+        if (!live || !payload?.counts) return;
+        const map: Record<string, number> = {};
+        for (const count of payload.counts) map[`${count.cardId}::${count.printSlug}`] = count.newCount;
+        setNewCounts(map);
+        fetch("/api/favorites/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [isWishlist, entries]);
   const rawKey = rawIds.join(",");
   useEffect(() => {
     if (!rawKey) return;
@@ -231,7 +268,7 @@ function Holdings({
             ) : (
               <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {shown.map((entry) => (
-                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} />
+                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} listable={endpoint === "/api/collection"} newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined} />
                 ))}
               </ul>
             )}
