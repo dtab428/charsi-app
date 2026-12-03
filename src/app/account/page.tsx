@@ -189,17 +189,22 @@ async function AccountBody({ userId, userName, alertsNotice }: { userId: string;
         <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
         <ul className="flex flex-col gap-3">
           {SEED_ORDERS.map((order) => (
-            <li key={order.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-              <span className="text-[#f3ecdf]">
-                {order.cardName} · {order.printLabel}{" "}
-                <span className="text-[#b3a694]">
-                  {order.role === "sold" ? "sold" : "bought"} · {order.date}
+            <li key={order.id}>
+              <Link
+                href={`/account/orders/${order.id}`}
+                className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
+              >
+                <span className="text-[#f3ecdf]">
+                  {order.cardName} · {order.printLabel}{" "}
+                  <span className="text-[#b3a694]">
+                    {order.role === "sold" ? "sold" : "bought"} · {order.date}
+                  </span>
                 </span>
-              </span>
-              <span className="flex items-baseline gap-3">
-                <span className="text-xs text-[#b3a694]">{order.status}</span>
-                <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
-              </span>
+                <span className="flex items-baseline gap-3">
+                  <span className="text-xs text-[#b3a694]">{order.status}</span>
+                  <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
+                </span>
+              </Link>
             </li>
           ))}
         </ul>
