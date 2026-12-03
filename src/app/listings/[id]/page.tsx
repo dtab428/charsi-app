@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { ListingDetail } from "@/components/listing-detail";
+import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
 import { currentUser } from "@/lib/session";
 
@@ -19,11 +20,31 @@ export default async function ListingPage({ params }: { params: Params }) {
   const listing = await getListing(id).catch(() => null);
   if (!listing) notFound();
   const user = await currentUser();
+  // Ownership verification is eBay-import only; until migration 007 is
+  // applied (or the listing was never issued a code) there is no row and
+  // the listing simply shows as unverified — never an error page.
+  const verification = await getVerification(listing.id)
+    .then((row) => (row ? publicVerification(row) : null))
+    .catch(() => null);
   return (
     <div className="min-h-screen">
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
-        <ListingDetail listing={listing} viewerId={user?.id ?? null} />
+        <ListingDetail
+          listing={listing}
+          viewerId={user?.id ?? null}
+          verification={
+            verification
+              ? {
+                  status: verification.status,
+                  // The code itself is only for the seller; anyone else sees the badge state.
+                  code: user?.id === listing.sellerId ? verification.code : null,
+                  expiresAt: verification.expiresAt,
+                  verifiedAt: verification.verifiedAt,
+                }
+              : null
+          }
+        />
       </main>
     </div>
   );

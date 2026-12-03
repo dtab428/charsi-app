@@ -24,6 +24,7 @@ function item(overrides: Partial<EbayItem> = {}): EbayItem {
     imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg",
     additionalImageUrls: ["https://i.ebayimg.com/images/g/def/s-l1600.jpg"],
     condition: "Used",
+    description: null,
     aspects: {},
     buyingOptions: ["FIXED_PRICE"],
     itemWebUrl: "https://www.ebay.com/itm/800991024997",
@@ -203,6 +204,24 @@ describe("fetchEbayItem", () => {
       "https://i.ebayimg.com/images/g/abc/s-l1600.jpg",
       "https://i.ebayimg.com/images/g/def/s-l1600.jpg",
     ]);
+  });
+
+  it("reads the description when asked, for ownership verification", async () => {
+    itemStatus = 200;
+    itemPayload = {
+      itemId: "v1|800991024997|0",
+      title: "Dragonite Fossil 4/62 Holo Pokemon Card",
+      seller: { username: "seller1" },
+      price: { value: "300.00", currency: "USD" },
+      image: { imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg" },
+      condition: "Used",
+      localizedAspects: [],
+      buyingOptions: ["FIXED_PRICE"],
+      itemWebUrl: "https://www.ebay.com/itm/800991024997",
+      description: "<p>Near mint. CHARSI-K7M2QX</p>",
+    };
+    const fetched = await fetchEbayItem("800991024997", fetch, { withDescription: true });
+    assert.equal(fetched.description, "<p>Near mint. CHARSI-K7M2QX</p>");
   });
 
   it("reports an ended listing clearly on a 404", async () => {

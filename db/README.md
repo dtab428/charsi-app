@@ -34,4 +34,6 @@ use Upstash Redis when it is configured, or local files otherwise.
 - `migrations/001_marketplace.sql` — `listings`, `offers`, `inquiries`.
 - `migrations/002_price_history.sql` — `price_history`: one cached sold-price row per print per day (median, p25, p75, sale count, source). Written only by the price refresh job.
 - `migrations/003_favorites.sql` — `favorite_last_seen` (per-user "new since last visit" timestamps), `user_alerts` (opt-in alert email), `listing_alerts` (sent-alert log so the cron never mails the same listing twice).
+- `migrations/006_ebay_alerts.sql` — `ebay_listing_alerts` (which eBay items a user was emailed about), `ebay_favorite_checks` (last eBay search per favorite). Applied in the Neon SQL Editor, same as the others.
+- `migrations/007_ebay_verify.sql` — `import_verifications` (one description-token code per imported eBay listing: `listing_id`, `user_id`, `code`, `status`, `created_at`, `verified_at`). Applied in the Neon SQL Editor, same as the others; until it is applied the verify route answers 503 and listings show as unverified.
 - `seeds/001_demo.sql` — three demo Fossil Dragonite listings, fake sellers.
