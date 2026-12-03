@@ -12,11 +12,71 @@ import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, money, releaseYear } from "@/lib/format";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
-import { dollarsToCents, hasOwnPhoto, isImportedPhoto, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
 import type { PriceQuote } from "@/lib/types";
+
+/**
+ * The seller's photos of the actual card: thumbnails with remove, plus
+ * the upload control. Shared by the draft review and the live-listing
+ * section below — the server allows photo changes while a listing is a
+ * draft, active, or reserved, so both places use the same control.
+ *
+ * The file input is `sr-only`, not `hidden`: a display:none input never
+ * opens the photo picker on iOS Safari, whether it is triggered by a
+ * label tap or by .click() — the create-listing form had the same
+ * problem. sr-only keeps it rendered (1px, clipped) so the picker opens.
+ */
+function SellerPhotos({
+  photos,
+  sourceName,
+  uploading,
+  error,
+  onUpload,
+  onRemove,
+}: {
+  photos: string[];
+  sourceName: string;
+  uploading: boolean;
+  error: string | null;
+  onUpload: (files: FileList | null) => void;
+  onRemove: (url: string) => void;
+}) {
+  return (
+    <>
+      <ul className="mb-3 flex flex-wrap gap-2">
+        {photos.map((url) => (
+          <li key={url} className="relative w-20">
+            <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
+            <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? `From ${sourceName}` : "Your photo"}</span>
+            <button type="button" onClick={() => onRemove(url)} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
+              ✕
+            </button>
+          </li>
+        ))}
+      </ul>
+      {photos.length < MAX_LISTING_PHOTOS ? (
+        <label className="mb-3 inline-block cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
+          {uploading ? "Uploading…" : "Upload your own photos"}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            className="sr-only"
+            onChange={(event) => {
+              onUpload(event.target.files);
+              event.target.value = "";
+            }}
+          />
+        </label>
+      ) : null}
+      {error ? <p className="mb-2 text-sm text-[#e8a0a0]">{error}</p> : null}
+    </>
+  );
+}
 
 export function ListingDetail({ listing, viewerId }: { listing: PublicListing; viewerId: string | null }) {
   const router = useRouter();
@@ -221,12 +281,23 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
     router.push("/listings");
   }
 
-  /** Draft review: upload the seller's own photos of the actual card. */
-  async function uploadDraftPhotos(files: FileList | null) {
-    const chosen = [...(files ?? [])].slice(0, 6 - photos.length);
+  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Bad picks are rejected here, before the upload, with the same limits the route enforces. */
+  async function uploadSellerPhotos(files: FileList | null) {
+    const picked = [...(files ?? [])];
+    if (picked.length === 0) return;
+    const valid = picked.filter((file) => isListingPhotoFile(file));
+    if (valid.length === 0) {
+      setPhotoError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
+      return;
+    }
+    if (valid.length < picked.length) {
+      setPhotoError("Some photos were skipped — each must be a JPEG, PNG, or WebP under 700 KB.");
+    } else {
+      setPhotoError(null);
+    }
+    const chosen = valid.slice(0, remainingPhotoSlots(photos.length));
     if (chosen.length === 0) return;
     setPhotoUploading(true);
-    setPhotoError(null);
     const form = new FormData();
     for (const file of chosen) form.append("photos", file);
     const response = await fetch("/api/listings/photos", { method: "POST", body: form });
@@ -236,17 +307,21 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
       setPhotoError(payload.error ?? "Those photos didn’t upload.");
       return;
     }
-    setPhotos((current) => [...current, ...(payload.urls ?? [])].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6));
+    setPhotos((current) => [...current, ...(payload.urls ?? [])].filter((url, index, all) => all.indexOf(url) === index).slice(0, MAX_LISTING_PHOTOS));
   }
 
   async function savePhotos() {
+    if (photos.length === 0) {
+      setPhotoError("Keep at least one photo on the listing.");
+      return false;
+    }
     const response = await fetch(`/api/listings/${listing.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ photos }),
     });
     if (!response.ok) {
-      setPublishError("Those photos didn’t save.");
+      setPhotoError("Those photos didn’t save.");
       return false;
     }
     toast("Photos saved.");
@@ -498,33 +573,14 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                     </div>
                     {editError ? <p className="mt-2 text-sm text-[#e8a0a0]">{editError}</p> : null}
                   </div>
-                  <ul className="mb-3 flex flex-wrap gap-2">
-                    {photos.map((url) => (
-                      <li key={url} className="relative w-20">
-                        <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
-                        <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? `From ${sourceName}` : "Your photo"}</span>
-                        <button type="button" onClick={() => setPhotos((current) => current.filter((photo) => photo !== url))} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
-                          ✕
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  {photos.length < 6 ? (
-                    <label className="mb-3 inline-block cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
-                      {photoUploading ? "Uploading…" : "Upload your own photos"}
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        multiple
-                        className="hidden"
-                        onChange={(event) => {
-                          void uploadDraftPhotos(event.target.files);
-                          event.target.value = "";
-                        }}
-                      />
-                    </label>
-                  ) : null}
-                  {photoError ? <p className="mb-2 text-sm text-[#e8a0a0]">{photoError}</p> : null}
+                  <SellerPhotos
+                    photos={photos}
+                    sourceName={sourceName}
+                    uploading={photoUploading}
+                    error={photoError}
+                    onUpload={(files) => void uploadSellerPhotos(files)}
+                    onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
+                  />
                   <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
                     Publishing needs at least one photo that isn’t from {sourceName} — your own photo of the card, or a slab photo. The {sourceName} photos
                     stay on the listing unless you remove them.
@@ -541,6 +597,28 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                     </Button>
                   </div>
                   {publishError ? <p className="mt-2 text-sm text-[#e8a0a0]">{publishError}</p> : null}
+                </div>
+              ) : null}
+              {!isDraft && (forSale || listing.status === "reserved") ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Photos of the actual card</h3>
+                  <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
+                    Buyers see your photos first — the catalog picture never stands in for the card itself. Add up to {MAX_LISTING_PHOTOS} photos; slab
+                    photos from the cert stay unless you remove them. Keep at least one photo on the listing.
+                  </p>
+                  <SellerPhotos
+                    photos={photos}
+                    sourceName={sourceName}
+                    uploading={photoUploading}
+                    error={photoError}
+                    onUpload={(files) => void uploadSellerPhotos(files)}
+                    onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
+                      Save photos
+                    </Button>
+                  </div>
                 </div>
               ) : null}
               {syncBack ? (

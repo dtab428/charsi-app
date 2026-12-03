@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hasOwnPhoto, isImportedPhoto } from "./marketplace";
+import { asPhotoUrls, hasOwnPhoto, isImportedPhoto, mergePhotos } from "./marketplace";
+
+describe("asPhotoUrls", () => {
+  it("keeps Blob uploads, PSA slab photos, and imported eBay/Reddit/Imgur photos; rejects any other host", () => {
+    assert.deepEqual(asPhotoUrls(["https://public.blob.vercel-storage.com/listings/a.jpg"]), [
+      "https://public.blob.vercel-storage.com/listings/a.jpg",
+    ]);
+    assert.deepEqual(asPhotoUrls(["https://images.psacard.com/slab.jpg"]), ["https://images.psacard.com/slab.jpg"]);
+    assert.deepEqual(asPhotoUrls(["https://i.ebayimg.com/images/g/abc/s-l1600.jpg"]), ["https://i.ebayimg.com/images/g/abc/s-l1600.jpg"]);
+    assert.deepEqual(asPhotoUrls(["https://i.redd.it/photo1.jpg", "https://i.imgur.com/photo1.jpg"]), [
+      "https://i.redd.it/photo1.jpg",
+      "https://i.imgur.com/photo1.jpg",
+    ]);
+    assert.equal(asPhotoUrls(["https://evil.example.com/photo.jpg"]), null);
+    assert.equal(asPhotoUrls(["https://images.pokemontcg.io/xy8/153.png"]), null);
+    assert.equal(asPhotoUrls(["http://public.blob.vercel-storage.com/listings/a.jpg"]), null);
+    assert.equal(asPhotoUrls(["https://public.blob.vercel-storage.com"]), null);
+    assert.equal(asPhotoUrls([]), null);
+    assert.equal(asPhotoUrls("https://public.blob.vercel-storage.com/listings/a.jpg"), null);
+  });
+});
 
 describe("hasOwnPhoto", () => {
   it("counts uploads and slab photos as the seller's own, Reddit/Imgur/eBay photos as imported", () => {
@@ -13,6 +33,21 @@ describe("hasOwnPhoto", () => {
     assert.equal(hasOwnPhoto([]), false);
     assert.equal(hasOwnPhoto(null), false);
     assert.equal(hasOwnPhoto(["https://i.redd.it/photo1.jpg", "https://public.blob.vercel-storage.com/listings/a.jpg"]), true);
+  });
+});
+
+describe("mergePhotos", () => {
+  it("puts the seller's uploads first, then slab photos, deduped and capped at 6", () => {
+    const upload = "https://public.blob.vercel-storage.com/listings/a.jpg";
+    const slab = "https://images.psacard.com/slab.jpg";
+    assert.deepEqual(mergePhotos([upload], [slab]), [upload, slab]);
+    assert.deepEqual(mergePhotos([upload], [upload, slab]), [upload, slab]);
+    assert.deepEqual(mergePhotos([], [slab]), [slab]);
+    assert.deepEqual(mergePhotos([], []), []);
+    // Past the cap the seller's uploads win and the inherited photos are cut.
+    const uploads = ["a", "b", "c", "d", "e"].map((n) => `https://public.blob.vercel-storage.com/listings/${n}.jpg`);
+    const inherited = ["f", "g"].map((n) => `https://images.psacard.com/${n}.jpg`);
+    assert.deepEqual(mergePhotos(uploads, inherited), [...uploads, inherited[0]]);
   });
 });
 

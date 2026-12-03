@@ -51,8 +51,16 @@ export function listingMatchesNumber(title: string, number: string, printed: num
     if (printed && new RegExp(`(?<!\\d)0*${digits}\\s*/\\s*0*${printed}(?!\\d)`, "i").test(title)) return true;
     if (new RegExp(`#\\s*0*${digits}(?!\\d)`, "i").test(title)) return true;
     // Sellers also write the number bare — "Rayquaza ex Black Star Promo 039
-    // PSA 8" — with no # and no /total. The lookarounds keep 1039 and 390 out.
-    return new RegExp(`(?<!\\d)0*${digits}(?!\\d)`, "i").test(title);
+    // PSA 8" — with no # and no /total. Only a zero-padded 3-digit token
+    // counts: a bare 6 would also match a grade ("Expedition 40/165 PSA 6"),
+    // a lot size ("lot of 6 cards"), or the numerator of another card's
+    // fraction ("5/82 PSA 8" for a #5 card). The lookarounds keep 1039
+    // and 390 out.
+    const padded = digits.padStart(3, "0");
+    if (padded.length === 3 && padded !== digits) {
+      return new RegExp(`(?<!\\d)${padded}(?!\\d)`, "i").test(title);
+    }
+    return false;
   }
   if (!trimmed) return true;
   return new RegExp(`\\b${trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(title);

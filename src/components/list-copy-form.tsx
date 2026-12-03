@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, releaseYear } from "@/lib/format";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
+import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, isWear, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
@@ -25,12 +26,6 @@ export type ListableEntry = {
   /** Official slab photos resolved from the cert, cached on the entry. */
   slabPhotos?: string[];
 };
-
-const MAX_BYTES = 700_000;
-
-function isImageFile(file: File): boolean {
-  return file.size > 0 && file.size <= MAX_BYTES && ["image/jpeg", "image/png", "image/webp"].includes(file.type);
-}
 
 export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: PublicCard }) {
   const [price, setPrice] = useState("");
@@ -77,12 +72,16 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     if (!picked) return;
     const next: File[] = [];
     const nextPreviews: string[] = [];
+    // Slots left after the slab photos inherited from the cert lookup —
+    // the old check counted new files only, so a graded copy with slab
+    // photos could be pushed past 6 total.
+    const remaining = remainingPhotoSlots(photoCount);
     for (const file of [...picked]) {
-      if (files.length + next.length >= MAX_LISTING_PHOTOS) {
+      if (next.length >= remaining) {
         setError(`At most ${MAX_LISTING_PHOTOS} photos per listing.`);
         break;
       }
-      if (!isImageFile(file)) {
+      if (!isListingPhotoFile(file)) {
         setError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
         continue;
       }
@@ -219,10 +218,10 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
             type="file"
             accept="image/jpeg,image/png,image/webp"
             multiple
-            className="hidden"
+            className="sr-only"
             onChange={(event) => addPhotos(event.target.files)}
           />
-          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
+          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={photoCount >= MAX_LISTING_PHOTOS}>
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
           <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP, 700 KB max each. Buyers see your photos, not the catalog picture.</p>

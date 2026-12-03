@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { put } from "@vercel/blob";
+import { MAX_LISTING_PHOTOS } from "@/lib/marketplace";
+import { MAX_LISTING_PHOTO_BYTES, photoExtension } from "@/lib/listing-photos";
 import { guardWrite } from "@/lib/market-guard";
 
 export const runtime = "nodejs";
@@ -19,17 +21,9 @@ export const runtime = "nodejs";
  * this route answers 503 with setup instructions instead of failing.
  * Uploaded blobs are orphaned if the listing is never created — the
  * listing form uploads at submit time, so that window is seconds.
+ * Limits live in src/lib/listing-photos.ts so the forms check the same
+ * rules before uploading.
  */
-const MAX_PHOTOS = 6;
-const MAX_BYTES = 700_000;
-
-function extension(bytes: Buffer): string | null {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "jpg";
-  if (bytes[0] === 0x89 && bytes.toString("ascii", 1, 4) === "PNG") return "png";
-  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "webp";
-  return null;
-}
-
 export async function POST(request: Request) {
   const checked = await guardWrite(request, "listing-photos");
   if ("response" in checked) return checked.response;
@@ -47,16 +41,16 @@ export async function POST(request: Request) {
     return Response.json({ error: "Those photos didn’t come through." }, { status: 400 });
   }
   const files = form.getAll("photos").filter((entry): entry is File => entry instanceof File);
-  if (files.length === 0 || files.length > MAX_PHOTOS) {
-    return Response.json({ error: `Add between 1 and ${MAX_PHOTOS} photos.` }, { status: 400 });
+  if (files.length === 0 || files.length > MAX_LISTING_PHOTOS) {
+    return Response.json({ error: `Add between 1 and ${MAX_LISTING_PHOTOS} photos.` }, { status: 400 });
   }
   const urls: string[] = [];
   for (const file of files) {
-    if (file.size === 0 || file.size > MAX_BYTES) {
+    if (file.size === 0 || file.size > MAX_LISTING_PHOTO_BYTES) {
       return Response.json({ error: "Each photo must be a JPEG, PNG, or WebP under 700 KB." }, { status: 400 });
     }
     const bytes = Buffer.from(await file.arrayBuffer());
-    const ext = extension(bytes);
+    const ext = photoExtension(bytes);
     if (!ext) {
       return Response.json({ error: "Each photo must be a JPEG, PNG, or WebP." }, { status: 400 });
     }

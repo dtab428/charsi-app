@@ -192,7 +192,7 @@ export function AddToCollection({
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
-                        className="hidden"
+                        className="sr-only"
                         onChange={(event) => {
                           const file = event.target.files?.[0];
                           if (file) void readCertFromPhoto(file);
