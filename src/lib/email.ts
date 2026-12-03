@@ -121,14 +121,14 @@ export function buildAuctionWonEmail(input: AuctionEmailInput & { winnerName: st
     "",
     `You won the auction for ${card} at ${dollars(input.amountCents)}.`,
     "",
-    `The seller is ${input.sellerName} — they'll be in touch about payment. Charsi auctions don't take payment in the app yet, so arrange payment with the seller directly, then they mark the listing sold.`,
+    `The seller is ${input.sellerName} — you can pay in the app from the listing page (use “Pay now”), or arrange payment with the seller directly. Once they’ve marked it sold, the order shows in your order history.`,
     "",
     `View the listing: ${input.url}`,
   ].join("\n");
   const html = [
     `<p>${escapeHtml(auctionGreeting(input.winnerName))}</p>`,
     `<p>You won the auction for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a> at ${escapeHtml(dollars(input.amountCents))}.</p>`,
-    `<p>The seller is ${escapeHtml(input.sellerName)} — they'll be in touch about payment. Charsi auctions don't take payment in the app yet, so arrange payment with the seller directly, then they mark the listing sold.</p>`,
+    `<p>The seller is ${escapeHtml(input.sellerName)} — you can pay in the app from the listing page (use “Pay now”), or arrange payment with the seller directly. Once they’ve marked it sold, the order shows in your order history.</p>`,
   ].join("");
   return { subject, text, html };
 }
@@ -210,6 +210,149 @@ export function buildReservedReminderEmail(input: AuctionEmailInput & { sellerNa
     `<p>${escapeHtml(auctionGreeting(input.sellerName))}</p>`,
     `<p>It's been ${input.daysReserved} days since ${escapeHtml(input.winnerName)} won your auction for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a> at ${escapeHtml(dollars(input.amountCents))}, and the sale is still waiting on payment.</p>`,
     `<p>If they've paid, mark the listing sold from the listing page. If they don't follow through, use “Winner didn't pay” there — that ends the listing and frees the card to list again.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/**
+ * Payment emails (feature 4). All pure builders, like the auction ones
+ * above. These are transactional — the buyer and the seller need to know
+ * the money moved whether or not they opted in to listing alerts — so
+ * the webhook sends them whenever an email address is on file, and never
+ * throws.
+ */
+
+export type PaymentEmailInput = {
+  cardName: string;
+  printLabel: string;
+  url: string;
+  amountCents: number;
+};
+
+/** To the buyer, when their payment for a listing goes through. */
+export function buildPaymentReceivedBuyerEmail(input: PaymentEmailInput & { buyerName: string; sellerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `Payment received — ${input.cardName} on Charsi`;
+  const text = [
+    auctionGreeting(input.buyerName),
+    "",
+    `Your payment of ${dollars(input.amountCents)} for ${card} went through. The seller is ${input.sellerName} — they'll ship it and add tracking to the order.`,
+    "",
+    `View the order: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.buyerName))}</p>`,
+    `<p>Your payment of ${escapeHtml(dollars(input.amountCents))} for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a> went through. The seller is ${escapeHtml(input.sellerName)} — they'll ship it and add tracking to the order.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To the seller, when a buyer pays for their listing. */
+export function buildPaymentReceivedSellerEmail(input: PaymentEmailInput & { sellerName: string; buyerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `${input.buyerName} paid for your ${input.cardName}`;
+  const text = [
+    auctionGreeting(input.sellerName),
+    "",
+    `${input.buyerName} paid ${dollars(input.amountCents)} for ${card}. The money is on its way to your connected payout account on Stripe's normal schedule — ship the card and add the tracking number to the order.`,
+    "",
+    `Once you've shipped it, mark the order shipped from the order page.`,
+    "",
+    `View the order: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.sellerName))}</p>`,
+    `<p>${escapeHtml(input.buyerName)} paid ${escapeHtml(dollars(input.amountCents))} for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a>. The money is on its way to your connected payout account on Stripe's normal schedule — ship the card and add the tracking number to the order.</p>`,
+    `<p>Once you've shipped it, mark the order shipped from the order page.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To the buyer, when a refund is issued for their order. */
+export function buildRefundIssuedBuyerEmail(input: PaymentEmailInput & { buyerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `Refund issued — ${input.cardName} on Charsi`;
+  const text = [
+    auctionGreeting(input.buyerName),
+    "",
+    `A refund of ${dollars(input.amountCents)} was issued for ${card}. It goes back to the payment method you used — it can take 5–10 business days to show up, depending on your bank.`,
+    "",
+    `View the order: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.buyerName))}</p>`,
+    `<p>A refund of ${escapeHtml(dollars(input.amountCents))} was issued for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a>. It goes back to the payment method you used — it can take 5–10 business days to show up, depending on your bank.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To the seller, when a dispute (chargeback) is opened on their sale — they are the respondent and must submit evidence. */
+export function buildDisputeOpenedSellerEmail(input: PaymentEmailInput & { sellerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `A dispute was opened on your ${input.cardName} sale`;
+  const text = [
+    auctionGreeting(input.sellerName),
+    "",
+    `The buyer opened a dispute with their bank over ${dollars(input.amountCents)} for ${card}. The dispute is on your Stripe connected account, so you are the respondent — submit your shipping and delivery evidence in your Stripe Express dashboard. Charsi can supply the order record if you need it.`,
+    "",
+    `View the order: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.sellerName))}</p>`,
+    `<p>The buyer opened a dispute with their bank over ${escapeHtml(dollars(input.amountCents))} for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a>. The dispute is on your Stripe connected account, so you are the respondent — submit your shipping and delivery evidence in your Stripe Express dashboard. Charsi can supply the order record if you need it.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To the buyer, when a dispute they filed is opened — what happens next. */
+export function buildDisputeOpenedBuyerEmail(input: PaymentEmailInput & { buyerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `Your dispute for ${input.cardName} was opened`;
+  const text = [
+    auctionGreeting(input.buyerName),
+    "",
+    `Your bank opened a dispute over ${dollars(input.amountCents)} for ${card}. The order is on hold while the bank reviews it — the seller has been asked to submit their shipping evidence, and Charsi is mediating. You'll hear the outcome here.`,
+    "",
+    `View the order: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.buyerName))}</p>`,
+    `<p>Your bank opened a dispute over ${escapeHtml(dollars(input.amountCents))} for <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a>. The order is on hold while the bank reviews it — the seller has been asked to submit their shipping evidence, and Charsi is mediating. You'll hear the outcome here.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To an auction winner who still hasn't paid — a nudge to pay in the app. */
+export function buildWinnerPaymentReminderEmail(input: PaymentEmailInput & { winnerName: string }): AlertEmail {
+  const card = auctionCardLine(input.cardName, input.printLabel);
+  const subject = `Your ${input.cardName} win is waiting on payment`;
+  const text = [
+    auctionGreeting(input.winnerName),
+    "",
+    `You won ${card} at ${dollars(input.amountCents)} and the sale is still waiting on payment. Pay in the app from the listing page — use “Pay now” — and the seller will ship it. If you no longer want it, let the seller know so they can release it to the next bidder.`,
+    "",
+    `Pay now: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.winnerName))}</p>`,
+    `<p>You won <a href="${escapeHtml(input.url)}">${escapeHtml(card)}</a> at ${escapeHtml(dollars(input.amountCents))} and the sale is still waiting on payment. Pay in the app from the listing page — use “Pay now” — and the seller will ship it. If you no longer want it, let the seller know so they can release it to the next bidder.</p>`,
+  ].join("");
+  return { subject, text, html };
+}
+
+/** To a seller, when a payout lands in their bank account. */
+export function buildPayoutSentEmail(input: { sellerName: string; amountCents: number; arrivalDate: string | null; url: string }): AlertEmail {
+  const subject = `Your Charsi payout of ${dollars(input.amountCents)} is on its way`;
+  const text = [
+    auctionGreeting(input.sellerName),
+    "",
+    `Stripe sent a payout of ${dollars(input.amountCents)} to your bank${input.arrivalDate ? ` — expected ${input.arrivalDate}` : ""}. The full history lives in your Stripe Express dashboard.`,
+    "",
+    `Your account: ${input.url}`,
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(auctionGreeting(input.sellerName))}</p>`,
+    `<p>Stripe sent a payout of ${escapeHtml(dollars(input.amountCents))} to your bank${input.arrivalDate ? ` — expected ${escapeHtml(input.arrivalDate)}` : ""}. The full history lives in your Stripe Express dashboard.</p>`,
   ].join("");
   return { subject, text, html };
 }

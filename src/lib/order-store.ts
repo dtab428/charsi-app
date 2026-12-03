@@ -1,0 +1,460 @@
+import { getCatalog } from "./catalog";
+import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { isPaymentsNotSetupError } from "./connect";
+import type { Order, OrderRole, OrderStatus } from "./orders";
+import { printLabel } from "./prints";
+import { WEAR_LABEL, isWear } from "./wear";
+
+/**
+ * Server-only data access for real orders and the payment ledger
+ * (migration 009). Routes and the Stripe webhook call these; nothing
+ * here is imported by client code. Every function throws
+ * DatabaseUnavailableError when DATABASE_URL is not set, and returns
+ * null / 0 / false when migration 009 is not applied yet (callers
+ * treat that as "payments not set up" instead of failing).
+ *
+ * Orders are created by the checkout route as `unpaid` when the
+ * Checkout Session is created, and the webhook flips them to `paid`
+ * when checkout.session.completed arrives. The listing is soft-reserved
+ * for the same window; the webhook (or the cron sweep) releases it.
+ */
+
+/** The order state machine (design Q6/Q10). Disputed orders return to their pre-dispute status when the dispute is won. */
+const ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  unpaid: ["paid", "cancelled", "disputed"],
+  paid: ["shipped", "refunded", "disputed"],
+  shipped: ["delivered", "refunded", "disputed"],
+  delivered: ["refunded", "disputed"],
+  refunded: [],
+  cancelled: [],
+  disputed: ["paid", "shipped", "delivered", "refunded"],
+};
+
+/** Pure: is this status change allowed? */
+export function canTransitionOrder(from: OrderStatus, to: OrderStatus): boolean {
+  return (ORDER_TRANSITIONS[from] ?? []).includes(to);
+}
+
+type OrderDbRow = {
+  id: string;
+  listingId: string;
+  buyerId: string;
+  buyerName: string | null;
+  sellerId: string;
+  finalCents: number;
+  feeCents: number;
+  sellerReceivesCents: number;
+  status: OrderStatus;
+  statusBeforeDispute: OrderStatus | null;
+  refundRequested: boolean;
+  refundReason: string | null;
+  stripeCheckoutSessionId: string | null;
+  stripePaymentIntentId: string | null;
+  stripeChargeId: string | null;
+  paymentMethod: string | null;
+  shippingCarrier: string | null;
+  shippingTracking: string | null;
+  shippingAddress: string | null;
+  date: string;
+  cardId: string;
+  printSlug: string;
+  kind: string;
+  company: string | null;
+  grade: string | null;
+  wear: string | null;
+  sellerName: string;
+};
+
+const ORDER_COLS = [
+  "o.id",
+  'o.listing_id AS "listingId"',
+  'o.buyer_id AS "buyerId"',
+  'o.buyer_name AS "buyerName"',
+  'o.seller_id AS "sellerId"',
+  'o.final_cents AS "finalCents"',
+  'o.fee_cents AS "feeCents"',
+  'o.seller_receives_cents AS "sellerReceivesCents"',
+  "o.status",
+  'o.status_before_dispute AS "statusBeforeDispute"',
+  'o.refund_requested AS "refundRequested"',
+  'o.refund_reason AS "refundReason"',
+  'o.stripe_checkout_session_id AS "stripeCheckoutSessionId"',
+  'o.stripe_payment_intent_id AS "stripePaymentIntentId"',
+  'o.stripe_charge_id AS "stripeChargeId"',
+  'o.payment_method AS "paymentMethod"',
+  'o.shipping_carrier AS "shippingCarrier"',
+  'o.shipping_tracking AS "shippingTracking"',
+  'o.shipping_address AS "shippingAddress"',
+  `to_char(o.created_at, 'YYYY-MM-DD') AS "date"`,
+  'l.card_id AS "cardId"',
+  'l.print_slug AS "printSlug"',
+  "l.kind",
+  "l.company",
+  "l.grade",
+  "l.wear",
+  'l.seller_name AS "sellerName"',
+].join(", ");
+
+const ORDER_JOIN = "orders o JOIN listings l ON l.id = o.listing_id";
+
+/** Map a DB row onto the shared Order shape, with the role relative to the viewer. */
+function toOrder(row: OrderDbRow, viewerId: string): Order {
+  const card = getCatalog().cards.find((entry) => entry.id === row.cardId);
+  const role: OrderRole = row.buyerId === viewerId ? "bought" : "sold";
+  const condition = row.kind === "graded" ? `${row.company ?? ""} ${row.grade ?? ""}`.trim() || null : (row.wear && isWear(row.wear) ? WEAR_LABEL[row.wear] : (row.wear ?? null));
+  return {
+    id: row.id,
+    date: row.date,
+    cardName: card?.name ?? row.cardId,
+    printLabel: printLabel(row.printSlug),
+    condition,
+    priceCents: row.finalCents,
+    status: row.status,
+    role,
+    buyer: row.buyerId === viewerId ? "you" : (row.buyerName ?? row.buyerId),
+    seller: row.sellerId === viewerId ? "you" : row.sellerName,
+    // Fees: the DB records fee_cents (zero today). The display rule
+    // (design Q4) is "no fee is shown until the model is decided", so
+    // a zero fee maps to null ("—") on the page, not $0.00.
+    breakdown: { itemCents: row.finalCents, shippingCents: null, feesCents: row.feeCents > 0 ? row.feeCents : null, taxCents: null, totalCents: row.finalCents },
+    shipping: { carrier: row.shippingCarrier, trackingNumber: row.shippingTracking, address: row.shippingAddress },
+    paymentMethod: row.paymentMethod,
+    isDemo: false,
+    refundRequested: row.refundRequested,
+  };
+}
+
+/** Create an order. Idempotent on the Checkout Session id: a retry returns the existing row's id. */
+export async function createOrder(input: {
+  listingId: string;
+  buyerId: string;
+  buyerName: string | null;
+  sellerId: string;
+  finalCents: number;
+  feeCents: number;
+  sellerReceivesCents: number;
+  stripeCheckoutSessionId: string;
+  /** 'unpaid' when the session is created; 'paid' when the webhook creates the order as a fallback. */
+  status?: "unpaid" | "paid";
+}): Promise<string | null> {
+  try {
+    const row = await dbOne<{ id: string }>(
+      `INSERT INTO orders (listing_id, buyer_id, buyer_name, seller_id, final_cents, fee_cents, seller_receives_cents, status, stripe_checkout_session_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (stripe_checkout_session_id) DO NOTHING
+       RETURNING id`,
+      [input.listingId, input.buyerId, input.buyerName, input.sellerId, input.finalCents, input.feeCents, input.sellerReceivesCents, input.status ?? "unpaid", input.stripeCheckoutSessionId],
+    );
+    if (row) return row.id;
+    // Conflict: the order already exists — return its id.
+    const existing = await getOrderBySessionId(input.stripeCheckoutSessionId);
+    return existing?.id ?? null;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * One order by id, for a participant only — a buyer or seller who is not
+ * a party to the order gets null. Returns the public Order shape, or
+ * null when the order is missing, 009 is not applied, or the viewer is
+ * not a party. (Demo orders live in the seed, not here.)
+ */
+export async function getDbOrder(id: string, viewerId: string): Promise<Order | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  try {
+    const row = await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.id = $1 AND (o.buyer_id = $2 OR o.seller_id = $2)`, [id, viewerId]);
+    return row ? toOrder(row, viewerId) : null;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/** The newest non-cancelled order for a listing, if any — the listing page's payment state. */
+export async function getOrderForListing(listingId: string): Promise<OrderDbRow | null> {
+  try {
+    return await dbOne<OrderDbRow>(
+      `SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.listing_id = $1 AND o.status <> 'cancelled' ORDER BY o.created_at DESC LIMIT 1`,
+      [listingId],
+    );
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/** The user's real orders (bought and sold), newest first. Empty when 009 is not applied. */
+export async function listOrdersForUser(userId: string): Promise<Order[]> {
+  try {
+    const rows = await dbQuery<OrderDbRow>(
+      `SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.buyer_id = $1 OR o.seller_id = $1 ORDER BY o.created_at DESC LIMIT 50`,
+      [userId],
+    );
+    return rows.map((row) => toOrder(row, userId));
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+export async function getOrderBySessionId(sessionId: string): Promise<OrderDbRow | null> {
+  try {
+    return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_checkout_session_id = $1`, [sessionId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getOrderByPaymentIntentId(paymentIntentId: string): Promise<OrderDbRow | null> {
+  try {
+    return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_payment_intent_id = $1 ORDER BY o.created_at DESC LIMIT 1`, [paymentIntentId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getOrderByChargeId(chargeId: string): Promise<OrderDbRow | null> {
+  try {
+    return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_charge_id = $1 ORDER BY o.created_at DESC LIMIT 1`, [chargeId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Move an order to a new status, enforcing the state machine. Moving to
+ * `disputed` remembers the current status so a won dispute can restore
+ * it; moving out of `disputed` clears the memory. Returns the order id
+ * and its new status, or null when the transition is not allowed / the
+ * order is missing.
+ * Extra fields (tracking, payment ids, refund flags) ride along in the
+ * same update so a state change and its data land together. Returns the
+ * order id and its new status (callers re-read the joined row when they
+ * need card/listing details).
+ */
+export async function updateOrderStatus(
+  id: string,
+  to: OrderStatus,
+  extra: { shippingCarrier?: string | null; shippingTracking?: string | null; shippingAddress?: string | null; paymentMethod?: string | null; stripePaymentIntentId?: string | null; stripeChargeId?: string | null; refundRequested?: boolean; refundReason?: string | null } = {},
+): Promise<{ id: string; status: OrderStatus } | null> {
+  try {
+    const current = await dbOne<{ status: OrderStatus; statusBeforeDispute: OrderStatus | null }>(
+      `SELECT status, status_before_dispute AS "statusBeforeDispute" FROM orders WHERE id = $1`,
+      [id],
+    );
+    if (!current) return null;
+    if (!canTransitionOrder(current.status, to)) return null;
+    const sets: string[] = ["status = $2", "updated_at = now()"];
+    const params: unknown[] = [id, to];
+    if (to === "disputed") {
+      params.push(current.status);
+      sets.push(`status_before_dispute = $${params.length}`);
+    } else if (current.status === "disputed") {
+      sets.push("status_before_dispute = NULL");
+    }
+    const push = (column: string, value: unknown) => {
+      params.push(value);
+      sets.push(`${column} = $${params.length}`);
+    };
+    if (extra.shippingCarrier !== undefined) push("shipping_carrier", extra.shippingCarrier);
+    if (extra.shippingTracking !== undefined) push("shipping_tracking", extra.shippingTracking);
+    if (extra.shippingAddress !== undefined) push("shipping_address", extra.shippingAddress);
+    if (extra.paymentMethod !== undefined) push("payment_method", extra.paymentMethod);
+    if (extra.stripePaymentIntentId !== undefined) push("stripe_payment_intent_id", extra.stripePaymentIntentId);
+    if (extra.stripeChargeId !== undefined) push("stripe_charge_id", extra.stripeChargeId);
+    if (extra.refundRequested !== undefined) push("refund_requested", extra.refundRequested);
+    if (extra.refundReason !== undefined) push("refund_reason", extra.refundReason);
+    return await dbOne<{ id: string; status: OrderStatus }>(
+      `UPDATE orders SET ${sets.join(", ")} WHERE id = $1 AND status = $${params.length + 1} RETURNING id, status`,
+      [...params, current.status],
+    );
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/** One order row by id (joined with its listing), or null. Used by the order-actions route, which needs the buyer/seller ids. */
+export async function getOrderRow(id: string): Promise<OrderDbRow | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  try {
+    return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.id = $1`, [id]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Set (or clear) a buyer's refund request. Only on a paid, shipped or
+ * delivered order, and only when the request state actually changes.
+ * Returns false when there is nothing to change.
+ */
+export async function setRefundRequest(id: string, requested: boolean, reason?: string | null): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE orders
+          SET refund_requested = $2, refund_reason = $3, updated_at = now()
+        WHERE id = $1 AND status IN ('paid', 'shipped', 'delivered') AND refund_requested <> $2
+      RETURNING id`,
+      [id, requested, requested ? (reason ?? null) : null],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Cancel every unpaid order on a listing — the "Winner didn't pay" release. Returns how many were cancelled. */
+export async function cancelOrdersForListing(listingId: string): Promise<number> {
+  try {
+    const rows = await dbQuery<{ id: string }>(`UPDATE orders SET status = 'cancelled', updated_at = now() WHERE listing_id = $1 AND status = 'unpaid' RETURNING id`, [listingId]);
+    return rows.length;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return 0;
+    throw error;
+  }
+}
+
+export type PaymentEventType =
+  | "checkout_completed"
+  | "payment_succeeded"
+  | "payment_failed"
+  | "refund"
+  | "dispute_opened"
+  | "dispute_closed"
+  | "payout_paid"
+  | "payout_failed"
+  | "transfer_created";
+
+/**
+ * Record one ledger row. Idempotent on the Stripe event id: a second
+ * delivery of the same event inserts nothing and returns false — the
+ * webhook uses that to skip re-processing.
+ */
+export async function recordPaymentEvent(input: { orderId: string | null; type: PaymentEventType; stripeEventId: string; amountCents?: number | null }): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `INSERT INTO payment_events (order_id, type, stripe_event_id, amount_cents) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (stripe_event_id) DO NOTHING RETURNING id`,
+      [input.orderId, input.type, input.stripeEventId, input.amountCents ?? null],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** True when this Stripe event id is already in the ledger. */
+export async function isPaymentEventSeen(stripeEventId: string): Promise<boolean> {
+  try {
+    const row = await dbOne<{ id: string }>(`SELECT id FROM payment_events WHERE stripe_event_id = $1`, [stripeEventId]);
+    return row !== null;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Soft-reserve a fixed-price listing for a buyer (design Q1): active →
+ * reserved for one hour while they pay. Returns false when the listing
+ * is not active (or is reserved for someone else). A second call by the
+ * same buyer extends the window instead of failing.
+ */
+export async function reserveListing(listingId: string, buyerId: string): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings
+          SET status = 'reserved', reserved_until = now() + interval '1 hour', reserved_by = $2, updated_at = now()
+        WHERE id = $1 AND listing_type = 'fixed' AND status = 'active'
+      RETURNING id`,
+      [listingId, buyerId],
+    );
+    if (rows.length > 0) return true;
+    const extended = await dbQuery<{ id: string }>(
+      `UPDATE listings
+          SET reserved_until = now() + interval '1 hour', updated_at = now()
+        WHERE id = $1 AND listing_type = 'fixed' AND status = 'reserved' AND reserved_by = $2
+      RETURNING id`,
+      [listingId, buyerId],
+    );
+    return extended.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Open the one-hour payment window on a reserved auction for its winner (the listing is already reserved; this only stamps the window). */
+export async function extendAuctionPaymentWindow(listingId: string, winnerId: string): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings
+          SET reserved_until = now() + interval '1 hour', reserved_by = $2, updated_at = now()
+        WHERE id = $1 AND listing_type = 'auction' AND status = 'reserved' AND current_bidder_id = $2
+      RETURNING id`,
+      [listingId, winnerId],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Release a soft reservation back to active — on session expiry/cancel, or when the window lapsed. */
+export async function releaseReservation(listingId: string, buyerId?: string): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings
+          SET status = 'active', reserved_until = NULL, reserved_by = NULL, updated_at = now()
+        WHERE id = $1 AND listing_type = 'fixed' AND status = 'reserved'
+          AND (reserved_until IS NULL OR reserved_until <= now() ${buyerId ? "OR reserved_by = $2" : ""})
+      RETURNING id`,
+      buyerId ? [listingId, buyerId] : [listingId],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Payment confirmed: a reserved listing becomes sold. Returns false when the listing is not reserved. */
+export async function markListingSold(listingId: string): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings SET status = 'sold', reserved_until = NULL, reserved_by = NULL, updated_at = now() WHERE id = $1 AND status = 'reserved' RETURNING id`,
+      [listingId],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Cron sweep (design Q1): stale soft reservations (window lapsed) go back to active. Returns how many were released. */
+export async function sweepStaleReservations(): Promise<number> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings
+          SET status = 'active', reserved_until = NULL, reserved_by = NULL, updated_at = now()
+        WHERE listing_type = 'fixed' AND status = 'reserved' AND reserved_until IS NOT NULL AND reserved_until <= now()
+      RETURNING id`,
+      [],
+    );
+    return rows.length;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return 0;
+    throw error;
+  }
+}

@@ -21,6 +21,22 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
+/**
+ * True when a Postgres error means the setup for a newer feature isn't
+ * there yet: missing table (42P01) or missing column (42703). Callers
+ * use it to skip quietly until the migration is applied, the same way
+ * the auction code treats a missing migration 008. DatabaseUnavailable
+ * (no DATABASE_URL) is a different error and is NOT matched here.
+ */
+export function isDbNotSetupError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    ((error as { code?: unknown }).code === "42P01" || (error as { code?: unknown }).code === "42703")
+  );
+}
+
 export function dbConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim());
 }

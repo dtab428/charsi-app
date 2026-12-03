@@ -166,12 +166,11 @@ export type CloseAuctionResult = {
  * second time. With bids the listing reserves for the winner; without
  * bids it ends.
  *
- * FEE SEAM (design Q9): v1 auctions are fee-free — no fee code, no fee
- * column, no fee math anywhere in the auction flow. When the fee model
- * lands, this is the ONE place it hooks in: closeAuction is the only
- * function that knows the final price and the winner, so a future
- * recordSale({ listingId, finalCents, buyerId, sellerId }) call goes
- * here. Nothing else in the auction flow needs to know about fees.
+ * FEE SEAM (design Q4/Q9): v1 auctions are fee-free — no fee code, no fee
+ * column, no fee math anywhere in the auction flow. The fee is computed
+ * once, in exactly one place, when the winner actually pays: the webhook
+ * calls computeFee (fees.ts) on checkout.session.completed. When the fee
+ * model lands, only fees.ts changes — closeAuction stays fee-free.
  */
 export async function closeAuction(listingId: string): Promise<CloseAuctionResult | null> {
   const row = await dbOne<{

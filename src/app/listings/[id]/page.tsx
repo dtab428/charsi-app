@@ -4,7 +4,9 @@ import { SiteHeader } from "@/components/account-menu";
 import { ListingDetail } from "@/components/listing-detail";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
+import { getOrderForListing } from "@/lib/order-store";
 import { currentUser } from "@/lib/session";
+import { stripeStatus } from "@/lib/stripe";
 
 type Params = Promise<{ id: string }>;
 
@@ -26,6 +28,15 @@ export default async function ListingPage({ params }: { params: Params }) {
   const verification = await getVerification(listing.id)
     .then((row) => (row ? publicVerification(row) : null))
     .catch(() => null);
+  // Payment state (migration 009): the newest live order on this listing
+  // tells the detail view whether the viewer can pay now, and whether
+  // the seller's Mark as sold waits on an unpaid order. A missing 009
+  // reads as "no order" — the page never errors for it.
+  const order = await getOrderForListing(listing.id).catch(() => null);
+  const orderUnpaid = order?.status === "unpaid";
+  const canPayNow = orderUnpaid && order?.buyerId === user?.id;
+  const stripe = stripeStatus();
+  const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -33,6 +44,9 @@ export default async function ListingPage({ params }: { params: Params }) {
         <ListingDetail
           listing={listing}
           viewerId={user?.id ?? null}
+          paymentMode={paymentMode}
+          canPayNow={canPayNow}
+          orderUnpaid={orderUnpaid}
           verification={
             verification
               ? {

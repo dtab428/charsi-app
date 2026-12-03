@@ -8,8 +8,8 @@ function html(element: React.ReactElement): string {
   return renderToStaticMarkup(element);
 }
 
-test("order details show the order number, card, price, timeline and demo note", () => {
-  const order = getOrderById("demo-1001");
+test("order details show the order number, card, price, timeline and demo note", async () => {
+  const order = await getOrderById("demo-1001");
   assert.ok(order);
   const markup = html(<OrderDetails order={order} />);
   assert.match(markup, /demo-1001/);
@@ -26,8 +26,8 @@ test("order details show the order number, card, price, timeline and demo note",
   assert.match(markup, /Payment/);
 });
 
-test("order details never invent shipping or payment data for demo orders", () => {
-  const order = getOrderById("demo-1002");
+test("order details never invent shipping or payment data for demo orders", async () => {
+  const order = await getOrderById("demo-1002");
   assert.ok(order);
   const markup = html(<OrderDetails order={order} />);
   // The shipped Dragonite is still waiting on delivery.
@@ -39,8 +39,8 @@ test("order details never invent shipping or payment data for demo orders", () =
   assert.doesNotMatch(markup, /Visa|Mastercard|••••/);
 });
 
-test("refunded order shows the refund path, not delivery", () => {
-  const order = getOrderById("demo-1004");
+test("refunded order shows the refund path, not delivery", async () => {
+  const order = await getOrderById("demo-1004");
   assert.ok(order);
   const markup = html(<OrderDetails order={order} />);
   assert.match(markup, /Refunded/);

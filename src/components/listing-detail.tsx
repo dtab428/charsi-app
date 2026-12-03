@@ -125,10 +125,19 @@ export function ListingDetail({
   listing,
   viewerId,
   verification,
+  paymentMode = "unconfigured",
+  canPayNow = false,
+  orderUnpaid = false,
 }: {
   listing: PublicListing;
   viewerId: string | null;
   verification?: ListingVerification | null;
+  /** Stripe mode for this environment: test, live, or unconfigured. Drives the Buy button copy. */
+  paymentMode?: "test" | "live" | "unconfigured";
+  /** The viewer is the buyer of an unpaid order on this listing — show Pay now. */
+  canPayNow?: boolean;
+  /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
+  orderUnpaid?: boolean;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -186,9 +195,11 @@ export function ListingDetail({
   const [banner] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     const query = new URLSearchParams(window.location.search).get("checkout");
+    if (query === "success")
+      return "Payment submitted — we're confirming it now. The order will appear in Order history once it's confirmed.";
     if (query === "test-success")
-      return "Test checkout completed in test mode. No real money moved and no order was recorded — checkout webhooks arrive in slice 3.";
-    if (query === "cancelled") return "Test checkout was cancelled. The listing is still for sale.";
+      return "Test checkout completed in test mode. No real money moved — the order appears in Order history once it's confirmed.";
+    if (query === "cancelled") return "Checkout was cancelled. The listing is still for sale.";
     return null;
   });
 
@@ -350,7 +361,7 @@ export function ListingDetail({
     });
     const payload = (await response.json()) as { error?: string; url?: string };
     if (!response.ok || !payload.url) {
-      setCheckoutError(payload.error ?? "Test checkout couldn’t start.");
+      setCheckoutError(payload.error ?? "Checkout couldn’t start.");
       setCheckoutBusy(false);
       return;
     }
@@ -590,7 +601,7 @@ export function ListingDetail({
       ? null
       : listing.status === "reserved"
         ? isWinner
-          ? `You won this auction for ${money((currentBidCents ?? 0) / 100, "USD")} — the seller will be in touch about payment.`
+          ? `You won this auction for ${money((currentBidCents ?? 0) / 100, "USD")} — pay now below, or arrange payment with the seller directly.`
           : `${listing.currentBidderName ?? "The winning bidder"} won this auction for ${money((currentBidCents ?? 0) / 100, "USD")}. ${isMine ? "Mark it sold once they've paid, or release it if they don't follow through." : "The sale is being arranged."}`
         : listing.status === "ended"
           ? "This auction ended with no bids."
@@ -907,8 +918,8 @@ export function ListingDetail({
                       ) : null}
                       {listing.status === "reserved" ? (
                         <>
-                          <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
-                            {markSoldBusy ? "Marking…" : "Mark as sold"}
+                          <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                            {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
                           </Button>
                           <Button type="button" size="sm" variant="outline" disabled={releaseBusy} onClick={() => void releaseWinner()}>
                             {releaseBusy ? "Releasing…" : "Winner didn't pay"}
@@ -925,6 +936,7 @@ export function ListingDetail({
                       <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
                         {listing.currentBidderName} won at {money((currentBidCents ?? 0) / 100, "USD")} — mark it sold once they’ve paid, or release it if
                         they don’t follow through.
+                        {orderUnpaid ? " Payment hasn’t confirmed yet, so Mark as sold is locked until it does." : ""}
                       </p>
                     ) : null}
                   </>
@@ -945,8 +957,8 @@ export function ListingDetail({
                       Cancel listing
                     </Button>
                     {isImported && (forSale || listing.status === "reserved") ? (
-                      <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
-                        {markSoldBusy ? "Marking…" : "Mark as sold"}
+                      <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                        {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
                       </Button>
                     ) : null}
                   </form>
@@ -1045,6 +1057,21 @@ export function ListingDetail({
                           </Button>
                         </div>
                       </form>
+                    ) : listing.status === "reserved" && isWinner && canPayNow ? (
+                      <div className="flex flex-col items-start gap-2">
+                        <p className="text-sm text-[#f3ecdf]">
+                          You won this auction for {money((currentBidCents ?? 0) / 100, "USD")} — pay now to complete the purchase.
+                        </p>
+                        <Button type="button" disabled={checkoutBusy} onClick={() => void startCheckout()}>
+                          {checkoutBusy ? "Starting checkout…" : "Pay now"}
+                        </Button>
+                        <p className="text-xs leading-relaxed text-[#b3a694]">
+                          {paymentMode === "live"
+                            ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                            : "Test mode only: Stripe opens a test Checkout page and no real money moves."}
+                        </p>
+                        {checkoutError ? <p className="text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+                      </div>
                     ) : (
                       <p className="text-sm text-[#b3a694]">
                         {listing.status === "reserved"
@@ -1060,13 +1087,24 @@ export function ListingDetail({
               ) : (
                 <>
                   <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Buy this copy</h3>
-                    <Button type="button" disabled={!forSale || checkoutBusy} onClick={() => void startCheckout()}>
-                      {checkoutBusy ? "Starting test checkout…" : "Buy — test checkout"}
+                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{canPayNow ? "Pay for this copy" : "Buy this copy"}</h3>
+                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
+                      {checkoutBusy
+                        ? "Starting checkout…"
+                        : canPayNow
+                          ? "Pay now"
+                          : paymentMode === "live"
+                            ? "Buy"
+                            : "Buy — test checkout"}
                     </Button>
                     <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                      Test mode only: Stripe opens a test Checkout page and no real money moves. No order is recorded yet — that arrives with checkout webhooks
-                      in slice 3.
+                      {paymentMode === "unconfigured"
+                        ? "Checkout isn’t set up yet."
+                        : canPayNow
+                          ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
+                          : paymentMode === "live"
+                            ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                            : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
                     </p>
                     {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
                   </div>

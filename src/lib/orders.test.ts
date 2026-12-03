@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getOrderById, orderTimeline } from "./orders";
+import { getOrderById, orderTimeline, type Order } from "./orders";
 import { SEED_ORDERS } from "./seed-orders";
 
 describe("getOrderById", () => {
-  it("returns the demo order for a known id", () => {
-    const order = getOrderById("demo-1001");
+  it("returns the demo order for a known id", async () => {
+    const order = await getOrderById("demo-1001");
     assert.equal(order?.cardName, "Charizard ex");
     assert.equal(order?.printLabel, "Holo");
     assert.equal(order?.status, "delivered");
@@ -13,9 +13,9 @@ describe("getOrderById", () => {
     assert.equal(order?.isDemo, true);
   });
 
-  it("returns null for an unknown id", () => {
-    assert.equal(getOrderById("no-such-order"), null);
-    assert.equal(getOrderById(""), null);
+  it("returns null for an unknown id", async () => {
+    assert.equal(await getOrderById("no-such-order"), null);
+    assert.equal(await getOrderById(""), null);
   });
 });
 
@@ -38,33 +38,78 @@ describe("seed order shape", () => {
   });
 });
 
+function orderWithStatus(status: Order["status"]): Order {
+  return {
+    id: "test",
+    date: "2026-12-03",
+    cardName: "Test card",
+    printLabel: "Holo",
+    condition: "PSA 8",
+    priceCents: 10000,
+    status,
+    role: "bought",
+    buyer: "you",
+    seller: "seller-1",
+    breakdown: { itemCents: 10000, shippingCents: null, feesCents: null, taxCents: null, totalCents: 10000 },
+    shipping: { carrier: null, trackingNumber: null, address: null },
+    paymentMethod: null,
+    isDemo: false,
+  };
+}
+
 describe("orderTimeline", () => {
-  it("delivered: every step done", () => {
-    const order = getOrderById("demo-1001");
+  it("delivered: every step done", async () => {
+    const order = await getOrderById("demo-1001");
     assert.ok(order);
     assert.deepEqual(orderTimeline(order), [
       { label: "Ordered", state: "done" },
+      { label: "Paid", state: "done" },
       { label: "Shipped", state: "done" },
       { label: "Delivered", state: "done" },
     ]);
   });
 
-  it("shipped: delivered still pending", () => {
-    const order = getOrderById("demo-1002");
+  it("shipped: delivered still pending", async () => {
+    const order = await getOrderById("demo-1002");
     assert.ok(order);
     assert.deepEqual(orderTimeline(order), [
       { label: "Ordered", state: "done" },
+      { label: "Paid", state: "done" },
       { label: "Shipped", state: "done" },
       { label: "Delivered", state: "pending" },
     ]);
   });
 
-  it("refunded: ordered → refunded, no delivered step", () => {
-    const order = getOrderById("demo-1004");
+  it("refunded: ordered → refunded, no delivered step", async () => {
+    const order = await getOrderById("demo-1004");
     assert.ok(order);
     assert.deepEqual(orderTimeline(order), [
       { label: "Ordered", state: "done" },
       { label: "Refunded", state: "done" },
+    ]);
+  });
+
+  it("unpaid: only ordered done", () => {
+    assert.deepEqual(orderTimeline(orderWithStatus("unpaid")), [
+      { label: "Ordered", state: "done" },
+      { label: "Paid", state: "pending" },
+      { label: "Shipped", state: "pending" },
+      { label: "Delivered", state: "pending" },
+    ]);
+  });
+
+  it("disputed: ordered → paid → disputed", () => {
+    assert.deepEqual(orderTimeline(orderWithStatus("disputed")), [
+      { label: "Ordered", state: "done" },
+      { label: "Paid", state: "done" },
+      { label: "Disputed", state: "done" },
+    ]);
+  });
+
+  it("cancelled: ordered → cancelled", () => {
+    assert.deepEqual(orderTimeline(orderWithStatus("cancelled")), [
+      { label: "Ordered", state: "done" },
+      { label: "Cancelled", state: "done" },
     ]);
   });
 });

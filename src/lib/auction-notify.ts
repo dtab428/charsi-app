@@ -49,7 +49,8 @@ function cardNameFor(cardId: string): string {
   return getCatalog().cards.find((card) => card.id === cardId)?.name ?? cardId;
 }
 
-async function emailFor(userId: string): Promise<string | null> {
+/** The email address on file for a user (their listing-alerts address), or null. Shared by the payment webhook — transactional emails send whenever an address is on file. */
+export async function emailFor(userId: string): Promise<string | null> {
   try {
     const settings = await getAlertSettings(userId);
     return settings?.email?.trim() ? settings.email : null;

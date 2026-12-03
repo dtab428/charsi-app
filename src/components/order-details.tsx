@@ -1,5 +1,6 @@
 import { money } from "@/lib/format";
 import { orderTimeline, type Order } from "@/lib/orders";
+import { OrderActions } from "@/components/order-actions";
 
 const SECTION = "rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4";
 const HEADING = "mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase";
@@ -38,7 +39,7 @@ export function OrderDetails({ order }: { order: Order }) {
     <div className="flex flex-col gap-6">
       {demo ? (
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#ecd0ab]">
-          Demo order — placeholder values, not a real purchase. Real order history arrives with checkout in slice 3.
+          Demo order — placeholder values, not a real purchase.
         </p>
       ) : null}
 
@@ -95,6 +96,8 @@ export function OrderDetails({ order }: { order: Order }) {
         <h3 className={HEADING}>Payment</h3>
         <DetailRow label="Method">{order.paymentMethod ?? notRecorded}</DetailRow>
       </section>
+
+      {!demo ? <OrderActions order={order} /> : null}
     </div>
   );
 }
