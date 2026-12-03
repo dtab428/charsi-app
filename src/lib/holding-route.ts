@@ -1,10 +1,12 @@
 import { getCatalog, toPublic } from "@/lib/catalog";
+import { asCertNumber } from "@/lib/cert";
 import { holoScan } from "@/lib/facts";
 import {
   addToCollection,
   FullError,
   listCollection,
   removeFromCollection,
+  setCert,
   setQuantity,
   type Bucket,
   type CollectionEntry,
@@ -13,6 +15,7 @@ import { GRADES, type Company } from "@/lib/feed";
 import { requireViewer } from "@/lib/guard";
 import { limited } from "@/lib/rate-limit";
 import { currentUser, sameOrigin } from "@/lib/session";
+import { resolveSlabPhotos } from "@/lib/slab";
 import { asWear, isWear } from "@/lib/wear";
 
 const noStore = { "cache-control": "private, no-store" };
@@ -80,11 +83,35 @@ export function holdingRoute(bucket: Bucket, name: string) {
         return Response.json({ error: "Choose raw or graded." }, { status: 400 });
       }
 
+      // A cert number is a bonus, never a blocker: a bad one is rejected
+      // so the seller can fix it, a missing one just means no slab photo.
+      let certNumber: string | null = null;
+      if (input.kind === "graded" && typeof input.certNumber === "string" && input.certNumber.trim() !== "") {
+        certNumber = asCertNumber(input.certNumber, company ?? "");
+        if (!certNumber) return Response.json({ error: `That cert number doesn't look right for ${company}.` }, { status: 400 });
+      }
+
       const printing = typeof input.printing === "string" && /^[a-z0-9-]{1,40}$/.test(input.printing) ? input.printing : null;
       const wear = input.kind === "raw" && isWear(typeof input.wear === "string" ? input.wear : null) ? asWear(typeof input.wear === "string" ? input.wear : null) : null;
 
       try {
-        const entries = await addToCollection(checked.user.id, { cardId, kind: input.kind, company, grade, printing, quantity, wear }, bucket);
+        const entries = await addToCollection(checked.user.id, { cardId, kind: input.kind, company, grade, printing, quantity, wear, certNumber }, bucket);
+        // Resolve the official slab photo once per cert and cache it on
+        // the entry. A failed lookup leaves the cert in place with no
+        // photos — the add still succeeds.
+        if (input.kind === "graded" && company && certNumber) {
+          const saved = entries.find(
+            (entry) =>
+              entry.cardId === cardId && entry.kind === "graded" && entry.company === company && entry.grade === grade && (entry.printing ?? null) === printing && (entry.certNumber ?? null) === certNumber,
+          );
+          if (saved && !(saved.slabPhotos ?? []).length) {
+            const slab = await resolveSlabPhotos(company, certNumber);
+            if (slab.images.length > 0) {
+              const updated = await setCert(checked.user.id, saved.id, certNumber, slab.images, bucket);
+              if (updated) return Response.json({ entries: view(updated) }, { headers: noStore });
+            }
+          }
+        }
         return Response.json({ entries: view(entries) }, { headers: noStore });
       } catch (error) {
         if (error instanceof FullError) return Response.json({ error: `${name} is full.` }, { status: 409 });
@@ -95,7 +122,30 @@ export function holdingRoute(bucket: Bucket, name: string) {
       const checked = await guard(request, true);
       if ("response" in checked) return checked.response;
       const input = await body(request);
-      if (!input || typeof input.id !== "string" || !Number.isInteger(input.quantity)) {
+      if (!input || typeof input.id !== "string") {
+        return Response.json({ error: "That wasn’t readable." }, { status: 400 });
+      }
+      // Attach a cert number to a graded entry saved earlier, and resolve
+      // its slab photo. A failed lookup keeps the cert with no photos.
+      if (typeof input.certNumber === "string" && !Number.isInteger(input.quantity)) {
+        const entries = await listCollection(checked.user.id, bucket);
+        const entry = entries.find((candidate) => candidate.id === input.id);
+        if (!entry) return Response.json({ error: "That copy isn’t saved any more." }, { status: 404 });
+        if (entry.kind !== "graded" || !entry.company) return Response.json({ error: "Cert numbers are for graded copies." }, { status: 400 });
+        const certNumber = input.certNumber.trim() === "" ? null : asCertNumber(input.certNumber, entry.company);
+        if (input.certNumber.trim() !== "" && !certNumber) {
+          return Response.json({ error: `That cert number doesn't look right for ${entry.company}.` }, { status: 400 });
+        }
+        let slabPhotos: string[] = [];
+        if (certNumber) {
+          const slab = await resolveSlabPhotos(entry.company, certNumber);
+          slabPhotos = slab.images;
+        }
+        const updated = await setCert(checked.user.id, entry.id, certNumber, slabPhotos, bucket);
+        if (!updated) return Response.json({ error: "That didn’t save." }, { status: 503 });
+        return Response.json({ entries: view(updated) }, { headers: noStore });
+      }
+      if (!Number.isInteger(input.quantity)) {
         return Response.json({ error: "That wasn’t readable." }, { status: 400 });
       }
       const entries = await setQuantity(checked.user.id, input.id, input.quantity as number, bucket);

@@ -152,6 +152,7 @@ async function AccountBody({ userId, userName, alertsNotice }: { userId: string;
                   </Link>{" "}
                   <span className="text-[#b3a694]">
                     {money(listing.priceCents / 100, "USD")} · {listing.status}
+                    {listing.status === "draft" ? " — review to publish" : ""}
                   </span>
                 </span>
                 {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}

@@ -15,6 +15,11 @@ export type CollectionEntry = {
   wear: string | null;
   quantity: number;
   addedAt: number;
+  /** The slab's cert number, for graded entries. Never blocks the add. */
+  certNumber?: string | null;
+  /** Official slab photos resolved from the cert (PSA API; see slab.ts),
+   *  cached here so the lookup runs once per cert, not on every load. */
+  slabPhotos?: string[];
 };
 
 export type NewEntry = Omit<CollectionEntry, "id" | "addedAt">;
@@ -106,6 +111,8 @@ export function addToCollection(userId: string, entry: NewEntry, bucket: Bucket 
         current.company === entry.company &&
         current.grade === entry.grade &&
         (current.printing ?? null) === entry.printing &&
+        // Two graded copies with different certs are different slabs.
+        (current.certNumber ?? null) === (entry.certNumber ?? null) &&
         (current.kind === "raw" ? (current.wear ?? "NM") === (entry.wear ?? "NM") : true),
     );
     if (match) {
@@ -124,6 +131,29 @@ export function setQuantity(userId: string, id: string, quantity: number, bucket
     const entries = await read(userId, bucket);
     const entry = entries.find((current) => current.id === id);
     if (entry) entry.quantity = Math.max(1, Math.min(MAX_QUANTITY, quantity));
+    await write(userId, bucket, entries);
+    return entries;
+  });
+}
+
+/**
+ * Attach (or replace) a cert number and its resolved slab photos on one
+ * graded entry. Used when a cert is added after the copy was saved.
+ * Returns null when the entry is missing or not graded.
+ */
+export function setCert(
+  userId: string,
+  id: string,
+  certNumber: string | null,
+  slabPhotos: string[],
+  bucket: Bucket = "collections",
+): Promise<CollectionEntry[] | null> {
+  return serial(userId, bucket, async () => {
+    const entries = await read(userId, bucket);
+    const entry = entries.find((current) => current.id === id);
+    if (!entry || entry.kind !== "graded") return null;
+    entry.certNumber = certNumber;
+    entry.slabPhotos = slabPhotos;
     await write(userId, bucket, entries);
     return entries;
   });

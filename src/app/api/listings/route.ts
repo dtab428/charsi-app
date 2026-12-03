@@ -1,10 +1,12 @@
 import { getCatalog } from "@/lib/catalog";
+import { asCertNumber } from "@/lib/cert";
 import { listCollection } from "@/lib/collection-store";
 import { parseListingParams } from "@/lib/listing-filters";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
-import { asNotes, asPriceCents, asQuantity, listingUrl } from "@/lib/marketplace";
+import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
 import type { ListingStatus } from "@/lib/marketplace";
+import { isWear } from "@/lib/wear";
 
 function asLimit(value: string | null, fallback: number): number {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -49,6 +51,12 @@ export async function GET(request: Request) {
  * List a copy from the seller's own collection. The server reads the
  * collection entry — card, print, kind, grade and wear all come from it, so
  * a listing can never describe a card the seller does not hold.
+ *
+ * Photos are required: the seller's uploads (`photoUrls`) come first,
+ * then slab photos inherited from the entry's cert lookup. A listing with
+ * neither cannot be created. Graded listings carry the cert number
+ * (from the form, else the entry); raw listings need a condition — the
+ * entry's wear, or one picked in the form when the entry has none.
  */
 export async function POST(request: Request) {
   const checked = await guardWrite(request, "listings");
@@ -61,12 +69,36 @@ export async function POST(request: Request) {
   if (!entryId || priceCents === null || notes === null) {
     return Response.json({ error: "Pick a copy from your collection and a price between $0.50 and $100,000." }, { status: 400 });
   }
+  const uploaded = input.photoUrls === undefined ? [] : asPhotoUrls(input.photoUrls);
+  if (uploaded === null) {
+    return Response.json({ error: "Photos must be 1–6 uploaded image links." }, { status: 400 });
+  }
   try {
     const entries = await listCollection(checked.user.id);
     const entry = entries.find((candidate) => candidate.id === entryId);
     if (!entry) return Response.json({ error: "That copy isn’t in your collection." }, { status: 404 });
     if (!getCatalog().cards.some((card) => card.id === entry.cardId)) {
       return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
+    }
+    const photos = mergePhotos(uploaded, entry.slabPhotos ?? []);
+    if (photos.length === 0) {
+      return Response.json({ error: "Add at least one photo of the actual card. A graded copy with a cert number can carry its slab photos over instead." }, { status: 400 });
+    }
+    let certNumber: string | null = null;
+    if (entry.kind === "graded" && entry.company) {
+      if (typeof input.certNumber === "string" && input.certNumber.trim() !== "") {
+        certNumber = asCertNumber(input.certNumber, entry.company);
+        if (!certNumber) return Response.json({ error: `That cert number doesn't look right for ${entry.company}.` }, { status: 400 });
+      } else {
+        certNumber = entry.certNumber ?? null;
+      }
+    }
+    let wear = entry.wear;
+    if (entry.kind === "raw" && !isWear(wear)) {
+      if (typeof input.wear !== "string" || !isWear(input.wear)) {
+        return Response.json({ error: "Pick a condition for this raw card — Near Mint, Lightly Played, and the rest." }, { status: 400 });
+      }
+      wear = input.wear;
     }
     const listing = await createListing({
       sellerId: checked.user.id,
@@ -77,10 +109,12 @@ export async function POST(request: Request) {
       kind: entry.kind,
       company: entry.company,
       grade: entry.grade,
-      wear: entry.wear,
+      wear,
       quantity: asQuantity(input.quantity ?? 1, entry.quantity) ?? 1,
       priceCents,
       notes,
+      photos,
+      certNumber,
     });
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {

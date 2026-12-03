@@ -2,6 +2,7 @@ import { getCatalog, toPublic } from "./catalog";
 import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageMath, type ListingFilters } from "./listing-filters";
+import { hasOwnPhoto } from "./marketplace";
 import { printLabel } from "./prints";
 import type { InquiryRow, ListingRow, ListingStatus, OfferRow, PublicListing } from "./marketplace";
 
@@ -28,6 +29,10 @@ const LISTING_COLS = [
   "currency",
   "notes",
   "status",
+  "photos",
+  'cert_number AS "certNumber"',
+  "source",
+  'origin_ref AS "originRef"',
   `to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`,
   `to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAt"`,
 ].join(", ");
@@ -186,11 +191,18 @@ export async function createListing(input: {
   quantity: number;
   priceCents: number;
   notes: string;
+  photos: string[];
+  certNumber: string | null;
+  status?: ListingStatus;
+  source?: string;
+  originRef?: string | null;
 }): Promise<PublicListing> {
+  const status = input.status ?? "active";
+  const source = input.source ?? "charsi";
   const row = await dbOne<ListingRow>(
     `INSERT INTO listings
-       (seller_id, seller_name, seller_avatar, card_id, print_slug, kind, company, grade, wear, quantity, price_cents, currency, notes, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, 'active')
+       (seller_id, seller_name, seller_avatar, card_id, print_slug, kind, company, grade, wear, quantity, price_cents, currency, notes, status, photos, cert_number, source, origin_ref)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, $13, $14, $15, $16, $17)
      RETURNING ${LISTING_COLS}`,
     [
       input.sellerId,
@@ -205,18 +217,45 @@ export async function createListing(input: {
       input.quantity,
       input.priceCents,
       input.notes,
+      status,
+      input.photos,
+      input.certNumber,
+      source,
+      input.originRef ?? null,
     ],
   );
   if (!row) throw new Error("Listing was not created.");
   return toPublicListing(row);
 }
 
-/** Seller-only update. Returns null when the listing is missing, not theirs, or in a terminal state. */
+/**
+ * Seller-only update. Returns null when the listing is missing, not theirs,
+ * or the change isn't allowed. Status transitions:
+ *  draft → active (publish; needs at least one seller-owned photo),
+ *  draft → cancelled (discard), active/reserved → cancelled,
+ *  active/reserved → sold (seller marks it sold).
+ * Price changes are allowed while draft, active, or reserved; photo changes
+ * while draft, active, or reserved. Sold and cancelled listings never change.
+ */
 export async function updateListing(
   id: string,
   sellerId: string,
-  patch: { priceCents?: number; status?: "active" | "cancelled" },
+  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold"; photos?: string[] },
 ): Promise<PublicListing | null> {
+  const current = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 AND seller_id = $2`, [id, sellerId]);
+  if (!current) return null;
+  const from = current.status as ListingStatus;
+  if (from === "sold" || from === "cancelled") return null;
+  if (patch.status !== undefined) {
+    const allowed =
+      (from === "draft" && (patch.status === "active" || patch.status === "cancelled")) ||
+      ((from === "active" || from === "reserved") && (patch.status === "cancelled" || patch.status === "sold"));
+    if (!allowed) return null;
+    if (patch.status === "active" && from === "draft") {
+      const photos = patch.photos ?? (current.photos as string[] | null) ?? [];
+      if (!hasOwnPhoto(photos)) return null;
+    }
+  }
   const sets: string[] = ["updated_at = now()"];
   const params: unknown[] = [];
   if (patch.priceCents !== undefined) {
@@ -227,11 +266,15 @@ export async function updateListing(
     params.push(patch.status);
     sets.push(`status = $${params.length}`);
   }
-  if (sets.length === 1) return getListing(id);
+  if (patch.photos !== undefined) {
+    params.push(patch.photos);
+    sets.push(`photos = $${params.length}`);
+  }
+  if (sets.length === 1) return toPublicListing(current);
   params.push(id, sellerId);
   const row = await dbOne<ListingRow>(
-    `UPDATE listings SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND seller_id = $${params.length} AND status IN ('active', 'reserved') RETURNING ${LISTING_COLS}`,
-    params,
+    `UPDATE listings SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND seller_id = $${params.length} AND status = $${params.length + 1} RETURNING ${LISTING_COLS}`,
+    [...params, from],
   );
   return row ? toPublicListing(row) : null;
 }

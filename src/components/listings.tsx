@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, money, releaseYear } from "@/lib/format";
@@ -9,6 +12,8 @@ import type { PublicListing } from "@/lib/marketplace";
 export function ListingCard({ listing }: { listing: PublicListing }) {
   const card = listing.card;
   const finish = finishOf(listing.printSlug);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const thumb = !thumbFailed ? listing.photos?.[0] : undefined;
   const condition =
     listing.kind === "graded" && listing.company && listing.grade
       ? `${listing.company} ${listing.grade}`
@@ -18,14 +23,16 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
   return (
     <li className="flex gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3">
       <Link href={`/listings/${listing.id}`} className="block shrink-0 self-start rounded-md">
-        {card ? (
+        {thumb ? (
+          <img src={thumb} alt={card?.name ?? "Listing photo"} className="aspect-[120/168] w-20 rounded-md bg-[#2a241e] object-cover sm:w-24" onError={() => setThumbFailed(true)} />
+        ) : card ? (
           <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-20 sm:w-24" />
         ) : (
           <span className="block h-[168px] w-20 rounded-md bg-white/10 sm:w-24" />
         )}
       </Link>
       <div className="flex min-w-0 flex-1 flex-col">
-        <Link href={`/listings/${listing.id}`} className="truncate font-serif text-xl leading-tight hover:underline">
+        <Link href={`/listings/${listing.id}`} className="truncate font-serif text-lg leading-tight hover:underline sm:text-xl">
           {card?.name ?? listing.cardId}
         </Link>
         <p className="mt-0.5 text-xs text-[#b3a694]">
@@ -37,7 +44,7 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
           <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-[#f3ecdf]">{condition}</span>
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
-        <p className="mt-2 font-serif text-2xl text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</p>
+        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(listing.priceCents / 100, "USD")}</p>
         <p className="mt-auto pt-2 text-xs text-[#b3a694]">
           Sold by {listing.sellerName} ·{" "}
           <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">

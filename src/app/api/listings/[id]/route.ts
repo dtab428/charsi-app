@@ -1,6 +1,8 @@
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
-import { asPriceCents } from "@/lib/marketplace";
+import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
 import { getListing, updateListing } from "@/lib/marketplace-store";
+import { parseRedditPostUrl } from "@/lib/reddit-import";
+import { syncBackReddit } from "@/lib/reddit-sync";
 
 type Params = Promise<{ id: string }>;
 
@@ -17,7 +19,12 @@ export async function GET(request: Request, { params }: { params: Params }) {
   }
 }
 
-/** The seller reprices, re-activates, or cancels their own listing. Sold listings cannot be changed. */
+/**
+ * The seller reprices, publishes a draft, marks a listing sold, or cancels
+ * it. Sold listings cannot be changed. Marking an imported (source =
+ * 'reddit') listing sold also runs the Reddit sync-back — dry-run only in
+ * the prototype, so the response carries the plan and nothing is posted.
+ */
 export async function PATCH(request: Request, { params }: { params: Params }) {
   const { id } = await params;
   const checked = await guardWrite(request, "listings");
@@ -26,14 +33,20 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
   const priceCents = input.priceCents === undefined ? undefined : asPriceCents(input.priceCents);
   const status =
-    input.status === undefined ? undefined : input.status === "active" || input.status === "cancelled" ? input.status : null;
-  if (priceCents === null || status === null || (priceCents === undefined && status === undefined)) {
-    return Response.json({ error: "Nothing to change — send a price between $0.50 and $100,000, or a status of active or cancelled." }, { status: 400 });
+    input.status === undefined ? undefined : input.status === "active" || input.status === "cancelled" || input.status === "sold" ? input.status : null;
+  const photos = input.photos === undefined ? undefined : asPhotoUrls(input.photos);
+  if (priceCents === null || status === null || photos === null || (priceCents === undefined && status === undefined && photos === undefined)) {
+    return Response.json(
+      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, or cancelled, or up to 6 photo URLs." },
+      { status: 400 },
+    );
   }
   try {
-    const listing = await updateListing(id, checked.user.id, { priceCents, status });
+    const listing = await updateListing(id, checked.user.id, { priceCents, status, photos });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
-    return Response.json({ listing }, { headers: noStore });
+    const postId = status === "sold" && listing.source === "reddit" && listing.originRef ? parseRedditPostUrl(listing.originRef) : null;
+    const syncBack = postId && listing.originRef ? syncBackReddit(postId, listing.originRef, listing.id) : null;
+    return Response.json({ listing, ...(syncBack ? { syncBack } : {}) }, { headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
   }

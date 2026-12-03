@@ -6,11 +6,14 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
+import { ListingPhotos } from "@/components/listing-photos";
+import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, money, releaseYear } from "@/lib/format";
-import { dollarsToCents, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { dollarsToCents, hasOwnPhoto, isImportedPhoto, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
+import type { SyncPlan } from "@/lib/reddit-sync";
 import type { PriceQuote } from "@/lib/types";
 
 export function ListingDetail({ listing, viewerId }: { listing: PublicListing; viewerId: string | null }) {
@@ -24,6 +27,7 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
       : isWear(listing.wear)
         ? WEAR_LABEL[listing.wear]
         : "Raw";
+  const lookup = listing.certNumber && listing.company ? certLookupUrl(listing.company, listing.certNumber) : null;
 
   const [market, setMarket] = useState<number | null | undefined>(undefined);
   const [offers, setOffers] = useState<OfferRow[] | null>(null);
@@ -39,6 +43,13 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [markSoldBusy, setMarkSoldBusy] = useState(false);
+  const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
   const [banner] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     const query = new URLSearchParams(window.location.search).get("checkout");
@@ -201,20 +212,112 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
     router.push("/listings");
   }
 
+  /** Draft review: upload the seller's own photos of the actual card. */
+  async function uploadDraftPhotos(files: FileList | null) {
+    const chosen = [...(files ?? [])].slice(0, 6 - photos.length);
+    if (chosen.length === 0) return;
+    setPhotoUploading(true);
+    setPhotoError(null);
+    const form = new FormData();
+    for (const file of chosen) form.append("photos", file);
+    const response = await fetch("/api/listings/photos", { method: "POST", body: form });
+    const payload = (await response.json().catch(() => ({}))) as { urls?: string[]; error?: string };
+    setPhotoUploading(false);
+    if (!response.ok || !payload.urls) {
+      setPhotoError(payload.error ?? "Those photos didn’t upload.");
+      return;
+    }
+    setPhotos((current) => [...current, ...(payload.urls ?? [])].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6));
+  }
+
+  async function savePhotos() {
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ photos }),
+    });
+    if (!response.ok) {
+      setPublishError("Those photos didn’t save.");
+      return false;
+    }
+    toast("Photos saved.");
+    router.refresh();
+    return true;
+  }
+
+  /** Publish a draft: saves any photo changes first, then flips it active. Needs at least one seller-owned photo. */
+  async function publishDraft() {
+    setPublishBusy(true);
+    setPublishError(null);
+    if (!hasOwnPhoto(photos)) {
+      setPublishError("Add at least one photo of your own — the Reddit photos alone don’t count as your photos of the card.");
+      setPublishBusy(false);
+      return;
+    }
+    const saved = await savePhotos();
+    if (!saved) {
+      setPublishBusy(false);
+      return;
+    }
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "active" }),
+    });
+    setPublishBusy(false);
+    if (!response.ok) {
+      setPublishError("That didn’t publish.");
+      return;
+    }
+    toast("Listing published.");
+    router.refresh();
+  }
+
+  /** Mark an imported listing sold — the server answers with the Reddit sync-back plan (dry run in the prototype). */
+  async function markSold() {
+    setMarkSoldBusy(true);
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "sold" }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; syncBack?: SyncPlan };
+    setMarkSoldBusy(false);
+    if (!response.ok) {
+      toast.error(payload.error ?? "That didn’t save.");
+      return;
+    }
+    if (payload.syncBack) setSyncBack(payload.syncBack);
+    toast("Marked sold.");
+    router.refresh();
+  }
+
   const forSale = listing.status === "active";
+  const isDraft = listing.status === "draft";
+  const isImported = listing.source === "reddit";
 
   return (
     <div className="flex flex-col gap-5">
       {banner ? <p className="rounded-2xl border border-[#f0d7a4]/50 bg-[#2a2216] p-4 text-sm leading-relaxed text-[#f3ecdf]">{banner}</p> : null}
       {listing.status !== "active" ? (
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
-          This listing is {listing.status}. {listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}
+          {isDraft
+            ? "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
+            : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
         </p>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
         <aside className="flex flex-col gap-4">
-          {card ? (
+          {listing.photos && listing.photos.length > 0 ? (
+            <ListingPhotos
+              photos={listing.photos}
+              alt={card?.name ?? listing.cardId}
+              fallback={
+                card ? <CardPicture src={card.large} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
+              }
+            />
+          ) : card ? (
             <CardPicture src={card.large} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
           ) : (
             <div className="aspect-[480/670] rounded-xl bg-white/10" />
@@ -233,13 +336,24 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                   <dd className="text-right text-[#f3ecdf]">{value}</dd>
                 </div>
               ))}
+              {lookup ? (
+                <div className="contents">
+                  <dt className="text-[#b3a694]">Cert #</dt>
+                  <dd className="text-right text-[#f3ecdf]">
+                    {listing.certNumber}{" "}
+                    <a href={lookup} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                      Verify on {listing.company}
+                    </a>
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           ) : null}
         </aside>
 
         <div className="flex min-w-0 flex-col gap-5">
           <div>
-            <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{card?.name ?? listing.cardId}</h1>
+            <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{card?.name ?? listing.cardId}</h1>
             <p className="mt-2 text-sm text-[#b3a694]">
               {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
               {card ? (
@@ -271,6 +385,77 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
             </div>
           ) : isMine ? (
             <section className="flex flex-col gap-5">
+              {isDraft ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Review this draft</h3>
+                  {isImported && listing.originRef ? (
+                    <p className="mb-3 text-sm text-[#b3a694]">
+                      Imported from{" "}
+                      <a href={listing.originRef} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                        the Reddit post
+                      </a>{" "}
+                      — it stays a draft until you publish it. Nothing is listed, and nothing was posted back to Reddit.
+                    </p>
+                  ) : null}
+                  <ul className="mb-3 flex flex-wrap gap-2">
+                    {photos.map((url) => (
+                      <li key={url} className="relative w-20">
+                        <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
+                        <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? "From Reddit" : "Your photo"}</span>
+                        <button type="button" onClick={() => setPhotos((current) => current.filter((photo) => photo !== url))} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {photos.length < 6 ? (
+                    <label className="mb-3 inline-block cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
+                      {photoUploading ? "Uploading…" : "Upload your own photos"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        multiple
+                        className="hidden"
+                        onChange={(event) => {
+                          void uploadDraftPhotos(event.target.files);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  {photoError ? <p className="mb-2 text-sm text-[#e8a0a0]">{photoError}</p> : null}
+                  <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
+                    Publishing needs at least one photo that isn’t from Reddit — your own photo of the card, or a slab photo. The Reddit photos stay on the
+                    listing unless you remove them.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
+                      Save photos
+                    </Button>
+                    <Button type="button" size="sm" disabled={publishBusy || !hasOwnPhoto(photos)} onClick={() => void publishDraft()}>
+                      {publishBusy ? "Publishing…" : "Publish listing"}
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => void cancelListing()}>
+                      Discard draft
+                    </Button>
+                  </div>
+                  {publishError ? <p className="mt-2 text-sm text-[#e8a0a0]">{publishError}</p> : null}
+                </div>
+              ) : null}
+              {syncBack ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Reddit sync-back — dry run</h3>
+                  <p className="mb-2 text-sm text-[#b3a694]">Nothing was posted to Reddit. This is what the live sync would do for the source post:</p>
+                  <ol className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+                    {syncBack.actions.map((action) => (
+                      <li key={action.step}>
+                        {action.step}. {action.method} {action.url} — {action.why}
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{syncBack.notes.join(" ")}</p>
+                </div>
+              ) : null}
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your listing</h3>
                 <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
@@ -288,10 +473,17 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                   <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
                     Cancel listing
                   </Button>
+                  {isImported && (forSale || listing.status === "reserved") ? (
+                    <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
+                      {markSoldBusy ? "Marking…" : "Mark as sold"}
+                    </Button>
+                  ) : null}
                 </form>
                 {repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
               </div>
 
+              {isDraft ? null : (
+              <>
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Offers</h3>
                 {offers === null ? (
@@ -341,6 +533,8 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                   </ul>
                 )}
               </div>
+              </>
+              )}
             </section>
           ) : (
             <section className="flex flex-col gap-5">

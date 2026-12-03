@@ -42,11 +42,40 @@ export function AddToCollection({
   const [grade, setGrade] = useState(initialGrade);
   const [quantity, setQuantity] = useState(1);
   const [wear, setWear] = useState<Wear>(initialWear === "any" ? "NM" : initialWear);
+  const [cert, setCert] = useState("");
+  const [ocrState, setOcrState] = useState<"idle" | "reading" | "found" | "missed">("idle");
   const [saving, setSaving] = useState<"collection" | "wishlist" | null>(null);
 
   function pickCompany(next: Company) {
     setCompany(next);
     if (!GRADES[next].includes(grade)) setGrade(GRADES[next][0]);
+    setCert("");
+    setOcrState("idle");
+  }
+
+  async function readCertFromPhoto(file: File) {
+    if (file.size === 0 || file.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast.error("That photo must be a JPEG, PNG, or WebP under 700 KB.");
+      return;
+    }
+    setOcrState("reading");
+    const form = new FormData();
+    form.append("image", file);
+    form.append("company", company);
+    try {
+      const response = await fetch("/api/ocr", { method: "POST", body: form });
+      const payload = (await response.json()) as { certNumber?: string | null; error?: string };
+      if (response.ok && payload.certNumber) {
+        setCert(payload.certNumber);
+        setOcrState("found");
+      } else {
+        setOcrState("missed");
+        toast.error(payload.error ?? "Couldn’t read a cert off that photo.");
+      }
+    } catch {
+      setOcrState("missed");
+      toast.error("That photo didn’t read.");
+    }
   }
 
   async function save(destination: "collection" | "wishlist") {
@@ -56,7 +85,7 @@ export function AddToCollection({
       const response = await fetch(destination === "collection" ? "/api/collection" : "/api/wishlist", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cardId: card.id, kind, company: kind === "graded" ? company : null, grade: kind === "graded" ? grade : null, printing, quantity, wear: kind === "raw" ? wear : null }),
+        body: JSON.stringify({ cardId: card.id, kind, company: kind === "graded" ? company : null, grade: kind === "graded" ? grade : null, printing, quantity, wear: kind === "raw" ? wear : null, certNumber: kind === "graded" && cert.trim() !== "" ? cert.trim() : undefined }),
       });
       if (response.status === 401) {
         toast.error("Sign in with Discord first, then add it.");
@@ -77,6 +106,8 @@ export function AddToCollection({
       setCompany(initialCondition === "raw" || initialCondition === "all" ? "PSA" : initialCondition);
       setGrade(initialGrade);
       setWear(initialWear === "any" ? "NM" : initialWear);
+      setCert("");
+      setOcrState("idle");
     } catch {
       toast.error("That didn’t save.");
     } finally {
@@ -140,6 +171,42 @@ export function AddToCollection({
                       </Choice>
                     ))}
                   </div>
+                </div>
+                <div>
+                  <p className="mb-1.5 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Cert number (optional)</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={cert}
+                      onChange={(event) => {
+                        setCert(event.target.value);
+                        setOcrState("idle");
+                      }}
+                      inputMode="text"
+                      autoCapitalize="characters"
+                      placeholder={company === "TAG" ? "P1234567" : "12345678"}
+                      aria-label="Cert number"
+                      className="h-10 w-48 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                    />
+                    <label className="cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
+                      {ocrState === "reading" ? "Reading…" : "Read from a slab photo"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file) void readCertFromPhoto(file);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {ocrState === "found" ? <p className="mt-1.5 text-xs text-[#f3ecdf]">Read from the photo — check it matches the slab.</p> : null}
+                  {ocrState === "missed" ? <p className="mt-1.5 text-xs text-[#b3a694]">Couldn’t read a cert off that photo. Type it in, or try a closer shot of the label.</p> : null}
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#b3a694]">
+                    With a cert, the collection shows the grader’s own slab photo when one resolves, and a listing from this copy carries it over. Never
+                    required.
+                  </p>
                 </div>
               </>
             ) : null}

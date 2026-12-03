@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
+import { FiltersCollapse } from "@/components/filters-collapse";
 import { DatabaseSetupNotice, ListingGrid, Pagination } from "@/components/listings";
 import { getCatalog } from "@/lib/catalog";
 import { DatabaseUnavailableError } from "@/lib/db";
@@ -32,6 +33,9 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   const years = [...new Set([...catalog.sets.values()].map((set) => releaseYear(set.released)).filter(Boolean))].sort((a, b) => Number(b) - Number(a));
   const sets = [...catalog.sets.values()].sort((a, b) => (b.released < a.released ? -1 : b.released > a.released ? 1 : a.name.localeCompare(b.name)));
   const activeFilters = hasActiveFilters(filters);
+  const activeCount = [filters.year, filters.setId, filters.printSlug, filters.kind, filters.company, filters.grade, filters.minPriceCents, filters.maxPriceCents, filters.cardId].filter(
+    (value) => value !== undefined && value !== null && value !== "",
+  ).length;
   const clearHref = listingsHref(filters.cardId ? { cardId: filters.cardId } : {}, 1, 20);
 
   return (
@@ -41,7 +45,11 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Marketplace</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
-            Cards listed by Charsi sellers, one exact print at a time. Prices are in USD. List a copy from your own collection to get started.
+            Cards listed by Charsi sellers, one exact print at a time. Prices are in USD. List a copy from your own collection to get started, or{" "}
+            <Link href="/listings/import" className="text-[#ecd0ab] hover:underline">
+              import one of your r/pkmntcgtrades posts
+            </Link>{" "}
+            as a draft.
           </p>
         </div>
         {unconfigured ? (
@@ -49,8 +57,8 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
         ) : (
           <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
             <aside className="w-full shrink-0 lg:w-60">
-              <form method="get" action="/listings" className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                <h2 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Filters</h2>
+              <FiltersCollapse activeCount={activeCount}>
+              <form method="get" action="/listings" className="flex flex-col gap-4">
                 {filters.cardId ? <input type="hidden" name="card" value={filters.cardId} /> : null}
                 <div>
                   <label htmlFor="filter-year" className={LABEL}>
@@ -168,6 +176,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                   </Link>
                 ) : null}
               </form>
+              </FiltersCollapse>
             </aside>
             <div className="min-w-0 flex-1">
               {page && page.total > 0 ? (
