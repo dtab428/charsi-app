@@ -1,18 +1,21 @@
 /**
  * The one home for the order shape. The demo seed (seed-orders.ts) is one
- * source of Orders today; real checkout orders in slice 3 plug in as a
- * second source behind getOrderById — the details page never learns which
- * source an order came from, so no rewrite is needed when checkout lands.
+ * source of Orders; real checkout orders in the database (migration 009,
+ * via order-store.ts) are the other — getOrderById checks the database
+ * first for a signed-in participant, then the seed. The details page
+ * never learns which source an order came from.
  *
- * Nothing here is real payment or shipping data: demo orders carry nulls
- * for shipping, fees, tax, carrier, tracking, address and payment method,
- * and the details page renders those as "not recorded" instead of
- * inventing values. Never put a made-up tracking number or payment detail
- * in an Order.
+ * Nothing here is invented payment or shipping data: demo orders carry
+ * nulls for shipping, fees, tax, carrier, tracking, address and payment
+ * method, and the details page renders those as "not recorded" instead
+ * of inventing values. Real orders fill them from the Stripe webhook
+ * (payment method, shipping address) and from the seller (tracking).
  */
+import { getDbOrder } from "./order-store";
 import { SEED_ORDERS } from "./seed-orders";
 
-export type OrderStatus = "delivered" | "shipped" | "paid" | "refunded";
+/** unpaid → paid → shipped → delivered; refunded; cancelled; disputed. */
+export type OrderStatus = "unpaid" | "paid" | "shipped" | "delivered" | "refunded" | "cancelled" | "disputed";
 export type OrderRole = "bought" | "sold";
 
 export type OrderPriceBreakdown = {
@@ -49,10 +52,21 @@ export type Order = {
   paymentMethod: string | null;
   /** True for the slice-1 demo rows; real checkout orders are false. */
   isDemo: boolean;
+  /** A buyer asked for a refund and the seller hasn't decided yet (real orders only). */
+  refundRequested?: boolean;
 };
 
-/** Today this reads the demo seed; slice 3 swaps the source for the database. */
-export function getOrderById(id: string): Order | null {
+/**
+ * One order by id. With a viewer id, the database is checked first and
+ * only returns the order when the viewer is its buyer or seller; without
+ * one (or when the database isn't set up) the demo seed is the only
+ * source, so demo orders stay viewable without signing in.
+ */
+export async function getOrderById(id: string, viewerId?: string): Promise<Order | null> {
+  if (viewerId) {
+    const real = await getDbOrder(id, viewerId).catch(() => null);
+    if (real) return real;
+  }
   return SEED_ORDERS.find((order) => order.id === id) ?? null;
 }
 
@@ -63,7 +77,9 @@ export type OrderTimelineStep = {
 
 /**
  * The status timeline for an order: ordered → shipped → delivered, with
- * refunded orders taking the ordered → refunded path instead. A step is
+ * refunded orders taking the ordered → refunded path instead, unpaid
+ * orders showing only the ordered step done, disputed orders showing the
+ * dispute, and cancelled orders showing the cancellation. A step is
  * "done" once the order has reached it; later steps are "pending".
  */
 export function orderTimeline(order: Order): OrderTimelineStep[] {
@@ -73,9 +89,24 @@ export function orderTimeline(order: Order): OrderTimelineStep[] {
       { label: "Refunded", state: "done" },
     ];
   }
+  if (order.status === "cancelled") {
+    return [
+      { label: "Ordered", state: "done" },
+      { label: "Cancelled", state: "done" },
+    ];
+  }
+  if (order.status === "disputed") {
+    return [
+      { label: "Ordered", state: "done" },
+      { label: "Paid", state: "done" },
+      { label: "Disputed", state: "done" },
+    ];
+  }
+  const paid = order.status === "paid" || order.status === "shipped" || order.status === "delivered";
   const shipped = order.status === "shipped" || order.status === "delivered";
   return [
     { label: "Ordered", state: "done" },
+    { label: "Paid", state: paid ? "done" : "pending" },
     { label: "Shipped", state: shipped ? "done" : "pending" },
     { label: "Delivered", state: order.status === "delivered" ? "done" : "pending" },
   ];

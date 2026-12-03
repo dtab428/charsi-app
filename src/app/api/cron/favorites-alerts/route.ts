@@ -25,6 +25,7 @@ import { printLabel } from "@/lib/prints";
 import { appOrigin } from "@/lib/session";
 import { finalizeExpiredAuctions, sendReservedReminder } from "@/lib/auction-notify";
 import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-store";
+import { sweepStaleReservations } from "@/lib/order-store";
 
 /**
  * Vercel Cron: email users about new listings for their favorited cards.
@@ -39,13 +40,14 @@ import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-sto
  * favorites seen, so the wishlist blue dot stays Charsi-only.
  *
  * The auction pass runs first: it closes expired Charsi auctions (the
- * daily sweep backstop for lazy close on read) and sends the +3/+7 day
- * reminders to sellers of reserved auctions. It skips quietly until
- * migration 008 is applied.
+ * daily sweep backstop for lazy close on read), releases stale
+ * soft-reservations on fixed-price listings (design Q1), and sends the
+ * +3/+7 day reminders to sellers of reserved auctions. It skips quietly
+ * until migration 008 is applied.
  *
  * Bounded: at most 50 users and 200 listings per run. One bad user or
  * email never fails the whole run. Returns
- * { sent, users, skipped, unconfigured, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped }.
+ * { sent, users, skipped, unconfigured, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased }.
  */
 export async function GET(request: Request) {
   const blocked = cronGuard(request);
@@ -60,7 +62,11 @@ export async function GET(request: Request) {
     let auctionsClosed = 0;
     let auctionReminders = 0;
     let auctionsSkipped = false;
+    let reservationsReleased = 0;
     try {
+      // The reservation sweep needs only migration 009, so it runs even
+      // when the auction pass below skips for a missing 008.
+      reservationsReleased = await sweepStaleReservations();
       auctionsClosed = await finalizeExpiredAuctions(origin);
       const reserved = await listReservedAuctions();
       for (const listing of reserved) {
@@ -81,6 +87,7 @@ export async function GET(request: Request) {
         auctionsClosed,
         auctionReminders,
         auctionsSkipped,
+        reservationsReleased,
       });
     }
     const wishlists = await listAllInBucket("wishlists");
@@ -172,7 +179,7 @@ export async function GET(request: Request) {
         skipped += 1;
       }
     }
-    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped });
+    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased });
   } catch (error) {
     return dbErrorResponse(error);
   }

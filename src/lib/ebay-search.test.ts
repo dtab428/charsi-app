@@ -112,3 +112,75 @@ describe("listingMatchesNumber bare numbers", () => {
     assert.equal(listingMatchesNumber("Dark Dragonite 015 PSA 8 Reverse Holo", "15", 109), true);
   });
 });
+
+// The gold-star Rayquaza (Deoxys 107/107) used to search with the ★ glyph
+// in the query — "Pokemon Rayquaza ★ Deoxys 107/107 holo" — and almost no
+// seller puts a literal ★ in a title. The query now says the words, and
+// the matcher treats ★, "gold star", "goldstar", "gold-star", and "star"
+// as the same marker.
+describe("marketFor gold-star cards", () => {
+  const realFetch = globalThis.fetch;
+  let query = "";
+
+  function row(title: string, price: number): Record<string, unknown> {
+    return {
+      itemId: `v1|${title.length}|0`,
+      title,
+      itemWebUrl: "https://www.ebay.com/itm/123456789012",
+      price: { value: String(price), currency: "USD" },
+      condition: "Used",
+      thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+      image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+      itemCreationDate: "2026-11-20T00:00:00.000Z",
+      itemEndDate: "2026-12-06T18:15:00.000Z",
+    };
+  }
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      query = new URL(url).searchParams.get("q") ?? "";
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          itemSummaries: [
+            row("2005 Pokemon EX Deoxys Rayquaza Gold Star 107/107 PSA 8", 4500),
+            row("2005 Pokemon EX Deoxys Rayquaza ★ 107/107 PSA 8", 4800),
+            row("2005 Pokemon EX Deoxys Rayquaza 107/107 PSA 8", 4200),
+            row("2005 Pokemon EX Deoxys Rayquaza 22/107 PSA 8", 300),
+          ],
+        }),
+      };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  });
+
+  it("queries with gold-star words, never ★, and keeps every star form", async () => {
+    const catalog = getCatalog();
+    const star = toPublic(catalog, catalog.cards.find((card) => card.id === "ex8-107")!);
+    const out = await marketFor([{ card: star, printing: "holo", grade: { company: "PSA", grade: "8" } }]);
+    assert.equal(query, "Pokemon Rayquaza Gold Star Deoxys #107 -reverse PSA 8");
+    assert.doesNotMatch(query, /★/);
+    const lane = out.results[0]!.buyNow;
+    assert.equal(lane.status, "live");
+    assert.deepEqual(
+      lane.listings.map((listing) => listing.title),
+      [
+        "2005 Pokemon EX Deoxys Rayquaza Gold Star 107/107 PSA 8",
+        "2005 Pokemon EX Deoxys Rayquaza ★ 107/107 PSA 8",
+        "2005 Pokemon EX Deoxys Rayquaza 107/107 PSA 8",
+      ],
+    );
+  });
+});

@@ -80,6 +80,31 @@ test("a promo number like XY124 is the number, not a shorter set code", () => {
   assert.equal(item.alternatives.some((alt) => alt.setId === "xy12"), false);
 });
 
+test("a two-digit promo number like DP47 resolves to the DP promo", () => {
+  const item = one("rayquaza dp47");
+  assert.equal(item.card?.id, "dpp-DP47");
+  assert.equal(item.card?.name, "Rayquaza C LV.X");
+  assert.equal(item.status, "matched");
+  // The four wrong Rayquaza ex cards the resolver used to offer instead.
+  const wrong = ["bw6-85", "bw6-123", "bwp-BW47", "ex15-97"];
+  assert.equal(item.alternatives.some((alt) => wrong.includes(alt.id)), false);
+});
+
+test("a one-digit shiny number like SL7 resolves to the Call of Legends shiny", () => {
+  const item = one("lugia sl7");
+  assert.equal(item.card?.id, "col1-SL7");
+  assert.equal(item.card?.name, "Lugia");
+  assert.equal(item.card?.setId, "col1");
+  assert.equal(item.status, "matched");
+});
+
+test("a set code like DP1 still reads as the set, not a number", () => {
+  const item = one("dialga dp1");
+  assert.equal(item.card?.id, "dp1-1");
+  assert.equal(item.card?.setId, "dp1");
+  assert.equal(item.status, "matched");
+});
+
 test("leaves a nonsense line unmatched", () => {
   const item = one("blorbo zzz 999");
   assert.equal(item.status, "unmatched");

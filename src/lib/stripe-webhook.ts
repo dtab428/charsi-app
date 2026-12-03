@@ -1,0 +1,313 @@
+import type Stripe from "stripe";
+import { emailFor, defaultSiteOrigin } from "./auction-notify";
+import { getConnectAccountByStripeId, updateConnectFlagsFromStripe } from "./connect";
+import {
+  buildDisputeOpenedBuyerEmail,
+  buildDisputeOpenedSellerEmail,
+  buildPaymentReceivedBuyerEmail,
+  buildPaymentReceivedSellerEmail,
+  buildPayoutSentEmail,
+  buildRefundIssuedBuyerEmail,
+  sendEmail,
+} from "./email";
+import { computeFee } from "./fees";
+import { getListing } from "./marketplace-store";
+import {
+  createOrder,
+  getOrderByChargeId,
+  getOrderByPaymentIntentId,
+  getOrderBySessionId,
+  markListingSold,
+  recordPaymentEvent,
+  releaseReservation,
+  updateOrderStatus,
+} from "./order-store";
+import { getStripe } from "./stripe";
+import type { OrderStatus } from "./orders";
+
+/**
+ * Stripe webhook handling (design Q9/Q10). The route verifies the
+ * signature and calls handleStripeEvent; this module does the work.
+ *
+ * Every handler is idempotent: the ledger's stripe_event_id UNIQUE
+ * constraint means a redelivered event inserts nothing the second time,
+ * and order status moves go through the state machine, so a duplicate
+ * delivery is a no-op. Handlers never throw for a missing migration 009
+ * — they return { handled: false, skipped: true } and the route answers
+ * 200 so Stripe stops retrying a setup problem it cannot fix.
+ *
+ * Subscribed events (registered in the Stripe dashboard, one endpoint
+ * per environment): checkout.session.completed, checkout.session.expired,
+ * payment_intent.succeeded, payment_intent.payment_failed,
+ * charge.refunded, charge.dispute.created, charge.dispute.closed,
+ * account.updated, payout.paid, payout.failed.
+ */
+
+export const ALLOWED_WEBHOOK_EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.expired",
+  "payment_intent.succeeded",
+  "payment_intent.payment_failed",
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+  "account.updated",
+  "payout.paid",
+  "payout.failed",
+] as const;
+
+export type AllowedWebhookEvent = (typeof ALLOWED_WEBHOOK_EVENTS)[number];
+
+/** Pure: is this event type one Charsi subscribes to? */
+export function isAllowedStripeEvent(type: string): type is AllowedWebhookEvent {
+  return (ALLOWED_WEBHOOK_EVENTS as readonly string[]).includes(type);
+}
+
+/**
+ * Pure: the order status after a dispute closes. A won dispute restores
+ * the pre-dispute status (falling back to paid when the stored status
+ * isn't a live one); a lost dispute — or one closed by a refund — refunds
+ * the order. Any other dispute status is not a close: null means ignore.
+ */
+export function orderStatusForDisputeClosed(disputeStatus: string, statusBeforeDispute: OrderStatus | null): OrderStatus | null {
+  if (disputeStatus === "won") {
+    if (statusBeforeDispute === "paid" || statusBeforeDispute === "shipped" || statusBeforeDispute === "delivered") return statusBeforeDispute;
+    return "paid";
+  }
+  if (disputeStatus === "lost" || disputeStatus === "charge_refunded") return "refunded";
+  return null;
+}
+
+/** Pure: the payment method line for an order, from a Stripe charge's payment details. Null when the charge says nothing usable. */
+export function paymentMethodForCharge(charge: Stripe.Charge): string | null {
+  const details = charge.payment_method_details;
+  if (!details) return null;
+  if (details.type === "card" && details.card) {
+    const brand = details.card.brand ? details.card.brand.charAt(0).toUpperCase() + details.card.brand.slice(1) : "Card";
+    return details.card.last4 ? `${brand} ••${details.card.last4}` : brand;
+  }
+  if (details.type === "link") return "Link";
+  if (details.type === "cashapp") return "Cash App Pay";
+  return details.type;
+}
+
+/** Pure: a one-line shipping address from a Checkout Session, or null when Stripe collected none. */
+export function shippingAddressForSession(session: Stripe.Checkout.Session): string | null {
+  const address = session.collected_information?.shipping_details?.address ?? session.customer_details?.address ?? null;
+  if (!address) return null;
+  const parts = [address.line1, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+export type WebhookHandleResult = { handled: boolean; skipped?: boolean; reason?: string };
+
+async function listingCard(listingId: string): Promise<{ cardName: string; printLabel: string }> {
+  const listing = await getListing(listingId).catch(() => null);
+  return { cardName: listing?.card?.name ?? listingId, printLabel: listing?.printLabel ?? "" };
+}
+
+async function sendTo(userId: string, email: { subject: string; text: string; html: string }): Promise<void> {
+  const to = await emailFor(userId);
+  if (!to) return;
+  await sendEmail({ to, ...email }).catch(() => undefined);
+}
+
+async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
+  const session = event.data.object as Stripe.Checkout.Session;
+  const listingId = typeof session.metadata?.listingId === "string" ? session.metadata.listingId : "";
+  const buyerId = typeof session.metadata?.buyerId === "string" ? session.metadata.buyerId : "";
+  const sellerId = typeof session.metadata?.sellerId === "string" ? session.metadata.sellerId : "";
+  if (!listingId || !buyerId || !sellerId) return { handled: false, reason: "missing-metadata" };
+  const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null;
+  // The charge id + payment method come from the PaymentIntent's latest
+  // charge; one Stripe read, best-effort — the order still records
+  // without them.
+  let chargeId: string | null = null;
+  let paymentMethod: string | null = null;
+  if (paymentIntentId) {
+    try {
+      const intent = await getStripe().paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
+      const latest = intent.latest_charge;
+      if (typeof latest === "string") chargeId = latest;
+      else if (latest && typeof latest === "object") {
+        chargeId = latest.id;
+        paymentMethod = paymentMethodForCharge(latest as Stripe.Charge);
+      }
+    } catch {
+      // Best-effort only.
+    }
+  }
+  const amountCents = session.amount_total ?? 0;
+  let order = await getOrderBySessionId(session.id);
+  if (!order) {
+    // The checkout route normally creates the order first; this is the
+    // fallback for a session created before this code existed. Created
+    // unpaid, then the shared path below marks it paid with the payment
+    // details.
+    const fee = computeFee({ finalCents: amountCents, buyerId, sellerId });
+    const id = await createOrder({
+      listingId,
+      buyerId,
+      buyerName: session.customer_details?.name ?? null,
+      sellerId,
+      finalCents: amountCents,
+      feeCents: fee.feeCents,
+      sellerReceivesCents: fee.sellerReceivesCents,
+      stripeCheckoutSessionId: session.id,
+    });
+    if (!id) return { handled: false, skipped: true, reason: "payments-not-setup" };
+    order = await getOrderBySessionId(session.id);
+    if (!order) return { handled: false, reason: "order-missing" };
+  }
+  if (order.status === "unpaid") {
+    await updateOrderStatus(order.id, "paid", {
+      stripePaymentIntentId: paymentIntentId,
+      stripeChargeId: chargeId,
+      paymentMethod,
+      shippingAddress: shippingAddressForSession(session),
+    });
+  }
+  await markListingSold(listingId);
+  const isNew = await recordPaymentEvent({ orderId: order.id, type: "checkout_completed", stripeEventId: event.id, amountCents });
+  if (!isNew) return { handled: true, reason: "duplicate" };
+  const { cardName, printLabel } = await listingCard(listingId);
+  const orderUrl = `${origin}/account/orders/${order.id}`;
+  await sendTo(buyerId, buildPaymentReceivedBuyerEmail({ buyerName: session.customer_details?.name ?? "", sellerName: order.sellerName, cardName, printLabel, amountCents, url: orderUrl }));
+  await sendTo(sellerId, buildPaymentReceivedSellerEmail({ sellerName: order.sellerName, buyerName: session.customer_details?.name ?? buyerId, cardName, printLabel, amountCents, url: orderUrl }));
+  return { handled: true };
+}
+
+async function handleCheckoutExpired(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const session = event.data.object as Stripe.Checkout.Session;
+  const listingId = typeof session.metadata?.listingId === "string" ? session.metadata.listingId : "";
+  const buyerId = typeof session.metadata?.buyerId === "string" ? session.metadata.buyerId : "";
+  if (!listingId) return { handled: false, reason: "missing-metadata" };
+  const order = await getOrderBySessionId(session.id);
+  if (order && order.status === "unpaid") await updateOrderStatus(order.id, "cancelled");
+  await releaseReservation(listingId, buyerId || undefined);
+  return { handled: true };
+}
+
+async function handlePaymentIntentSucceeded(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const intent = event.data.object as Stripe.PaymentIntent;
+  const order = await getOrderByPaymentIntentId(intent.id);
+  if (!order) return { handled: false, reason: "no-order" };
+  const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : (intent.latest_charge?.id ?? null);
+  if (order.status === "unpaid") {
+    await updateOrderStatus(order.id, "paid", { stripeChargeId: chargeId });
+    await markListingSold(order.listingId);
+  }
+  const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
+  return { handled: true, reason: isNew ? undefined : "duplicate" };
+}
+
+async function handlePaymentIntentFailed(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const intent = event.data.object as Stripe.PaymentIntent;
+  const order = await getOrderByPaymentIntentId(intent.id);
+  if (!order) return { handled: false, reason: "no-order" };
+  await recordPaymentEvent({ orderId: order.id, type: "payment_failed", stripeEventId: event.id, amountCents: intent.amount });
+  return { handled: true };
+}
+
+async function handleChargeRefunded(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
+  const charge = event.data.object as Stripe.Charge;
+  const order = await getOrderByChargeId(charge.id);
+  if (!order) return { handled: false, reason: "no-order" };
+  const refundedCents = charge.amount_refunded ?? charge.amount;
+  if (order.status === "paid" || order.status === "shipped" || order.status === "delivered") {
+    await updateOrderStatus(order.id, "refunded", { refundRequested: false });
+  }
+  const isNew = await recordPaymentEvent({ orderId: order.id, type: "refund", stripeEventId: event.id, amountCents: refundedCents });
+  if (!isNew) return { handled: true, reason: "duplicate" };
+  const { cardName, printLabel } = await listingCard(order.listingId);
+  const orderUrl = `${origin}/account/orders/${order.id}`;
+  await sendTo(order.buyerId, buildRefundIssuedBuyerEmail({ buyerName: order.buyerName ?? "", cardName, printLabel, amountCents: refundedCents, url: orderUrl }));
+  return { handled: true };
+}
+
+async function handleDisputeCreated(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
+  const dispute = event.data.object as Stripe.Dispute;
+  const chargeId = typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id ?? null;
+  if (!chargeId) return { handled: false, reason: "missing-charge" };
+  const order = await getOrderByChargeId(chargeId);
+  if (!order) return { handled: false, reason: "no-order" };
+  await updateOrderStatus(order.id, "disputed");
+  const isNew = await recordPaymentEvent({ orderId: order.id, type: "dispute_opened", stripeEventId: event.id, amountCents: dispute.amount });
+  if (!isNew) return { handled: true, reason: "duplicate" };
+  const { cardName, printLabel } = await listingCard(order.listingId);
+  const orderUrl = `${origin}/account/orders/${order.id}`;
+  await sendTo(order.sellerId, buildDisputeOpenedSellerEmail({ sellerName: order.sellerName, cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
+  await sendTo(order.buyerId, buildDisputeOpenedBuyerEmail({ buyerName: order.buyerName ?? "", cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
+  return { handled: true };
+}
+
+async function handleDisputeClosed(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const dispute = event.data.object as Stripe.Dispute;
+  const chargeId = typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id ?? null;
+  if (!chargeId) return { handled: false, reason: "missing-charge" };
+  const order = await getOrderByChargeId(chargeId);
+  if (!order) return { handled: false, reason: "no-order" };
+  const target = orderStatusForDisputeClosed(dispute.status, order.statusBeforeDispute);
+  if (!target) return { handled: false, reason: "not-a-close" };
+  if (order.status === "disputed") await updateOrderStatus(order.id, target, { refundRequested: target === "refunded" ? false : undefined });
+  await recordPaymentEvent({ orderId: order.id, type: "dispute_closed", stripeEventId: event.id, amountCents: dispute.amount });
+  return { handled: true };
+}
+
+async function handleAccountUpdated(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const account = event.data.object as Stripe.Account;
+  await updateConnectFlagsFromStripe({
+    stripeAccountId: account.id,
+    chargesEnabled: account.charges_enabled,
+    payoutsEnabled: account.payouts_enabled,
+    detailsSubmitted: account.details_submitted,
+  });
+  return { handled: true };
+}
+
+async function handlePayout(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
+  const payout = event.data.object as Stripe.Payout;
+  const failed = event.type === "payout.failed";
+  const isNew = await recordPaymentEvent({
+    orderId: null,
+    type: failed ? "payout_failed" : "payout_paid",
+    stripeEventId: event.id,
+    amountCents: payout.amount,
+  });
+  if (!isNew || failed) return { handled: true, reason: isNew ? undefined : "duplicate" };
+  // Connect payouts carry the account id on the event itself.
+  const accountId = (event as { account?: unknown }).account;
+  if (typeof accountId !== "string") return { handled: true };
+  const row = await getConnectAccountByStripeId(accountId);
+  if (!row) return { handled: true };
+  const arrival = payout.arrival_date ? new Date(payout.arrival_date * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : null;
+  await sendTo(row.userId, buildPayoutSentEmail({ sellerName: "", amountCents: payout.amount, arrivalDate: arrival, url: `${origin}/account` }));
+  return { handled: true };
+}
+
+/** Dispatch one verified Stripe event. Never throws for a missing 009 — those handlers report skipped. */
+export async function handleStripeEvent(event: Stripe.Event, origin: string = defaultSiteOrigin()): Promise<WebhookHandleResult> {
+  switch (event.type) {
+    case "checkout.session.completed":
+      return handleCheckoutCompleted(event, origin);
+    case "checkout.session.expired":
+      return handleCheckoutExpired(event);
+    case "payment_intent.succeeded":
+      return handlePaymentIntentSucceeded(event);
+    case "payment_intent.payment_failed":
+      return handlePaymentIntentFailed(event);
+    case "charge.refunded":
+      return handleChargeRefunded(event, origin);
+    case "charge.dispute.created":
+      return handleDisputeCreated(event, origin);
+    case "charge.dispute.closed":
+      return handleDisputeClosed(event);
+    case "account.updated":
+      return handleAccountUpdated(event);
+    case "payout.paid":
+    case "payout.failed":
+      return handlePayout(event, origin);
+    default:
+      return { handled: false, reason: "not-subscribed" };
+  }
+}

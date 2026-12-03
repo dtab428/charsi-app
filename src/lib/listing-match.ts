@@ -96,6 +96,31 @@ export function listingMatchesWear(title: string, wear: Wear | null): boolean {
   return WEAR_TITLE[wear].test(title);
 }
 
+// Gold-star cards: the catalog name carries ★, but sellers write "gold
+// star", "goldstar", "gold-star", a bare "star", or just the number. All
+// five forms are the same marker.
+export function saysStar(title: string): boolean {
+  if (/★|☆|gold[-\s]?star/i.test(title)) return true;
+  // A bare "star" counts too — but "Black Star Promo" is a set name, not a
+  // gold star, so a star preceded by "black" does not count.
+  return /(?<!black\s)\bstar\b/i.test(title);
+}
+
+// A gold-star card is named with ★ (or carries the Star subtype). Prism
+// Star cards (◇, "Rare Prism Star") are a different thing and are not
+// gold stars, so rarity alone is never used here.
+export function isStarCard(card: { name: string; subtypes?: string[] }): boolean {
+  return /★|☆/.test(card.name) || (card.subtypes ?? []).some((sub) => sub.toLowerCase() === "star");
+}
+
+// A star marker in a title (any of the five forms — they are equivalent)
+// only belongs on a star card. For a star card the check never rejects: a
+// title with no star marker at all still matches on the number, since
+// sellers often write just the number.
+export function listingMatchesStar(title: string, star: boolean): boolean {
+  return star || !saysStar(title);
+}
+
 export function listingMatchesPrinting(title: string, printing: string | null | undefined): boolean {
   const edition = editionOf(printing);
   const finish = finishOf(printing);

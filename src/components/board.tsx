@@ -236,22 +236,30 @@ function CardDesk({
           {item.notes.map((note) => (
             <p key={note} className="mt-1 text-xs leading-snug text-[#b3a694]">{note}</p>
           ))}
-          {item.status === "ambiguous" && outside.length > 0 ? <p className="mt-2 text-xs text-[#f3ecdf]">A few cards match. Pick the one you meant.</p> : null}
+          {item.status === "ambiguous" && outside.length > 0 ? (
+            <p className="mt-2 text-xs leading-relaxed text-[#f3ecdf]">
+              <span className="mr-1.5 rounded-full bg-[#f0d7a4] px-2 py-0.5 text-[10px] font-semibold text-[#1c1814]">Selected</span>
+              This is the closest match — the prices and listings below are for this card. Nothing to do if it looks right.
+            </p>
+          ) : null}
           {item.status === "unmatched" ? <p className="mt-2 text-xs text-[#f3ecdf]">Nothing sat close enough.</p> : null}
           {(item.status === "ambiguous" || item.status === "unmatched") && outside.length > 0 ? (
-            <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-              {outside.map((alt) => (
-                <Pressable key={alt.id} onClick={() => onChoose(item.key, alt)} className="w-28 shrink-0 rounded-sm text-left">
-                  <CardPicture src={alt.small} alt="" finish={null} width={56} height={78} className="rounded-sm bg-[#2a241e]" />
-                  <span className="mt-1 block text-[10px] leading-tight text-[#b3a694]">
-                    {alt.setName}
-                    <br />
-                    {alt.printedTotal ? `${alt.number}/${alt.printedTotal}` : alt.number}
-                    {alt.rarity ? ` · ${alt.rarity}` : ""}
-                  </span>
-                </Pressable>
-              ))}
-            </div>
+            <>
+              <p className="mt-2 text-xs text-[#b3a694]">{item.status === "ambiguous" ? "Not the right one? Switch to:" : "Closest matches — pick one:"}</p>
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                {outside.map((alt) => (
+                  <Pressable key={alt.id} onClick={() => onChoose(item.key, alt)} className="w-28 shrink-0 rounded-sm text-left">
+                    <CardPicture src={alt.small} alt="" finish={null} width={56} height={78} className="rounded-sm bg-[#2a241e]" />
+                    <span className="mt-1 block text-[10px] leading-tight text-[#b3a694]">
+                      {alt.setName}
+                      <br />
+                      {alt.printedTotal ? `${alt.number}/${alt.printedTotal}` : alt.number}
+                      {alt.rarity ? ` · ${alt.rarity}` : ""}
+                    </span>
+                  </Pressable>
+                ))}
+              </div>
+            </>
           ) : null}
           {shown ? (
             <p inert={hold} className={`mt-2 text-xs leading-relaxed text-[#b3a694] ${dim}`}>

@@ -1,4 +1,5 @@
 import { editionOf, finishOf } from "./format";
+import { searchCardName } from "./links";
 import type { PublicCard } from "./types";
 
 /**
@@ -52,7 +53,10 @@ function finishTerm(printSlug: string | null | undefined): string | null {
  * phrase, and no minus terms — the grade terms are the filter.
  */
 export function buildSoldQuery(card: PublicCard, printSlug: string | null, grade: SoldGrade = null): string {
-  const parts: string[] = [card.name, card.setName];
+  // searchCardName swaps the catalog's ★ for the words "Gold Star" — a
+  // sold-data keyword search has the same problem as the eBay query: no
+  // seller writes a literal ★ in a title.
+  const parts: string[] = [searchCardName(card), card.setName];
   parts.push(card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number);
   const edition = editionTerm(printSlug);
   if (edition) parts.push(edition);

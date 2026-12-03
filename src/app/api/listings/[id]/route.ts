@@ -1,6 +1,7 @@
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
 import { getListing, updateListing } from "@/lib/marketplace-store";
+import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
 
@@ -71,6 +72,10 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   try {
     const listing = await updateListing(id, checked.user.id, { priceCents, status, photos, wear, kind, company, grade, certNumber });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    // "Winner didn't pay": a reserved auction released to ended cancels
+    // any unpaid order on it (design Q5). Best-effort — the listing
+    // change already landed, and a missing migration 009 is a no-op.
+    if (status === "ended") await cancelOrdersForListing(id).catch(() => undefined);
     const postId = status === "sold" && listing.source === "reddit" && listing.originRef ? parseRedditPostUrl(listing.originRef) : null;
     const syncBack = postId && listing.originRef ? syncBackReddit(postId, listing.originRef, listing.id) : null;
     return Response.json({ listing, ...(syncBack ? { syncBack } : {}) }, { headers: noStore });

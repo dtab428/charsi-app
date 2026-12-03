@@ -5,8 +5,15 @@ import {
   buildAuctionClosedSellerEmail,
   buildAuctionNoBidsEmail,
   buildAuctionWonEmail,
+  buildDisputeOpenedBuyerEmail,
+  buildDisputeOpenedSellerEmail,
   buildOutbidEmail,
+  buildPaymentReceivedBuyerEmail,
+  buildPaymentReceivedSellerEmail,
+  buildPayoutSentEmail,
+  buildRefundIssuedBuyerEmail,
   buildReservedReminderEmail,
+  buildWinnerPaymentReminderEmail,
   sendEmail,
   type AlertListing,
 } from "./email";
@@ -78,7 +85,7 @@ test("auction won email names the card, the amount, and the seller", () => {
   assert.match(email.text, /^Hi Dan,/);
   assert.match(email.text, /Dragonite · 1st edition holo at \$1725\.00/);
   assert.match(email.text, /The seller is Misty/);
-  assert.match(email.text, /don't take payment in the app yet/);
+  assert.match(email.text, /you can pay in the app from the listing page/);
 });
 
 test("auction closed seller email names the winner and the amount", () => {
@@ -144,4 +151,75 @@ test("auction emails escape card names in html", () => {
   });
   assert.doesNotMatch(email.html, /<b>Not bold<\/b>/);
   assert.match(email.html, /&lt;b&gt;Not bold&lt;\/b&gt;/);
+});
+
+test("payment received emails go to both sides with the amount", () => {
+  const buyer = buildPaymentReceivedBuyerEmail({
+    buyerName: "Dan",
+    sellerName: "Misty",
+    cardName: "Dragonite",
+    printLabel: "1st edition holo",
+    amountCents: 30000,
+    url: "https://charsi.example/account/orders/1",
+  });
+  assert.equal(buyer.subject, "Payment received — Dragonite on Charsi");
+  assert.match(buyer.text, /Your payment of \$300\.00 for Dragonite · 1st edition holo went through/);
+  const seller = buildPaymentReceivedSellerEmail({
+    sellerName: "Misty",
+    buyerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "1st edition holo",
+    amountCents: 30000,
+    url: "https://charsi.example/account/orders/1",
+  });
+  assert.equal(seller.subject, "Dan paid for your Dragonite");
+  assert.match(seller.text, /Dan paid \$300\.00 for Dragonite/);
+});
+
+test("refund issued email names the amount and the card", () => {
+  const email = buildRefundIssuedBuyerEmail({
+    buyerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "Holo",
+    amountCents: 30000,
+    url: "https://charsi.example/account/orders/1",
+  });
+  assert.equal(email.subject, "Refund issued — Dragonite on Charsi");
+  assert.match(email.text, /A refund of \$300\.00 was issued for Dragonite · Holo/);
+});
+
+test("dispute opened emails tell the seller they are the respondent", () => {
+  const seller = buildDisputeOpenedSellerEmail({
+    sellerName: "Misty",
+    cardName: "Dragonite",
+    printLabel: "Holo",
+    amountCents: 30000,
+    url: "https://charsi.example/account/orders/1",
+  });
+  assert.equal(seller.subject, "A dispute was opened on your Dragonite sale");
+  assert.match(seller.text, /you are the respondent/);
+  const buyer = buildDisputeOpenedBuyerEmail({
+    buyerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "Holo",
+    amountCents: 30000,
+    url: "https://charsi.example/account/orders/1",
+  });
+  assert.equal(buyer.subject, "Your dispute for Dragonite was opened");
+  assert.match(buyer.text, /The order is on hold while the bank reviews it/);
+});
+
+test("payout sent and winner reminder emails carry the amount and the link", () => {
+  const payout = buildPayoutSentEmail({ sellerName: "Misty", amountCents: 28500, arrivalDate: "December 5, 2026", url: "https://charsi.example/account" });
+  assert.equal(payout.subject, "Your Charsi payout of $285.00 is on its way");
+  assert.match(payout.text, /expected December 5, 2026/);
+  const reminder = buildWinnerPaymentReminderEmail({
+    winnerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "Holo",
+    amountCents: 30000,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(reminder.subject, "Your Dragonite win is waiting on payment");
+  assert.match(reminder.text, /Pay in the app from the listing page/);
 });

@@ -1,9 +1,8 @@
 /**
- * Demo order history for the Account page. Slice 1 has no checkout webhook
- * yet, so there are no real orders to show — these rows are clearly marked
- * demo data and exist only so the page can be reviewed end to end. Real
- * orders arrive with checkout in slice 3, at which point this file is
- * deleted and getOrderById in orders.ts reads from the database instead.
+ * Demo order history for the Account page. Real orders live in the
+ * database now (migration 009, getOrderById in orders.ts checks there
+ * first) — these rows stay as clearly-marked demo data so the page can
+ * still be reviewed end to end.
  *
  * The shape lives in orders.ts; this file is just the demo source. Demo
  * rows carry nulls for shipping, fees, tax, carrier, tracking, address
@@ -12,7 +11,7 @@
  */
 import type { Order } from "./orders";
 
-export const SEED_ORDERS_NOTE = "Demo orders — real order history arrives with checkout in slice 3.";
+export const SEED_ORDERS_NOTE = "Demo orders — real orders show above these.";
 
 export const SEED_ORDERS: Order[] = [
   {

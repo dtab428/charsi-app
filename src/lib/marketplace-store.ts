@@ -431,7 +431,13 @@ export async function decideOffer(
     if (updated.length === 0) return null;
     if (decision === "accepted") {
       await query("UPDATE offers SET status = 'declined', updated_at = now() WHERE listing_id = $1 AND status = 'open' AND id <> $2", [listingId, offerId]);
-      await query("UPDATE listings SET status = 'reserved', updated_at = now() WHERE id = $1", [listingId]);
+      // The listing reserves for the accepted offer's buyer — reserved_by
+      // is what checkout checks before letting them pay. No expiry here:
+      // the reservation only gains a window once they start checkout.
+      const acceptedOffer = updated[0] as OfferRow | undefined;
+      if (acceptedOffer) {
+        await query("UPDATE listings SET status = 'reserved', reserved_by = $2, updated_at = now() WHERE id = $1", [listingId, acceptedOffer.buyerId]);
+      }
     }
     return updated[0] as OfferRow;
   });

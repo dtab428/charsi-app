@@ -4,11 +4,15 @@ import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { CancelListingButton } from "@/components/cancel-listing-button";
 import { DatabaseSetupNotice } from "@/components/listings";
+import { PayoutsSection } from "@/components/payouts-section";
 import { Button } from "@/components/ui/button";
+import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertSettings, setAlertsEnabled, upsertAlertSettings, validateAlertEmail } from "@/lib/favorites-store";
 import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
+import { listOrdersForUser } from "@/lib/order-store";
+import type { Order } from "@/lib/orders";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
@@ -22,9 +26,14 @@ const ALERT_NOTICES: Record<string, string> = {
   error: "Alerts live in the database, which isn’t configured yet.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string }> }) {
+const PAYOUT_NOTICES: Record<string, string> = {
+  done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
+  refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string }> }) {
   const user = await currentUser();
-  const { alerts } = (await searchParams) ?? {};
+  const { alerts, payouts } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -40,7 +49,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} />
         )}
       </main>
     </div>
@@ -71,7 +80,7 @@ async function saveAlertEmail(formData: FormData) {
   redirect(`/account?alerts=${outcome}`);
 }
 
-async function AccountBody({ userId, userName, alertsNotice }: { userId: string; userName: string; alertsNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -90,6 +99,26 @@ async function AccountBody({ userId, userName, alertsNotice }: { userId: string;
     if (error instanceof DatabaseUnavailableError) alertsUnconfigured = true;
     else throw error;
   }
+  // Payouts (migration 009) and real orders: both read as "not set up"
+  // when the tables aren't there yet, never an error page.
+  let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
+  let realOrders: Order[] = [];
+  try {
+    const connect = await getConnectAccount(userId);
+    if (connect) {
+      const bankLast4 = connect.onboardingStatus === "ready" ? await getBankLast4(userId) : null;
+      payoutsInitial = {
+        status: connect.onboardingStatus,
+        chargesEnabled: connect.chargesEnabled,
+        payoutsEnabled: connect.payoutsEnabled,
+        detailsSubmitted: connect.detailsSubmitted,
+        bankLast4,
+      };
+    }
+    realOrders = await listOrdersForUser(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -102,11 +131,15 @@ async function AccountBody({ userId, userName, alertsNotice }: { userId: string;
           Stripe:{" "}
           {stripe === "test"
             ? "connected in test mode — checkouts open a test page and no real money moves."
-            : stripe === "live-refused"
-              ? "a live key was found and is refused. Set STRIPE_SECRET_KEY to a test key (sk_test_…)."
-              : "not connected. Set STRIPE_SECRET_KEY to a test key (sk_test_…) to try test checkout."}
+            : stripe === "live"
+              ? "connected in live mode — checkouts take real payments."
+              : stripe === "mismatched"
+                ? "the Stripe key doesn’t match this environment. Production needs a live key (sk_live_…); everywhere else needs a test key (sk_test_…)."
+                : "not connected. Set STRIPE_SECRET_KEY in Vercel to try checkout."}
         </p>
       </section>
+
+      <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
@@ -186,6 +219,31 @@ async function AccountBody({ userId, userName, alertsNotice }: { userId: string;
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Order history</h3>
+        {realOrders.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {realOrders.map((order) => (
+              <li key={order.id}>
+                <Link
+                  href={`/account/orders/${order.id}`}
+                  className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
+                >
+                  <span className="text-[#f3ecdf]">
+                    {order.cardName} · {order.printLabel}{" "}
+                    <span className="text-[#b3a694]">
+                      {order.role === "sold" ? "sold" : "bought"} · {order.date}
+                    </span>
+                  </span>
+                  <span className="flex items-baseline gap-3">
+                    <span className="text-xs text-[#b3a694]">{order.status}</span>
+                    <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mb-3 text-sm text-[#b3a694]">No real orders yet.</p>
+        )}
         <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
         <ul className="flex flex-col gap-3">
           {SEED_ORDERS.map((order) => (

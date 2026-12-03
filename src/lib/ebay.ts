@@ -1,6 +1,6 @@
 import { editionOf, finishOf } from "./format";
-import { editionClause, finishClause, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesWear, type GradeAsk } from "./listing-match";
-import { ebaySearchUrl } from "./links";
+import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
+import { ebaySearchUrl, searchCardName } from "./links";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -47,7 +47,10 @@ function setTerm(name: string): string {
 }
 
 function searchQuery(card: PublicCard, scope: ListingScope): string {
-  const name = card.name.normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  // searchCardName swaps the catalog's ★ for the words "Gold Star" — the
+  // glyph is then gone before the non-ASCII strip, so no star glyph ever
+  // reaches the query. Sellers write the words, not the glyph.
+  const name = searchCardName(card).normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
   const digits = card.number.trim().replace(/^0+(?=\d)/, "");
   // Nintendo Black Star Promos are numbered 039 on the card, and sellers
   // title them "Black Star Promo" — the catalog set name plus the short
@@ -156,6 +159,7 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, m
     if (/\b(lot|bundle|collection|bulk)\b/i.test(title)) continue;
     if (/\b(japanese|japan|italian|german|french|korean|chinese|spanish)\b/i.test(title) && !/\benglish\b/i.test(title)) continue;
     if (!listingMatchesNumber(title, card.number, card.printedTotal)) continue;
+    if (!listingMatchesStar(title, isStarCard(card))) continue;
     if (!listingMatchesPrinting(title, scope.printing)) continue;
     if (!listingMatchesGrade(title, grade)) continue;
     if (!listingMatchesWear(title, wear)) continue;

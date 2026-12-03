@@ -222,6 +222,23 @@ function notesFor(line: ParsedLine): string[] {
   return notes;
 }
 
+// Promo numbers carry 1–2 digits ("dp47", "sl7", "bw47"), so the parser's
+// trailing-number rule (3–4 digits) never claims them. Promote the last
+// token to the number when it looks like a prefixed number, was not
+// consumed as a set alias, and is a real card number in the catalog — the
+// catalog check keeps set codes ("dp1") and typos from being read as
+// numbers.
+const PROMO_NUMBER = /^[a-z]{1,4}\d{1,4}$/;
+const catalogNumbers = new WeakMap<IndexedCatalog, Set<string>>();
+function isCatalogNumber(catalog: IndexedCatalog, token: string): boolean {
+  let numbers = catalogNumbers.get(catalog);
+  if (!numbers) {
+    numbers = new Set(catalog.cards.map((card) => card.num.toLowerCase()));
+    catalogNumbers.set(catalog, numbers);
+  }
+  return numbers.has(token.toLowerCase());
+}
+
 function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   let located = findSet(catalog, line.tokens, line.number);
   const setCorrections: string[] = [];
@@ -236,7 +253,16 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
       break;
     }
   }
-  const nameTokens = nameTokensOf(line, located.consumed);
+  let number = line.number;
+  if (!number) {
+    const lastIndex = line.tokens.length - 1;
+    const last = line.tokens[lastIndex] ?? "";
+    if (lastIndex >= 0 && !located.consumed.has(lastIndex) && PROMO_NUMBER.test(last) && isCatalogNumber(catalog, last)) {
+      number = last;
+    }
+  }
+  const effective = number ? { ...line, number } : line;
+  const nameTokens = nameTokensOf(effective, located.consumed);
   const base = {
     raw: line.raw,
     quantity: line.quantity,
@@ -248,14 +274,14 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
     corrections: [] as string[],
   };
 
-  if (nameTokens.length === 0 && (located.setIds.length === 0 || !line.number)) {
+  if (nameTokens.length === 0 && (located.setIds.length === 0 || !number)) {
     return { ...base, status: "unmatched", confidence: 0, card: null, alternatives: [] };
   }
 
-  const ranked: Scored[] = collect(catalog, nameTokens, located.setIds, line.number)
+  const ranked: Scored[] = collect(catalog, nameTokens, located.setIds, number)
     .map((index) => ({
       index,
-      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, line.number, line.modifiers),
+      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, number, line.modifiers),
       corrections: [],
     }))
     .sort((a, b) => b.score - a.score);
@@ -273,7 +299,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   const winner = catalog.cards[best.index] as CatalogCard;
   const sameSlot = ranked.filter((entry) => {
     const card = catalog.cards[entry.index] as CatalogCard;
-    return Boolean(line.number) && located.setIds.includes(card.set) && numbersEqual(line.number as string, card.num);
+    return Boolean(number) && located.setIds.includes(card.set) && numbersEqual(number as string, card.num);
   });
   const lead = second ? best.score - second.score : 1;
   const locked = sameSlot.length === 1 && best.score >= 0.5;

@@ -3,19 +3,22 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { OrderDetails, OrderNotFound } from "@/components/order-details";
 import { getOrderById } from "@/lib/orders";
+import { currentUser } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
-  const order = getOrderById(id);
+  const user = await currentUser();
+  const order = await getOrderById(id, user?.id);
   if (!order) return { title: "Order not found · Charsi" };
   return { title: `Order ${order.id} · ${order.cardName} · Charsi` };
 }
 
 export default async function OrderPage({ params }: { params: Params }) {
   const { id } = await params;
-  const order = getOrderById(id);
+  const user = await currentUser();
+  const order = await getOrderById(id, user?.id);
   return (
     <div className="min-h-screen">
       <SiteHeader />
