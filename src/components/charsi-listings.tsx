@@ -1,0 +1,59 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { money } from "@/lib/format";
+import type { PublicListing } from "@/lib/marketplace";
+
+/**
+ * "For sale on Charsi" on the card page. Quiet by design: when the database
+ * is not configured, or nothing is listed for this card, it renders nothing
+ * instead of a setup notice — the Marketplace page carries that message.
+ */
+export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlug: string | null }) {
+  const [listings, setListings] = useState<PublicListing[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const query = new URLSearchParams({ cardId, status: "active", limit: "6" });
+    if (printSlug) query.set("printSlug", printSlug);
+    fetch(`/api/listings?${query.toString()}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { listings?: PublicListing[] } | null) => {
+        if (live) setListings(payload?.listings ?? []);
+      })
+      .catch(() => {
+        if (live) setListings([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [cardId, printSlug]);
+
+  if (!listings || listings.length === 0) return null;
+  return (
+    <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">For sale on Charsi</h3>
+      <ul className="flex flex-col gap-2">
+        {listings.map((listing) => (
+          <li key={listing.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+            <Link href={`/listings/${listing.id}`} className="hover:underline">
+              {listing.printLabel}
+              {listing.kind === "graded" && listing.company && listing.grade ? ` · ${listing.company} ${listing.grade}` : ""}
+              {listing.kind === "raw" && listing.wear ? ` · ${listing.wear}` : ""}
+            </Link>
+            <span className="flex items-baseline gap-3">
+              <span className="text-xs text-[#b3a694]">{listing.sellerName}</span>
+              <span className="font-serif text-lg text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-xs text-[#b3a694]">
+        <Link href={`/listings?card=${encodeURIComponent(cardId)}`} className="text-[#ecd0ab] hover:underline">
+          See all listings for this card
+        </Link>
+      </p>
+    </section>
+  );
+}

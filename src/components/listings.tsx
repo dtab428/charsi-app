@@ -1,0 +1,190 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { CardPicture } from "@/components/card-picture";
+import { finishOf, money, releaseYear } from "@/lib/format";
+import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
+import { cardHref, printingName } from "@/lib/printing";
+import { WEAR_LABEL, isWear } from "@/lib/wear";
+import type { PublicListing } from "@/lib/marketplace";
+
+export function ListingCard({ listing }: { listing: PublicListing }) {
+  const card = listing.card;
+  const finish = finishOf(listing.printSlug);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const thumb = !thumbFailed ? listing.photos?.[0] : undefined;
+  const condition =
+    listing.kind === "graded" && listing.company && listing.grade
+      ? `${listing.company} ${listing.grade}`
+      : isWear(listing.wear)
+        ? WEAR_LABEL[listing.wear]
+        : "Raw";
+  return (
+    <li className="flex gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3">
+      <Link href={`/listings/${listing.id}`} className="block shrink-0 self-start rounded-md">
+        {thumb ? (
+          <img src={thumb} alt={card?.name ?? "Listing photo"} className="aspect-[120/168] w-20 rounded-md bg-[#2a241e] object-cover sm:w-24" onError={() => setThumbFailed(true)} />
+        ) : card ? (
+          <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-20 sm:w-24" />
+        ) : (
+          <span className="block h-[168px] w-20 rounded-md bg-white/10 sm:w-24" />
+        )}
+      </Link>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Link href={`/listings/${listing.id}`} className="truncate font-serif text-lg leading-tight hover:underline sm:text-xl">
+          {card?.name ?? listing.cardId}
+        </Link>
+        <p className="mt-0.5 text-xs text-[#b3a694]">
+          {[card?.setName, card ? releaseYear(card.releaseDate) : "", card?.printedTotal ? `${card.number}/${card.printedTotal}` : card?.number, listing.printLabel]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <p className="mt-2">
+          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-[#f3ecdf]">{condition}</span>
+          {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
+        </p>
+        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(listing.priceCents / 100, "USD")}</p>
+        <p className="mt-auto pt-2 text-xs text-[#b3a694]">
+          Sold by {listing.sellerName} ·{" "}
+          <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">
+            View listing
+          </Link>
+        </p>
+      </div>
+    </li>
+  );
+}
+
+export function ListingGrid({ listings }: { listings: PublicListing[] }) {
+  return (
+    <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {listings.map((listing) => (
+        <ListingCard key={listing.id} listing={listing} />
+      ))}
+    </ul>
+  );
+}
+
+/** Page numbers with ellipsis: 1 … 4 5 6 … 12. */
+function pageWindow(current: number, totalPages: number): (number | "…")[] {
+  const wanted = new Set([1, totalPages, current - 1, current, current + 1]);
+  const pages = [...wanted].filter((page) => page >= 1 && page <= totalPages).sort((a, b) => a - b);
+  const out: (number | "…")[] = [];
+  for (const page of pages) {
+    if (out.length > 0 && typeof out[out.length - 1] === "number" && page - (out[out.length - 1] as number) > 1) out.push("…");
+    out.push(page);
+  }
+  return out;
+}
+
+const PAGE_LINK = "rounded-lg border border-white/10 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30";
+
+/**
+ * Prev/next + page numbers + page-size selector for the /listings browse
+ * page. Plain links and a plain GET form, so filtered views stay shareable
+ * URLs and everything works without JavaScript. Hidden when there is a
+ * single page — there is nothing to page through.
+ */
+export function Pagination({
+  total,
+  page,
+  pageSize,
+  totalPages,
+  filters,
+}: {
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  filters: ListingFilters;
+}) {
+  if (totalPages <= 1) return null;
+  const activeFilters = filterParams(filters);
+  return (
+    <nav aria-label="Listings pages" className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {page > 1 ? (
+          <Link href={listingsHref(filters, page - 1, pageSize)} className={PAGE_LINK} aria-label="Previous page">
+            ← Prev
+          </Link>
+        ) : (
+          <span aria-hidden="true" className={`${PAGE_LINK} cursor-not-allowed opacity-40`}>
+            ← Prev
+          </span>
+        )}
+        {pageWindow(page, totalPages).map((entry, index) =>
+          entry === "…" ? (
+            <span key={`gap-${index}`} aria-hidden="true" className="px-1 text-sm text-[#b3a694]">
+              …
+            </span>
+          ) : entry === page ? (
+            <span key={entry} aria-current="page" className="rounded-lg border border-[#d4a574] bg-[#d4a574]/15 px-3 py-1.5 text-sm font-medium text-[#f3ecdf]">
+              {entry}
+            </span>
+          ) : (
+            <Link key={entry} href={listingsHref(filters, entry, pageSize)} className={PAGE_LINK} aria-label={`Page ${entry}`}>
+              {entry}
+            </Link>
+          ),
+        )}
+        {page < totalPages ? (
+          <Link href={listingsHref(filters, page + 1, pageSize)} className={PAGE_LINK} aria-label="Next page">
+            Next →
+          </Link>
+        ) : (
+          <span aria-hidden="true" className={`${PAGE_LINK} cursor-not-allowed opacity-40`}>
+            Next →
+          </span>
+        )}
+      </div>
+      <form method="get" action="/listings" className="flex items-center gap-2 text-sm text-[#b3a694]">
+        {Object.entries(activeFilters).map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
+        <label htmlFor="page-size">Per page</label>
+        <select
+          id="page-size"
+          name="pageSize"
+          defaultValue={String(pageSize)}
+          className="rounded-lg border border-white/10 bg-[#1c1814] px-2 py-1.5 text-sm text-[#f3ecdf]"
+        >
+          {PAGE_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {size}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
+          Show
+        </button>
+        <span aria-hidden="true" className="text-xs">
+          {total} listed
+        </span>
+      </form>
+    </nav>
+  );
+}
+
+/** Shown wherever listings would live until DATABASE_URL is provisioned. */
+export function DatabaseSetupNotice() {
+  return (
+    <div className="rounded-2xl border border-dashed border-white/15 p-6">
+      <p className="font-serif text-xl italic text-[#f3ecdf]">The marketplace needs a database first.</p>
+      <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">
+        Listings live in Postgres, and this deployment does not have one yet. In Vercel, open the charsi-app project → Storage → install the Neon
+        integration → create a database → connect it to charsi-app (Production and Preview). Then paste{" "}
+        <code className="rounded bg-white/10 px-1 py-0.5 text-xs text-[#f3ecdf]">db/migrations/001_marketplace.sql</code> into the Neon SQL Editor, run
+        it once, and redeploy. Collections and wishlists keep working meanwhile.
+      </p>
+    </div>
+  );
+}
+
+export function cardLinkFor(listing: PublicListing): string {
+  return listing.card ? cardHref(listing.card.id, listing.printSlug) : `/listings/${listing.id}`;
+}
+
+export function printNameFor(listing: PublicListing): string {
+  return listing.printLabel || printingName(listing.printSlug);
+}

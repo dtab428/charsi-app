@@ -1,0 +1,609 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { CardPicture } from "@/components/card-picture";
+import { ListingPhotos } from "@/components/listing-photos";
+import { certLookupUrl } from "@/lib/cert";
+import { findPrinting } from "@/lib/printing";
+import { finishOf, money, releaseYear } from "@/lib/format";
+import { dollarsToCents, hasOwnPhoto, isImportedPhoto, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { printingName } from "@/lib/printing";
+import { WEAR_LABEL, isWear } from "@/lib/wear";
+import type { SyncPlan } from "@/lib/reddit-sync";
+import type { PriceQuote } from "@/lib/types";
+
+export function ListingDetail({ listing, viewerId }: { listing: PublicListing; viewerId: string | null }) {
+  const router = useRouter();
+  const isMine = viewerId === listing.sellerId;
+  const card = listing.card;
+  const finish = finishOf(listing.printSlug);
+  const condition =
+    listing.kind === "graded" && listing.company && listing.grade
+      ? `${listing.company} ${listing.grade}`
+      : isWear(listing.wear)
+        ? WEAR_LABEL[listing.wear]
+        : "Raw";
+  const lookup = listing.certNumber && listing.company ? certLookupUrl(listing.company, listing.certNumber) : null;
+
+  const [market, setMarket] = useState<number | null | undefined>(undefined);
+  const [offers, setOffers] = useState<OfferRow[] | null>(null);
+  const [inquiries, setInquiries] = useState<InquiryRow[] | null>(null);
+  const [offerAmount, setOfferAmount] = useState("");
+  const [offerMessage, setOfferMessage] = useState("");
+  const [offerError, setOfferError] = useState<string | null>(null);
+  const [offerSent, setOfferSent] = useState(false);
+  const [inquiryMessage, setInquiryMessage] = useState("");
+  const [inquiryError, setInquiryError] = useState<string | null>(null);
+  const [inquirySent, setInquirySent] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [reprice, setReprice] = useState("");
+  const [repriceError, setRepriceError] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [markSoldBusy, setMarkSoldBusy] = useState(false);
+  const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
+  const [banner] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const query = new URLSearchParams(window.location.search).get("checkout");
+    if (query === "test-success")
+      return "Test checkout completed in test mode. No real money moved and no order was recorded — checkout webhooks arrive in slice 3.";
+    if (query === "cancelled") return "Test checkout was cancelled. The listing is still for sale.";
+    return null;
+  });
+
+  useEffect(() => {
+    let live = true;
+    fetch("/api/prices", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [listing.cardId] }) })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { quotes?: Record<string, PriceQuote | null> } | null) => {
+        if (!live) return;
+        const variants = payload?.quotes?.[listing.cardId]?.variants ?? [];
+        setMarket(findPrinting(variants, listing.printSlug)?.market ?? null);
+      })
+      .catch(() => {
+        if (live) setMarket(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [listing.cardId, listing.printSlug]);
+
+  async function loadSellerData() {
+    const [offersResponse, inquiriesResponse] = await Promise.all([
+      fetch(`/api/listings/${listing.id}/offers`),
+      fetch(`/api/listings/${listing.id}/inquiries`),
+    ]);
+    if (offersResponse.ok) setOffers(((await offersResponse.json()) as { offers?: OfferRow[] }).offers ?? []);
+    if (inquiriesResponse.ok) setInquiries(((await inquiriesResponse.json()) as { inquiries?: InquiryRow[] }).inquiries ?? []);
+  }
+
+  useEffect(() => {
+    if (!isMine) return;
+    let live = true;
+    fetch(`/api/listings/${listing.id}/offers`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { offers?: OfferRow[] } | null) => {
+        if (live) setOffers(payload?.offers ?? []);
+      })
+      .catch(() => {
+        if (live) setOffers([]);
+      });
+    fetch(`/api/listings/${listing.id}/inquiries`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { inquiries?: InquiryRow[] } | null) => {
+        if (live) setInquiries(payload?.inquiries ?? []);
+      })
+      .catch(() => {
+        if (live) setInquiries([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [isMine, listing.id]);
+
+  async function submitOffer(event: React.FormEvent) {
+    event.preventDefault();
+    const amountCents = dollarsToCents(offerAmount);
+    if (amountCents === null) {
+      setOfferError("Enter an amount between $0.50 and $100,000, like 12.50.");
+      return;
+    }
+    const response = await fetch(`/api/listings/${listing.id}/offers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ amountCents, message: offerMessage }),
+    });
+    const payload = (await response.json()) as { error?: string };
+    if (!response.ok) {
+      setOfferError(payload.error ?? "That didn’t send.");
+      return;
+    }
+    setOfferError(null);
+    setOfferSent(true);
+    setOfferAmount("");
+    setOfferMessage("");
+    toast("Offer sent.");
+  }
+
+  async function submitInquiry(event: React.FormEvent) {
+    event.preventDefault();
+    const response = await fetch(`/api/listings/${listing.id}/inquiries`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: inquiryMessage }),
+    });
+    const payload = (await response.json()) as { error?: string; note?: string };
+    if (!response.ok) {
+      setInquiryError(payload.error ?? "That didn’t send.");
+      return;
+    }
+    setInquiryError(null);
+    setInquirySent(payload.note ?? "Message saved.");
+    setInquiryMessage("");
+  }
+
+  async function startCheckout() {
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    const response = await fetch("/api/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ listingId: listing.id }),
+    });
+    const payload = (await response.json()) as { error?: string; url?: string };
+    if (!response.ok || !payload.url) {
+      setCheckoutError(payload.error ?? "Test checkout couldn’t start.");
+      setCheckoutBusy(false);
+      return;
+    }
+    window.location.href = payload.url;
+  }
+
+  async function decideOffer(offer: OfferRow, status: "accepted" | "declined") {
+    const response = await fetch(`/api/listings/${listing.id}/offers/${offer.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (!response.ok) {
+      toast.error("That didn’t save.");
+      return;
+    }
+    toast(status === "accepted" ? "Offer accepted — the listing is reserved for this buyer." : "Offer declined.");
+    await loadSellerData();
+    router.refresh();
+  }
+
+  async function savePrice(event: React.FormEvent) {
+    event.preventDefault();
+    const priceCents = dollarsToCents(reprice);
+    if (priceCents === null) {
+      setRepriceError("Enter a price between $0.50 and $100,000.");
+      return;
+    }
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ priceCents }),
+    });
+    if (!response.ok) {
+      setRepriceError("That didn’t save.");
+      return;
+    }
+    toast("Price updated.");
+    router.refresh();
+  }
+
+  async function cancelListing() {
+    const response = await fetch(`/api/listings/${listing.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      toast.error("That didn’t cancel.");
+      return;
+    }
+    toast("Listing cancelled.");
+    router.push("/listings");
+  }
+
+  /** Draft review: upload the seller's own photos of the actual card. */
+  async function uploadDraftPhotos(files: FileList | null) {
+    const chosen = [...(files ?? [])].slice(0, 6 - photos.length);
+    if (chosen.length === 0) return;
+    setPhotoUploading(true);
+    setPhotoError(null);
+    const form = new FormData();
+    for (const file of chosen) form.append("photos", file);
+    const response = await fetch("/api/listings/photos", { method: "POST", body: form });
+    const payload = (await response.json().catch(() => ({}))) as { urls?: string[]; error?: string };
+    setPhotoUploading(false);
+    if (!response.ok || !payload.urls) {
+      setPhotoError(payload.error ?? "Those photos didn’t upload.");
+      return;
+    }
+    setPhotos((current) => [...current, ...(payload.urls ?? [])].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6));
+  }
+
+  async function savePhotos() {
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ photos }),
+    });
+    if (!response.ok) {
+      setPublishError("Those photos didn’t save.");
+      return false;
+    }
+    toast("Photos saved.");
+    router.refresh();
+    return true;
+  }
+
+  /** Publish a draft: saves any photo changes first, then flips it active. Needs at least one seller-owned photo. */
+  async function publishDraft() {
+    setPublishBusy(true);
+    setPublishError(null);
+    if (!hasOwnPhoto(photos)) {
+      setPublishError("Add at least one photo of your own — the Reddit photos alone don’t count as your photos of the card.");
+      setPublishBusy(false);
+      return;
+    }
+    const saved = await savePhotos();
+    if (!saved) {
+      setPublishBusy(false);
+      return;
+    }
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "active" }),
+    });
+    setPublishBusy(false);
+    if (!response.ok) {
+      setPublishError("That didn’t publish.");
+      return;
+    }
+    toast("Listing published.");
+    router.refresh();
+  }
+
+  /** Mark an imported listing sold — the server answers with the Reddit sync-back plan (dry run in the prototype). */
+  async function markSold() {
+    setMarkSoldBusy(true);
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "sold" }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; syncBack?: SyncPlan };
+    setMarkSoldBusy(false);
+    if (!response.ok) {
+      toast.error(payload.error ?? "That didn’t save.");
+      return;
+    }
+    if (payload.syncBack) setSyncBack(payload.syncBack);
+    toast("Marked sold.");
+    router.refresh();
+  }
+
+  const forSale = listing.status === "active";
+  const isDraft = listing.status === "draft";
+  const isImported = listing.source === "reddit";
+
+  return (
+    <div className="flex flex-col gap-5">
+      {banner ? <p className="rounded-2xl border border-[#f0d7a4]/50 bg-[#2a2216] p-4 text-sm leading-relaxed text-[#f3ecdf]">{banner}</p> : null}
+      {listing.status !== "active" ? (
+        <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
+          {isDraft
+            ? "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
+            : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
+        </p>
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
+        <aside className="flex flex-col gap-4">
+          {listing.photos && listing.photos.length > 0 ? (
+            <ListingPhotos
+              photos={listing.photos}
+              alt={card?.name ?? listing.cardId}
+              fallback={
+                card ? <CardPicture src={card.large} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
+              }
+            />
+          ) : card ? (
+            <CardPicture src={card.large} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
+          ) : (
+            <div className="aspect-[480/670] rounded-xl bg-white/10" />
+          )}
+          {card ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 text-sm">
+              {[
+                ["Set", card.setName],
+                ["Number", card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number],
+                ["Printing", listing.printLabel || printingName(listing.printSlug)],
+                ["Condition", condition],
+                ["Rarity", card.rarity || "—"],
+              ].map(([label, value]) => (
+                <div key={label} className="contents">
+                  <dt className="text-[#b3a694]">{label}</dt>
+                  <dd className="text-right text-[#f3ecdf]">{value}</dd>
+                </div>
+              ))}
+              {lookup ? (
+                <div className="contents">
+                  <dt className="text-[#b3a694]">Cert #</dt>
+                  <dd className="text-right text-[#f3ecdf]">
+                    {listing.certNumber}{" "}
+                    <a href={lookup} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                      Verify on {listing.company}
+                    </a>
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
+        </aside>
+
+        <div className="flex min-w-0 flex-col gap-5">
+          <div>
+            <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{card?.name ?? listing.cardId}</h1>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
+              {card ? (
+                <>
+                  {" · "}
+                  <Link href={`/card/${card.id}/${listing.printSlug}`} className="text-[#ecd0ab] hover:underline">
+                    Card page
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-baseline gap-4">
+            <p className="font-serif text-4xl text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</p>
+            {market !== undefined ? (
+              <p className="text-sm text-[#b3a694]">{market != null ? `Market ${money(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
+            ) : null}
+          </div>
+          {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
+          <p className="text-sm text-[#b3a694]">
+            Sold by {listing.sellerName}
+            {listing.quantity > 1 ? ` · ${listing.quantity} copies` : " · 1 copy"}
+          </p>
+
+          {!viewerId ? (
+            <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
+              Sign in with Discord to make an offer, contact the seller, or check out.
+            </div>
+          ) : isMine ? (
+            <section className="flex flex-col gap-5">
+              {isDraft ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Review this draft</h3>
+                  {isImported && listing.originRef ? (
+                    <p className="mb-3 text-sm text-[#b3a694]">
+                      Imported from{" "}
+                      <a href={listing.originRef} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                        the Reddit post
+                      </a>{" "}
+                      — it stays a draft until you publish it. Nothing is listed, and nothing was posted back to Reddit.
+                    </p>
+                  ) : null}
+                  <ul className="mb-3 flex flex-wrap gap-2">
+                    {photos.map((url) => (
+                      <li key={url} className="relative w-20">
+                        <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
+                        <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? "From Reddit" : "Your photo"}</span>
+                        <button type="button" onClick={() => setPhotos((current) => current.filter((photo) => photo !== url))} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {photos.length < 6 ? (
+                    <label className="mb-3 inline-block cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
+                      {photoUploading ? "Uploading…" : "Upload your own photos"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        multiple
+                        className="hidden"
+                        onChange={(event) => {
+                          void uploadDraftPhotos(event.target.files);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  {photoError ? <p className="mb-2 text-sm text-[#e8a0a0]">{photoError}</p> : null}
+                  <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
+                    Publishing needs at least one photo that isn’t from Reddit — your own photo of the card, or a slab photo. The Reddit photos stay on the
+                    listing unless you remove them.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
+                      Save photos
+                    </Button>
+                    <Button type="button" size="sm" disabled={publishBusy || !hasOwnPhoto(photos)} onClick={() => void publishDraft()}>
+                      {publishBusy ? "Publishing…" : "Publish listing"}
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => void cancelListing()}>
+                      Discard draft
+                    </Button>
+                  </div>
+                  {publishError ? <p className="mt-2 text-sm text-[#e8a0a0]">{publishError}</p> : null}
+                </div>
+              ) : null}
+              {syncBack ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Reddit sync-back — dry run</h3>
+                  <p className="mb-2 text-sm text-[#b3a694]">Nothing was posted to Reddit. This is what the live sync would do for the source post:</p>
+                  <ol className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+                    {syncBack.actions.map((action) => (
+                      <li key={action.step}>
+                        {action.step}. {action.method} {action.url} — {action.why}
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{syncBack.notes.join(" ")}</p>
+                </div>
+              ) : null}
+              <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your listing</h3>
+                <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-[#b3a694]">Price $</span>
+                  <input
+                    value={reprice}
+                    onChange={(event) => setReprice(event.target.value)}
+                    inputMode="decimal"
+                    placeholder={(listing.priceCents / 100).toFixed(2)}
+                    className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                  />
+                  <Button type="submit" size="sm">
+                    Update price
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
+                    Cancel listing
+                  </Button>
+                  {isImported && (forSale || listing.status === "reserved") ? (
+                    <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
+                      {markSoldBusy ? "Marking…" : "Mark as sold"}
+                    </Button>
+                  ) : null}
+                </form>
+                {repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
+              </div>
+
+              {isDraft ? null : (
+              <>
+              <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Offers</h3>
+                {offers === null ? (
+                  <p className="text-sm text-[#b3a694]">Loading…</p>
+                ) : offers.length === 0 ? (
+                  <p className="text-sm text-[#b3a694]">No offers yet.</p>
+                ) : (
+                  <ul className="flex flex-col gap-3">
+                    {offers.map((offer) => (
+                      <li key={offer.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span>
+                          <span className="font-serif text-lg text-[#f3ecdf]">{money(offer.amountCents / 100, "USD")}</span>{" "}
+                          <span className="text-[#b3a694]">
+                            from {offer.buyerName} · {offer.status}
+                          </span>
+                          {offer.message ? <span className="block text-xs text-[#b3a694]">“{offer.message}”</span> : null}
+                        </span>
+                        {offer.status === "open" && forSale ? (
+                          <span className="flex gap-2">
+                            <Button type="button" size="sm" onClick={() => void decideOffer(offer, "accepted")}>
+                              Accept
+                            </Button>
+                            <Button type="button" size="sm" variant="outline" onClick={() => void decideOffer(offer, "declined")}>
+                              Decline
+                            </Button>
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Messages from buyers</h3>
+                {inquiries === null ? (
+                  <p className="text-sm text-[#b3a694]">Loading…</p>
+                ) : inquiries.length === 0 ? (
+                  <p className="text-sm text-[#b3a694]">No messages yet. Buyers reach you on Discord — your name is on the listing.</p>
+                ) : (
+                  <ul className="flex flex-col gap-3">
+                    {inquiries.map((inquiry) => (
+                      <li key={inquiry.id} className="text-sm">
+                        <span className="text-[#b3a694]">{inquiry.buyerName}:</span> <span className="text-[#f3ecdf]">{inquiry.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              </>
+              )}
+            </section>
+          ) : (
+            <section className="flex flex-col gap-5">
+              <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Buy this copy</h3>
+                <Button type="button" disabled={!forSale || checkoutBusy} onClick={() => void startCheckout()}>
+                  {checkoutBusy ? "Starting test checkout…" : "Buy — test checkout"}
+                </Button>
+                <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                  Test mode only: Stripe opens a test Checkout page and no real money moves. No order is recorded yet — that arrives with checkout webhooks
+                  in slice 3.
+                </p>
+                {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+              </div>
+
+              <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="text-[#b3a694]">$</span>
+                  <input
+                    value={offerAmount}
+                    onChange={(event) => setOfferAmount(event.target.value)}
+                    inputMode="decimal"
+                    placeholder="10.00"
+                    disabled={!forSale}
+                    className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                  />
+                </label>
+                <textarea
+                  value={offerMessage}
+                  onChange={(event) => setOfferMessage(event.target.value)}
+                  rows={2}
+                  maxLength={1000}
+                  disabled={!forSale}
+                  placeholder="A short note for the seller (optional)."
+                  className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                />
+                {offerError ? <p className="text-sm text-[#e8a0a0]">{offerError}</p> : null}
+                {offerSent ? <p className="text-sm text-[#f3ecdf]">Offer sent. The seller sees it on this listing.</p> : null}
+                <div>
+                  <Button type="submit" disabled={!forSale}>
+                    Send offer
+                  </Button>
+                </div>
+              </form>
+
+              <form onSubmit={submitInquiry} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Contact seller</h3>
+                <textarea
+                  value={inquiryMessage}
+                  onChange={(event) => setInquiryMessage(event.target.value)}
+                  rows={2}
+                  maxLength={1000}
+                  disabled={!forSale}
+                  placeholder="Ask about the card, shipping, or anything else."
+                  className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                />
+                {inquiryError ? <p className="text-sm text-[#e8a0a0]">{inquiryError}</p> : null}
+                {inquirySent ? <p className="text-sm text-[#f3ecdf]">{inquirySent}</p> : null}
+                <div>
+                  <Button type="submit" variant="outline" disabled={!forSale}>
+                    Send message
+                  </Button>
+                </div>
+              </form>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

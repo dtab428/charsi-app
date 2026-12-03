@@ -1,0 +1,163 @@
+import { printLabel } from "./prints";
+import type { PublicCard } from "./types";
+
+/**
+ * Marketplace records. A listing is one exact print of one card, offered by
+ * one seller at one price. An offer is a buyer's proposed price for a
+ * listing; an inquiry is a "contact seller" message. All three live in
+ * Postgres (see db/migrations/001_marketplace.sql) — never in the local JSON
+ * store, which does not survive on Vercel.
+ */
+export type ListingStatus = "active" | "reserved" | "sold" | "cancelled" | "draft";
+export type ListingKind = "raw" | "graded";
+
+export type ListingRow = {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerAvatar: string | null;
+  cardId: string;
+  printSlug: string;
+  kind: ListingKind;
+  company: string | null;
+  grade: string | null;
+  wear: string | null;
+  quantity: number;
+  priceCents: number;
+  currency: string;
+  notes: string;
+  status: ListingStatus;
+  /** Seller-uploaded photos first, then inherited slab photos. Never empty for slice-3 listings. */
+  photos: string[];
+  /** The slab's cert number, when the listing is graded. */
+  certNumber: string | null;
+  /** Where the listing came from: 'charsi', or an import source later. */
+  source: string;
+  /** The original post/listing this was imported from, when source is not 'charsi'. */
+  originRef: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A listing with its card attached for display. `card` is null only when the catalog no longer has the id. */
+export type PublicListing = ListingRow & {
+  card: PublicCard | null;
+  printLabel: string;
+};
+
+export type OfferStatus = "open" | "accepted" | "declined" | "withdrawn";
+
+export type OfferRow = {
+  id: string;
+  listingId: string;
+  buyerId: string;
+  buyerName: string;
+  amountCents: number;
+  currency: string;
+  message: string;
+  status: OfferStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InquiryRow = {
+  id: string;
+  listingId: string;
+  buyerId: string;
+  buyerName: string;
+  message: string;
+  createdAt: string;
+};
+
+export const LISTING_STATUSES: ListingStatus[] = ["active", "reserved", "sold", "cancelled", "draft"];
+export const MIN_PRICE_CENTS = 50; // $0.50 — below that, fees eat the sale.
+export const MAX_PRICE_CENTS = 10_000_000; // $100,000.
+export const MAX_NOTES = 500;
+export const MAX_MESSAGE = 1000;
+
+export function listingUrl(id: string): string {
+  return `/listings/${id}`;
+}
+
+/** Integer cents inside the allowed range, otherwise null. */
+export function asPriceCents(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value)) return null;
+  if (value < MIN_PRICE_CENTS || value > MAX_PRICE_CENTS) return null;
+  return value;
+}
+
+/** A dollars-and-cents string from a form ("12.50") → integer cents, otherwise null. */
+export function dollarsToCents(value: unknown): number | null {
+  const text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const [whole, cents = ""] = text.split(".");
+  const total = Number(whole) * 100 + Number((cents + "00").slice(0, 2));
+  return asPriceCents(total);
+}
+
+export function asPrintSlug(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return /^[a-z0-9-]{1,40}$/.test(value) ? value : null;
+}
+
+export function asNotes(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length <= MAX_NOTES ? trimmed : null;
+}
+
+export function asMessage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= MAX_MESSAGE ? trimmed : null;
+}
+
+/** Listing photos: 1–6 https URLs, each short enough to be a real link. Order is display order. */
+export const MAX_LISTING_PHOTOS = 6;
+
+export function asPhotoUrls(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (value.length === 0 || value.length > MAX_LISTING_PHOTOS) return null;
+  const urls: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") return null;
+    const url = entry.trim();
+    if (!/^https:\/\/[^/\s]+\/\S+$/.test(url) || url.length > 2048) return null;
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
+/** Merge uploaded and inherited photos, uploaded first, deduped, capped. */
+export function mergePhotos(uploaded: string[], inherited: string[]): string[] {
+  const merged: string[] = [];
+  for (const url of [...uploaded, ...inherited]) {
+    if (!merged.includes(url)) merged.push(url);
+  }
+  return merged.slice(0, MAX_LISTING_PHOTOS);
+}
+
+/** A photo counts as the seller's own when it isn't hosted on Reddit or Imgur — i.e. an upload or a grader's slab image. Drafts imported from Reddit carry only Reddit photos until the seller adds one. */
+const IMPORTED_PHOTO = /^https:\/\/(?:i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it|i\.imgur\.com|imgur\.com)\//i;
+export function hasOwnPhoto(photos: readonly string[] | null | undefined): boolean {
+  return (photos ?? []).some((url) => typeof url === "string" && url.length > 0 && !IMPORTED_PHOTO.test(url));
+}
+
+/** True for a photo that came from a Reddit post rather than the seller. */
+export function isImportedPhoto(url: string): boolean {
+  return IMPORTED_PHOTO.test(url);
+}
+
+export function asQuantity(value: unknown, max: number): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value)) return null;
+  if (value < 1 || value > max) return null;
+  return value;
+}
+
+export function isListingStatus(value: unknown): value is ListingStatus {
+  return typeof value === "string" && (LISTING_STATUSES as string[]).includes(value);
+}
+
+export function publicLabel(listing: ListingRow): string {
+  return printLabel(listing.printSlug);
+}

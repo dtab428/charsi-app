@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CardPage } from "@/components/card-page";
+import { PriceHistoryChart } from "@/components/price-history-chart";
+import { RecentSolds } from "@/components/recent-solds";
 import { getCatalog, toPublic } from "@/lib/catalog";
 import { finishTwins } from "@/lib/facts";
+import { printKey } from "@/lib/prints";
 import { printingName } from "@/lib/printing";
 
 type Params = Promise<{ id: string; printing?: string[] }>;
@@ -43,5 +46,21 @@ export default async function Page({ params }: { params: Params }) {
   const { id, printing } = await params;
   const card = lookup(id);
   if (!card || (printing && printing.length > 1)) notFound();
-  return <CardPage card={card} printing={slugOf(printing)} siblings={siblingsOf(card.id)} />;
+  // The sold-price sections are server components reading the price_history
+  // cache, so they render here (server) and ride into the client CardPage
+  // as props. The print follows the URL's printing segment, defaulting to
+  // the "normal" print — the same default the wishlist refresh uses. Once
+  // a printing is picked, the picker navigates to its URL and the sections
+  // follow it.
+  const slug = slugOf(printing);
+  const key = printKey(card.id, slug ?? "normal");
+  return (
+    <CardPage
+      card={card}
+      printing={slug}
+      siblings={siblingsOf(card.id)}
+      solds={<RecentSolds printKey={key} card={card} />}
+      priceHistory={<PriceHistoryChart printKey={key} />}
+    />
+  );
 }
