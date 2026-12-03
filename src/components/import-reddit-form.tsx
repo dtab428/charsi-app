@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { ImportPreviewSkeleton } from "@/components/skeletons";
 import { money } from "@/lib/format";
 
 type Preview = {
@@ -91,6 +92,8 @@ export function ImportRedditForm() {
       </form>
 
       {error ? <p className="rounded-2xl border border-[#e8a0a0]/40 bg-[#2a1a1a] p-4 text-sm text-[#e8a0a0]">{error}</p> : null}
+
+      {busy && !preview ? <ImportPreviewSkeleton /> : null}
 
       {preview ? (
         <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

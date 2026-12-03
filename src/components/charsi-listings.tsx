@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { CharsiListingsSkeleton } from "@/components/skeletons";
 import { money } from "@/lib/format";
 import type { PublicListing } from "@/lib/marketplace";
 
@@ -30,7 +31,8 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
     };
   }, [cardId, printSlug]);
 
-  if (!listings || listings.length === 0) return null;
+  if (listings === null) return <CharsiListingsSkeleton />;
+  if (listings.length === 0) return null;
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">For sale on Charsi</h3>

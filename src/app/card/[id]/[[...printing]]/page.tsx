@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { CardPage } from "@/components/card-page";
 import { PriceHistoryChart } from "@/components/price-history-chart";
 import { RecentSolds } from "@/components/recent-solds";
+import { ChartSkeleton, SoldsSkeleton } from "@/components/skeletons";
 import { getCatalog, toPublic } from "@/lib/catalog";
 import { finishTwins } from "@/lib/facts";
 import { printKey } from "@/lib/prints";
@@ -59,8 +61,16 @@ export default async function Page({ params }: { params: Params }) {
       card={card}
       printing={slug}
       siblings={siblingsOf(card.id)}
-      solds={<RecentSolds printKey={key} card={card} />}
-      priceHistory={<PriceHistoryChart printKey={key} />}
+      solds={
+        <Suspense fallback={<SoldsSkeleton />}>
+          <RecentSolds printKey={key} card={card} />
+        </Suspense>
+      }
+      priceHistory={
+        <Suspense fallback={<ChartSkeleton title="Sold price history" />}>
+          <PriceHistoryChart printKey={key} />
+        </Suspense>
+      }
     />
   );
 }

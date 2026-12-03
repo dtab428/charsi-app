@@ -8,7 +8,7 @@ import { HoldingsProvider } from "@/components/holding-toggles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { DeskRowSkeleton } from "@/components/skeletons";
 import { Textarea } from "@/components/ui/textarea";
 import { SiteHeader } from "@/components/account-menu";
 import { MarketFilters } from "@/components/market";
@@ -549,11 +549,11 @@ export function Desk() {
         {error ? <p className="rounded-2xl border border-[#d4654f]/40 bg-[#d4654f]/10 px-4 py-3 text-sm">{error}</p> : null}
 
         {pulling && items.length === 0 ? (
-          <div className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-3" aria-busy="true" aria-label="Reading your list">
             {Array.from({ length: skeletons }, (_, index) => (
-              <Skeleton key={index} className="h-28 rounded-[24px] bg-white/10" />
+              <DeskRowSkeleton key={index} />
             ))}
-          </div>
+          </ul>
         ) : null}
 
         {items.length > 0 ? (

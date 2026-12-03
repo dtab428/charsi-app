@@ -7,7 +7,7 @@ import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
 import { Pressable } from "@/components/ui/ripple";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
 import { pickVariant, shownPicture } from "@/lib/facts";
 import { useCurrency } from "@/components/currency";
@@ -369,13 +369,7 @@ function Holdings({
               <Filter label="Artist" value={artist} options={artists} onChange={setArtist} />
             </div>
             {entries === null ? (
-              <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <li key={index}>
-                    <Skeleton className="h-40 w-full rounded-2xl bg-white/10" />
-                  </li>
-                ))}
-              </ul>
+              <CollectionGridSkeleton />
             ) : shown.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
                 {entries.length === 0 ? empty : "Nothing matches these filters."}

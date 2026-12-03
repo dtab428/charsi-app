@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { ListingPhotos } from "@/components/listing-photos";
+import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, money, releaseYear } from "@/lib/format";
@@ -371,7 +372,9 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
             <p className="font-serif text-4xl text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</p>
             {market !== undefined ? (
               <p className="text-sm text-[#b3a694]">{market != null ? `Market ${money(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
-            ) : null}
+            ) : (
+              <Skeleton className="h-4 w-56 bg-white/10" aria-label="Loading market price" />
+            )}
           </div>
           {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
           <p className="text-sm text-[#b3a694]">
