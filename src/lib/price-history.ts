@@ -149,14 +149,51 @@ export function favoritePrintKeys(entries: CollectionEntry[]): FavoritePrint[] {
 
 export type RefreshSummary = { refreshed: number; skipped: number; unconfigured: boolean };
 
+/** Outer safety bound on how many favorited prints one run enumerates. */
 const MAX_REFRESH_PRINTS = 200;
 
 /**
- * Refresh every distinct favorited print once, bounded at 200 prints so
- * one cron run stays inside the SoldComps free tier. A print already
- * refreshed today, one missing from the catalog, or one whose search
- * finds no median counts as skipped. Throws DatabaseUnavailableError
- * when DATABASE_URL is unset — the cron route turns that into a 503.
+ * SoldComps free tier is 2,000 credits/month and one refresh search costs
+ * up to 30 credits (20 + 10 sales at limit=10). A daily run can therefore
+ * afford about two searches a day (~60 credits/day, ~1,800/month) — not
+ * two hundred. This cap is the budget: each run refreshes at most this
+ * many prints, stalest first, so charts stay daily-fresh while the
+ * favorite set is small and degrade gracefully (each print refreshed
+ * roughly every N/2 days for N prints) instead of blowing the month's
+ * credits. A print whose search persistently finds no median keeps no row
+ * and is retried daily, so it can occupy a slot; it still cannot exceed
+ * this budget, and it self-heals when matching sales appear.
+ */
+export const MAX_REFRESH_PER_RUN = 2;
+
+/**
+ * Pure: which prints this run should refresh. Prints already refreshed
+ * today are never picked; the rest are ordered stalest-first (never
+ * refreshed first, then oldest day) and capped, so a new favorite gets
+ * data on the next run and the monthly credit budget holds at any size.
+ * Ties keep first-seen order (Array sort is stable).
+ */
+export function selectPrintsToRefresh(
+  prints: FavoritePrint[],
+  latestDayByKey: Map<string, string | null>,
+  today: string,
+  maxPerRun: number,
+): FavoritePrint[] {
+  const stale = prints.filter((print) => latestDayByKey.get(print.key) !== today);
+  stale.sort((a, b) => {
+    const dayA = latestDayByKey.get(a.key) ?? "";
+    const dayB = latestDayByKey.get(b.key) ?? "";
+    return dayA < dayB ? -1 : dayA > dayB ? 1 : 0;
+  });
+  return stale.slice(0, Math.max(0, Math.floor(maxPerRun) || 0));
+}
+
+/**
+ * Refresh the due favorited prints, at most MAX_REFRESH_PER_RUN per run.
+ * A print already refreshed today, one missing from the catalog, or one
+ * whose search finds no median counts as skipped. Throws
+ * DatabaseUnavailableError when DATABASE_URL is unset — the cron route
+ * turns that into a 503.
  */
 export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
   const lists = await listAllInBucket("wishlists");
@@ -164,16 +201,22 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
   const catalog = getCatalog();
   const unconfigured = !soldCompsConfigured();
   const today = todayString();
+  const latestDayByKey = new Map<string, string | null>();
+  for (const favorite of prints) {
+    const latest = await getLatestSold(favorite.key);
+    latestDayByKey.set(favorite.key, latest ? latest.day : null);
+  }
+  const due = selectPrintsToRefresh(prints, latestDayByKey, today, MAX_REFRESH_PER_RUN);
+  const dueKeys = new Set(due.map((favorite) => favorite.key));
   let refreshed = 0;
   let skipped = 0;
   for (const favorite of prints) {
-    const card = catalog.cards.find((entry) => entry.id === favorite.cardId);
-    if (!card) {
+    if (!dueKeys.has(favorite.key)) {
       skipped += 1;
       continue;
     }
-    const latest = await getLatestSold(favorite.key);
-    if (latest && latest.day === today) {
+    const card = catalog.cards.find((entry) => entry.id === favorite.cardId);
+    if (!card) {
       skipped += 1;
       continue;
     }

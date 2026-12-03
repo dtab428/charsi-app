@@ -16,7 +16,7 @@ import { appOrigin } from "@/lib/session";
 
 /**
  * Vercel Cron: email users about new listings for their favorited cards.
- * Called hourly (or on whatever schedule is configured) with
+ * Called daily (or on whatever schedule is configured) with
  * `Authorization: Bearer <CRON_SECRET>`.
  *
  * One summary email per user, only for listings created in the last 25

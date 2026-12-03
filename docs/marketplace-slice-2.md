@@ -108,13 +108,14 @@ together (114/114 tests, build, lint, and a production smoke test).
 
 - The cron asks for `limit=10` because SoldComps stats cover every
   matching sale regardless of limit: **30 credits per search** (20 +
-  10), not 70 at the default 50. The free tier is 2,000/month, so about
-  66 searches a day if it ran every day.
-- Favorites-only keeps it small: a handful of favorited prints costs a
-  handful of credits a day. The 200-print cap in the refresh job is a
-  safety bound, not a budget guarantee — if favorited prints ever grow
-  past ~60, daily refreshes for all of them would outrun the free tier,
-  and the refresh would need a smaller cap or a paid plan. Worth
+  10), not 70 at the default 50. The free tier is 2,000 credits/month,
+  so about **66 searches a month** — a daily refresh can afford about
+  two searches a day (~60 credits/day, ~1,800/month).
+- The refresh job therefore refreshes at most 2 prints per run,
+  stalest first (see `MAX_REFRESH_PER_RUN` in `price-history.ts`):
+  charts stay daily-fresh while the favorite set is small and degrade
+  gracefully as it grows, instead of blowing the month's credits. The
+  200-print cap is only an outer safety bound on enumeration. Worth
   watching on the SoldComps dashboard.
 
 ## Known limitations

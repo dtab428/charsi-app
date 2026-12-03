@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { favoritePrintKeys, shortDayLabel, todayString } from "./price-history";
+import { favoritePrintKeys, MAX_REFRESH_PER_RUN, selectPrintsToRefresh, shortDayLabel, todayString } from "./price-history";
 import type { CollectionEntry } from "./collection-store";
 
 function entry(partial: Partial<CollectionEntry> & { cardId: string }): CollectionEntry {
@@ -60,4 +60,42 @@ test("the same print favorited raw and graded keeps the first entry seen", () =>
   ]);
   assert.equal(prints.length, 1);
   assert.equal(prints[0]?.grade, null);
+});
+
+test("refresh selection skips prints refreshed today and caps at two, stalest first", () => {
+  const prints = favoritePrintKeys([
+    entry({ cardId: "a", printing: "holo" }),
+    entry({ cardId: "b", printing: "holo" }),
+    entry({ cardId: "c", printing: "holo" }),
+    entry({ cardId: "d", printing: "holo" }),
+  ]);
+  const latest = new Map<string, string | null>([
+    ["a::holo", "2026-12-01"],
+    ["b::holo", null],
+    ["c::holo", "2026-12-03"],
+    ["d::holo", "2026-11-28"],
+  ]);
+  assert.deepEqual(
+    selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN).map((print) => print.key),
+    ["b::holo", "d::holo"],
+  );
+});
+
+test("refresh selection returns nothing when every print is fresh today", () => {
+  const prints = favoritePrintKeys([entry({ cardId: "a" }), entry({ cardId: "b" })]);
+  const latest = new Map<string, string | null>([
+    ["a::normal", "2026-12-03"],
+    ["b::normal", "2026-12-03"],
+  ]);
+  assert.deepEqual(selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN), []);
+});
+
+test("refresh selection keeps first-seen order among equally stale prints and honors a zero cap", () => {
+  const prints = favoritePrintKeys([entry({ cardId: "a" }), entry({ cardId: "b" }), entry({ cardId: "c" })]);
+  const latest = new Map<string, string | null>();
+  assert.deepEqual(
+    selectPrintsToRefresh(prints, latest, "2026-12-03", 2).map((print) => print.key),
+    ["a::normal", "b::normal"],
+  );
+  assert.deepEqual(selectPrintsToRefresh(prints, latest, "2026-12-03", 0), []);
 });
