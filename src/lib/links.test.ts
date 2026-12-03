@@ -51,6 +51,19 @@ test("a 1st edition search asks for that printing and rejects Unlimited", () => 
   assert.equal(unlimited.includes("-1st"), true);
 });
 
+test("a gold-star card searches with the words, never the ★ glyph", () => {
+  const star = {
+    name: "Rayquaza ★",
+    setId: "ex8",
+    setName: "Deoxys",
+    number: "107",
+    printedTotal: 107,
+  } as PublicCard;
+  assert.equal(searchPhrase(star), "Pokemon Rayquaza Gold Star Deoxys 107/107");
+  assert.equal(tcgplayerSearchUrl(star).includes("★"), false);
+  assert.equal(new URL(tcgplayerSearchUrl(star)).searchParams.get("q"), "Rayquaza Gold Star Deoxys 107");
+});
+
 test("a graded eBay search uses Graded, Grade, and Professional Grader", () => {
   const href = ebaySearchUrl(umbreon, "auction", { company: "PSA", grade: "7" });
   const url = new URL(href);

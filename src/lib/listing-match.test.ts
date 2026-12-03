@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { editionClause, finishClause, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesWear } from "./listing-match";
+import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, saysStar } from "./listing-match";
 
 test("1st edition keeps a stamped title and drops Unlimited", () => {
   assert.equal(listingMatchesPrinting("Pokemon Fossil 1st Edition Dragonite 4/62 PSA 9", "1stEditionHolofoil"), true);
@@ -83,4 +83,35 @@ test("base charizard shadowless keeps unlimited shadowless and drops the 1st edi
   assert.equal(listingMatchesPrinting("Charizard 4/102 1st Edition Shadowless Holo", "firstEditionShadowlessHolofoil"), true);
   assert.equal(listingMatchesPrinting("Charizard 4/102 Unlimited Shadowless", "unlimitedHolofoil"), false);
   assert.equal(listingMatchesPrinting("Charizard 4/102 Unlimited Holo", "unlimitedHolofoil"), true);
+});
+
+test("a gold-star card accepts every star form, and a plain card rejects a star claim", () => {
+  // ★, "gold star", "goldstar", "gold-star", and a bare "star" are the same
+  // marker — sellers write any of them, or just the number.
+  const starForms = [
+    "2005 Pokemon EX Deoxys Rayquaza Gold Star 107/107 PSA 8",
+    "2005 Pokemon EX Deoxys Rayquaza ★ 107/107 PSA 8",
+    "Rayquaza goldstar 107/107 PSA 8",
+    "Rayquaza gold-star 107/107 PSA 8",
+    "Rayquaza star 107/107 PSA 8",
+  ];
+  for (const title of starForms) {
+    assert.equal(saysStar(title), true, title);
+    assert.equal(listingMatchesStar(title, true), true, title);
+  }
+  // A title with no star marker at all still matches a star card on the number.
+  assert.equal(saysStar("Rayquaza 107/107 PSA 8"), false);
+  assert.equal(listingMatchesStar("Rayquaza 107/107 PSA 8", true), true);
+  // The same star claim on the regular Rayquaza (22/107) is a mismatch.
+  assert.equal(listingMatchesStar("2005 Pokemon EX Deoxys Rayquaza Gold Star 107/107 PSA 8", false), false);
+  assert.equal(listingMatchesStar("Rayquaza 22/107 PSA 8", false), true);
+  // "Black Star Promo" is a set name, not a gold star — it must not trip
+  // the star check on a plain promo card.
+  assert.equal(saysStar("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8"), false);
+  assert.equal(listingMatchesStar("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8", false), true);
+  // The star card is detected from the catalog name and subtype — and a
+  // Prism Star (◇) is a different thing, not a gold star.
+  assert.equal(isStarCard({ name: "Rayquaza ★", subtypes: ["Basic", "Star"] }), true);
+  assert.equal(isStarCard({ name: "Rayquaza", subtypes: ["Basic"] }), false);
+  assert.equal(isStarCard({ name: "Giratina ◇", subtypes: ["Basic", "Prism Star"] }), false);
 });

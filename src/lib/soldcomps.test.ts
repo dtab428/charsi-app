@@ -64,6 +64,13 @@ test("raw and graded queries never mix", () => {
   assert.doesNotMatch(graded, /-psa/);
 });
 
+test("a gold-star card queries with the words, never the ★ glyph", () => {
+  const star: PublicCard = { ...dragonite(), name: "Rayquaza ★", setName: "Deoxys", number: "107", printedTotal: 107 };
+  const query = buildSoldQuery(star, "holo");
+  assert.doesNotMatch(query, /★/);
+  assert.match(query, /Rayquaza Gold Star Deoxys 107\/107/);
+});
+
 test("response parsing converts dollars to cents and counts clean sales", () => {
   const parsed = parseSoldCompsResponse({
     query: "dragonite fossil 4/62",

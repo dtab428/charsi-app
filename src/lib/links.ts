@@ -14,10 +14,21 @@ function printedPromoNumber(card: PublicCard): string {
   return /^\d+$/.test(card.number) ? card.number.padStart(3, "0") : card.number;
 }
 
+// Catalog names carry the ★ glyph for gold-star cards ("Rayquaza ★"), and
+// almost no seller puts a literal ★ in a title — they write "gold star".
+// Search phrases use the words instead, everywhere the name is searched.
+export function searchCardName(card: PublicCard): string {
+  return card.name
+    .replace(/★/g, "Gold Star")
+    .replace(/☆/g, "Star")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function searchPhrase(card: PublicCard): string {
-  if (nintendoPromo(card)) return `Pokemon ${card.name} ${printedPromoNumber(card)}`.replace(/\s+/g, " ").trim();
+  if (nintendoPromo(card)) return `Pokemon ${searchCardName(card)} ${printedPromoNumber(card)}`.replace(/\s+/g, " ").trim();
   const number = card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number;
-  return `Pokemon ${card.name} ${card.setName} ${number}`.replace(/\s+/g, " ").trim();
+  return `Pokemon ${searchCardName(card)} ${card.setName} ${number}`.replace(/\s+/g, " ").trim();
 }
 
 export type Grading = { company: string; grade: string };
@@ -81,7 +92,7 @@ function ebayAspect(name: string, value: string): string {
 
 export function tcgplayerSearchUrl(card: PublicCard): string {
   const url = new URL("https://www.tcgplayer.com/search/pokemon/product");
-  const query = nintendoPromo(card) ? `${card.name} ${printedPromoNumber(card)}` : `${card.name} ${card.setName} ${card.number}`;
+  const query = nintendoPromo(card) ? `${searchCardName(card)} ${printedPromoNumber(card)}` : `${searchCardName(card)} ${card.setName} ${card.number}`;
   url.searchParams.set("q", query.replace(/\s+/g, " ").trim());
   url.searchParams.set("view", "grid");
   return affiliateUrl(url.toString());
@@ -154,7 +165,7 @@ function tcgplayerAffiliate(url: URL): string {
 
 export function cardmarketSearchUrl(card: PublicCard): string {
   const url = new URL("https://www.cardmarket.com/en/Pokemon/Products/Search");
-  url.searchParams.set("searchString", `${card.name} ${card.setName}`);
+  url.searchParams.set("searchString", `${searchCardName(card)} ${card.setName}`);
   return url.toString();
 }
 
