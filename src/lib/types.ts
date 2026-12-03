@@ -136,6 +136,8 @@ export type Listing = {
   listedAt: string | null;
   shipping: string | null;
   condition: string | null;
+  /** eBay Browse itemId (e.g. "v1|...|0"), null when the source has none. The alerts cron uses it to dedupe emailed eBay items. */
+  itemId: string | null;
 };
 
 export type ListingLane = {

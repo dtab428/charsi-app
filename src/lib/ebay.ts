@@ -137,7 +137,7 @@ export function listingAmount(item: { price?: unknown; currentBidPrice?: unknown
   return { amount: chosen.amount, currency: chosen.currency ?? "USD" };
 }
 
-function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope): Listing[] {
+function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, max: number = SHOWN): Listing[] {
   const root = payload && typeof payload === "object" ? (payload as { itemSummaries?: unknown }) : null;
   if (!root || !Array.isArray(root.itemSummaries)) return [];
   const listings: Listing[] = [];
@@ -172,8 +172,9 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope): 
       listedAt: typeof item.itemCreationDate === "string" ? item.itemCreationDate : null,
       shipping: shipValue == null ? null : shipValue === 0 ? "Free shipping" : `+${shipValue.toFixed(2)} shipping`,
       condition: typeof item.condition === "string" ? item.condition : null,
+      itemId: typeof item.itemId === "string" ? item.itemId : null,
     });
-    if (listings.length === SHOWN) break;
+    if (listings.length === max) break;
   }
   return listings;
 }
@@ -215,6 +216,58 @@ async function search(card: PublicCard, kind: "auction" | "bin", scope: ListingS
     return result;
   } catch {
     return lane(card, kind, "error", [], "eBay didn’t answer in time.", scope);
+  }
+}
+
+/**
+ * Pure: does this eBay row count as new for the alerts window? The
+ * creation date must be present and inside `since` — rows without an
+ * itemCreationDate are skipped, never assumed new.
+ */
+export function isFreshEbayListing(listing: Listing, since: Date): boolean {
+  if (!listing.listedAt) return false;
+  return Date.parse(listing.listedAt) >= since.getTime();
+}
+
+export type EbayNewSearch = { ok: boolean; listings: Listing[] };
+
+/**
+ * New-listing search for the alerts cron: one Browse API search per
+ * favorite, sort=newlyListed, no buyingOptions filter (auctions and
+ * buy-it-now come back mixed), no grade filter (favorites carry no
+ * grade). The query builder and matchers are the same ones the live
+ * lanes use — paren-free query, bare zero-padded numbers, client
+ * matchers as the precision layer — so a Rayquaza #039 search stays
+ * "Pokemon Rayquaza ex 039 -reverse" and never "39/40".
+ *
+ * Only rows with an itemCreationDate inside `since` are returned.
+ * Returns ok:false (and no listings) when eBay is unconfigured or the
+ * call fails, so the caller leaves the favorite unchecked for the next
+ * run instead of recording a check that never happened.
+ */
+export async function searchEbayNew(card: PublicCard, printing: string | null, since: Date): Promise<EbayNewSearch> {
+  if (!ebayConfigured()) return { ok: false, listings: [] };
+  const access = await appToken();
+  if (!access) return { ok: false, listings: [] };
+  const scope: ListingScope = { printing };
+  const url = new URL(`${ebayApi()}/buy/browse/v1/item_summary/search`);
+  url.searchParams.set("q", searchQuery(card, scope));
+  url.searchParams.set("category_ids", "183454");
+  url.searchParams.set("limit", "100");
+  url.searchParams.set("sort", "newlyListed");
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(12_000),
+      headers: {
+        authorization: `Bearer ${access}`,
+        "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+      },
+    });
+    if (!response.ok) return { ok: false, listings: [] };
+    const listings = listingsFrom(await response.json(), card, scope, 100).filter((listing) => isFreshEbayListing(listing, since));
+    return { ok: true, listings };
+  } catch {
+    return { ok: false, listings: [] };
   }
 }
 

@@ -28,6 +28,13 @@ export type EbayItem = {
   imageUrl: string | null;
   additionalImageUrls: string[];
   condition: string | null;
+  /**
+   * The listing description as eBay returns it (HTML). Only present
+   * when the fetch asked for it with fieldgroups=PRODUCT — the
+   * description is what ownership verification reads, and the default
+   * getItemByLegacyId response does not carry it.
+   */
+  description: string | null;
   /** Item specifics, keyed by lowercased aspect name. */
   aspects: Record<string, string>;
   buyingOptions: string[];
@@ -168,6 +175,7 @@ function normalizeEbayItem(legacyItemId: string, payload: Record<string, unknown
     imageUrl: images[0] ?? null,
     additionalImageUrls: images.slice(1).filter((url): url is string => url !== null),
     condition: text(payload.condition),
+    description: text(payload.description),
     aspects: aspectMap(payload.localizedAspects),
     buyingOptions: Array.isArray(payload.buyingOptions) ? (payload.buyingOptions.filter((entry) => typeof entry === "string") as string[]) : [],
     itemWebUrl: text(payload.itemWebUrl) ?? `https://www.ebay.com/itm/${legacyItemId}`,
@@ -180,12 +188,22 @@ function normalizeEbayItem(legacyItemId: string, payload: Record<string, unknown
  * Fetch one live eBay listing by its numeric id, through the Browse API.
  * Throws when the key is missing, the listing ended (Browse 404s on
  * ended listings — eBay only returns live ones), or eBay doesn't answer.
+ *
+ * Pass `withDescription` when the caller needs the listing description
+ * (ownership verification): it adds `fieldgroups=PRODUCT`, which is the
+ * field group that carries `description` in the getItemByLegacyId
+ * response. Without it the response has no description field.
  */
-export async function fetchEbayItem(legacyItemId: string, fetcher: typeof fetch = fetch): Promise<EbayItem> {
+export async function fetchEbayItem(
+  legacyItemId: string,
+  fetcher: typeof fetch = fetch,
+  options: { withDescription?: boolean } = {},
+): Promise<EbayItem> {
   const access = await appToken();
   if (!access) throw new Error("eBay didn’t accept the application key.");
   const url = new URL(`${ebayApi()}/buy/browse/v1/item/get_item_by_legacy_id`);
   url.searchParams.set("legacy_item_id", legacyItemId);
+  if (options.withDescription) url.searchParams.set("fieldgroups", "PRODUCT");
   let response: Response | null = null;
   try {
     response = await fetcher(url.toString(), {

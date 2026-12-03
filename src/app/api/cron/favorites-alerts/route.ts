@@ -1,5 +1,15 @@
 import { getCatalog } from "@/lib/catalog";
 import { listAllInBucket } from "@/lib/collection-store";
+import { ebayConfigured } from "@/lib/ebay";
+import {
+  EBAY_ALERT_MAX_FAVORITES_PER_RUN,
+  EBAY_ALERT_MAX_PER_USER,
+  findNewEbayListings,
+  getEbayCheckTimes,
+  recordSentEbayAlerts,
+  selectEbayChecks,
+  type EbayFavoriteCheck,
+} from "@/lib/ebay-alerts";
 import { buildAlertEmail, emailConfigured, sendEmail, type AlertListing } from "@/lib/email";
 import {
   MAX_FAVORITES_PER_RUN,
@@ -20,9 +30,15 @@ import { appOrigin } from "@/lib/session";
  * `Authorization: Bearer <CRON_SECRET>`.
  *
  * One summary email per user, only for listings created in the last 25
- * hours that the user has not already been emailed about. Bounded: at
- * most 50 users and 200 listings per run. One bad user or email never
- * fails the whole run. Returns { sent, users, skipped, unconfigured }.
+ * hours that the user has not already been emailed about — Charsi
+ * listings and new eBay listings for the same favorites, in the same
+ * email. The eBay pass searches at most 10 favorites per run (max 2
+ * per user), stalest first, and is email-only: it never marks
+ * favorites seen, so the wishlist blue dot stays Charsi-only.
+ *
+ * Bounded: at most 50 users and 200 listings per run. One bad user or
+ * email never fails the whole run. Returns
+ * { sent, users, skipped, unconfigured, ebayChecked }.
  */
 export async function GET(request: Request) {
   const blocked = cronGuard(request);
@@ -30,23 +46,43 @@ export async function GET(request: Request) {
   try {
     const users = await listEnabledAlertUsers(50);
     if (!emailConfigured()) {
-      return Response.json({ sent: 0, users: users.length, skipped: users.length, unconfigured: true });
+      return Response.json({ sent: 0, users: users.length, skipped: users.length, unconfigured: true, ebayChecked: 0 });
     }
     const wishlists = await listAllInBucket("wishlists");
     const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
-    const cardIds = [...new Set(users.flatMap((user) => favoritesFromEntries(byUser.get(user.userId) ?? []).map((favorite) => favorite.cardId)))].slice(
-      0,
-      1000,
-    );
+    const favoritesByUser = new Map(users.map((user) => [user.userId, favoritesFromEntries(byUser.get(user.userId) ?? []).slice(0, MAX_FAVORITES_PER_RUN)]));
+    const cardIds = [...new Set(users.flatMap((user) => (favoritesByUser.get(user.userId) ?? []).map((favorite) => favorite.cardId)))].slice(0, 1000);
     const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
     const recent = await listRecentActiveListings(cardIds, since, 200);
     const catalog = getCatalog();
     const origin = appOrigin(request);
+    // eBay pass setup: pick the stalest favorites across all alert
+    // users. A missing ebay_favorite_checks table (migration 006 not
+    // applied yet) skips the eBay pass for this run instead of failing
+    // the Charsi alerts.
+    let ebayCheckKeys = new Set<string>();
+    try {
+      if (ebayConfigured()) {
+        const allFavorites = users.flatMap((user) =>
+          (favoritesByUser.get(user.userId) ?? []).map((favorite) => ({ userId: user.userId, ...favorite })),
+        );
+        const checkTimes = await getEbayCheckTimes(users.map((user) => user.userId));
+        const candidates: EbayFavoriteCheck[] = allFavorites.map((favorite) => ({
+          ...favorite,
+          lastCheckedAt: checkTimes.get(`${favorite.userId}::${favorite.cardId}::${favorite.printSlug}`) ?? null,
+        }));
+        const toCheck = selectEbayChecks(candidates, EBAY_ALERT_MAX_FAVORITES_PER_RUN, EBAY_ALERT_MAX_PER_USER);
+        ebayCheckKeys = new Set(toCheck.map((entry) => `${entry.userId}::${entry.cardId}::${entry.printSlug}`));
+      }
+    } catch {
+      ebayCheckKeys = new Set();
+    }
     let sent = 0;
     let skipped = 0;
+    let ebayChecked = 0;
     for (const user of users) {
       try {
-        const favorites = favoritesFromEntries(byUser.get(user.userId) ?? []).slice(0, MAX_FAVORITES_PER_RUN);
+        const favorites = favoritesByUser.get(user.userId) ?? [];
         if (favorites.length === 0) {
           skipped += 1;
           continue;
@@ -56,10 +92,6 @@ export async function GET(request: Request) {
           recent.map((listing) => listing.id),
         );
         const matched = matchNewListings(favorites, recent, alreadySent, since);
-        if (matched.length === 0) {
-          skipped += 1;
-          continue;
-        }
         const listings: AlertListing[] = matched.flatMap((favorite) =>
           favorite.listings.map((listing) => ({
             cardName: catalog.cards.find((card) => card.id === listing.cardId)?.name ?? listing.cardId,
@@ -68,6 +100,25 @@ export async function GET(request: Request) {
             url: `${origin}/listings/${listing.id}`,
           })),
         );
+        // eBay pass for this user: only the favorites this run selected,
+        // folded into the same email. A failed eBay scan still sends
+        // whatever the Charsi pass found.
+        let ebaySentRows: { ebayItemId: string; cardId: string; printSlug: string }[] = [];
+        try {
+          const ebayFavorites = favorites.filter((favorite) => ebayCheckKeys.has(`${user.userId}::${favorite.cardId}::${favorite.printSlug}`));
+          if (ebayFavorites.length > 0) {
+            const ebay = await findNewEbayListings(user.userId, ebayFavorites, catalog, since);
+            ebayChecked += ebay.checked;
+            listings.push(...ebay.alertListings);
+            ebaySentRows = ebay.sentRows;
+          }
+        } catch {
+          // eBay is best-effort; the Charsi listings still go out.
+        }
+        if (listings.length === 0) {
+          skipped += 1;
+          continue;
+        }
         // The cron caller only knows the Discord id, not the user's name,
         // so the greeting falls back to "Hi there".
         const email = buildAlertEmail("", listings);
@@ -80,13 +131,14 @@ export async function GET(request: Request) {
           user.userId,
           matched.flatMap((favorite) => favorite.listings.map((listing) => listing.id)),
         );
+        await recordSentEbayAlerts(user.userId, ebaySentRows);
         sent += 1;
       } catch {
         // One bad user must not fail the whole run.
         skipped += 1;
       }
     }
-    return Response.json({ sent, users: users.length, skipped, unconfigured: false });
+    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked });
   } catch (error) {
     return dbErrorResponse(error);
   }

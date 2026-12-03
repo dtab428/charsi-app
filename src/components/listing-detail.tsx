@@ -78,7 +78,23 @@ function SellerPhotos({
   );
 }
 
-export function ListingDetail({ listing, viewerId }: { listing: PublicListing; viewerId: string | null }) {
+export type ListingVerification = {
+  status: "pending" | "verified" | "expired";
+  /** The code, only ever sent to the seller. */
+  code: string | null;
+  expiresAt: string;
+  verifiedAt: string | null;
+};
+
+export function ListingDetail({
+  listing,
+  viewerId,
+  verification,
+}: {
+  listing: PublicListing;
+  viewerId: string | null;
+  verification?: ListingVerification | null;
+}) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
   const card = listing.card;
@@ -119,6 +135,10 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
   const [editBusy, setEditBusy] = useState(false);
   const [markSoldBusy, setMarkSoldBusy] = useState(false);
   const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
+  const [verify, setVerify] = useState<ListingVerification | null>(verification ?? null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
+  const [verifyCopied, setVerifyCopied] = useState(false);
   const [banner] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     const query = new URLSearchParams(window.location.search).get("checkout");
@@ -379,6 +399,41 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
     router.refresh();
   }
 
+  /** Ownership verification for an eBay import: get the code, or check it against the live eBay description. A badge, not a publish gate. */
+  async function verifyOwnership(check: boolean) {
+    setVerifyBusy(true);
+    setVerifyMessage(null);
+    setVerifyCopied(false);
+    const response = await fetch("/api/imports/ebay/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(check ? { listingId: listing.id, check: true } : { listingId: listing.id }),
+    });
+    const payload = (await response.json().catch(() => null)) as { verification?: ListingVerification; matched?: boolean; message?: string; error?: string } | null;
+    setVerifyBusy(false);
+    if (!response.ok || !payload?.verification) {
+      setVerifyMessage(payload?.error ?? "That didn’t work.");
+      return;
+    }
+    setVerify(payload.verification);
+    if (check) {
+      setVerifyMessage(
+        payload.matched ? "Verified — the code was found in your eBay listing description." : (payload.message ?? "The code wasn’t in the eBay listing description yet."),
+      );
+      if (payload.matched) router.refresh();
+    }
+  }
+
+  async function copyVerifyCode() {
+    if (!verify?.code) return;
+    try {
+      await navigator.clipboard.writeText(verify.code);
+      setVerifyCopied(true);
+    } catch {
+      setVerifyMessage("Copy didn’t work — select the code and copy it by hand.");
+    }
+  }
+
   /** Mark an imported listing sold — the server answers with the Reddit sync-back plan (dry run in the prototype). */
   async function markSold() {
     setMarkSoldBusy(true);
@@ -486,6 +541,9 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
           <p className="text-sm text-[#b3a694]">
             Sold by {listing.sellerName}
             {listing.quantity > 1 ? ` · ${listing.quantity} copies` : " · 1 copy"}
+            {verify?.status === "verified" ? (
+              <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">✓ Verified owner</span>
+            ) : null}
           </p>
 
           {!viewerId ? (
@@ -597,6 +655,48 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                     </Button>
                   </div>
                   {publishError ? <p className="mt-2 text-sm text-[#e8a0a0]">{publishError}</p> : null}
+                </div>
+              ) : null}
+              {listing.source === "ebay" ? (
+                <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Verify you own this listing</h3>
+                  {verify?.status === "verified" ? (
+                    <p className="text-sm text-[#f3ecdf]">
+                      ✓ Verified owner — the code was found in the eBay listing description
+                      {verify.verifiedAt ? ` on ${new Date(verify.verifiedAt).toLocaleDateString()}` : ""}. Buyers see the badge on the listing.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mb-3 text-sm leading-relaxed text-[#b3a694]">
+                        Prove this eBay listing is yours: add the code below to the eBay listing description, save it, then check. It’s a trust badge for
+                        buyers — not a requirement to publish.
+                      </p>
+                      {verify?.code && verify.status === "pending" ? (
+                        <>
+                          <p className="mb-2 flex flex-wrap items-center gap-2">
+                            <code className="rounded-lg border border-white/15 bg-[#14110e] px-3 py-1.5 font-mono text-sm text-[#f3ecdf]">{verify.code}</code>
+                            <Button type="button" size="sm" variant="outline" onClick={() => void copyVerifyCode()}>
+                              {verifyCopied ? "Copied" : "Copy code"}
+                            </Button>
+                          </p>
+                          <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">Code expires {new Date(verify.expiresAt).toLocaleDateString()} — after that, get a fresh one here.</p>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="button" size="sm" disabled={verifyBusy} onClick={() => void verifyOwnership(true)}>
+                              {verifyBusy ? "Checking…" : "Check now"}
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" size="sm" variant="outline" disabled={verifyBusy} onClick={() => void verifyOwnership(false)}>
+                            {verifyBusy ? "Getting code…" : verify?.status === "expired" ? "Get a fresh code" : "Get a verification code"}
+                          </Button>
+                        </div>
+                      )}
+                      {verify?.status === "expired" ? <p className="mt-2 text-sm text-[#e8a0a0]">That code expired — get a fresh one and add it to the description.</p> : null}
+                      {verifyMessage ? <p className="mt-2 text-sm text-[#f3ecdf]">{verifyMessage}</p> : null}
+                    </>
+                  )}
                 </div>
               ) : null}
               {!isDraft && (forSale || listing.status === "reserved") ? (

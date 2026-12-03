@@ -135,6 +135,60 @@ together (114/114 tests, build, lint, and a production smoke test).
   Postgres here); they were verified by review against the 001 pattern
   and will be run in Neon per the steps above.
 
+## Feature 2 — ownership verification on eBay import (Dec 3)
+
+v1 is a description-token check and a trust badge, **not** a publish
+gate. When a seller imports an eBay listing, the draft review page
+offers a "Verify you own this listing" panel: Charsi issues a code
+(`CHARSI-` + 6 unambiguous alphanumerics, no 0/O/1/I), the seller adds
+it to their eBay listing description and clicks Check now. Charsi
+re-fetches the listing through Browse `getItemByLegacyId` and looks
+for the code in the description (case-insensitive, word-boundary
+aware — a code inside a longer word does not match; description only,
+never the title). Match → "Verified owner" badge on the listing
+detail, for everyone to see. Miss → stays unverified with a plain
+message and a retry. Codes expire after 7 days; an expired code needs
+a fresh one. The draft + own-photo rule is still the only publish
+gate — a hard gate would block legitimate imports where the seller
+cannot edit the description (e.g. an auction about to end). Making it
+a gate later is a product decision for Dan.
+
+Description availability was verified before building: eBay's
+`getItemByLegacyId` returns the listing `description` when the call
+asks for `fieldgroups=PRODUCT` — that field group is what carries
+`description` in the response. The check fetches with
+`withDescription: true`; the plain import fetch does not, so it
+carries no description. `src/lib/ebay-import.ts` gained a
+`description` field on `EbayItem` and the `withDescription` option on
+`fetchEbayItem`.
+
+- `db/migrations/007_ebay_verify.sql` — `import_verifications`: one
+  row per listing (`listing_id` PK, `ON DELETE CASCADE`), `user_id`,
+  `code`, `status` (`pending`/`verified`/`expired`), `created_at`,
+  `verified_at`. Apply in the Neon SQL Editor; until it is applied
+  the verify route answers 503 and listings show as unverified.
+- `src/lib/ebay-verify.ts` (+ test) — code generation, expiry,
+  description matching, the eBay re-fetch check, the seller-only
+  guard, and the `import_verifications` reads/writes.
+- `src/app/api/imports/ebay/verify/route.ts` — POST `{ listingId }`
+  issues/returns the code; POST `{ listingId, check: true }` runs the
+  check. `guardWrite`, seller-only.
+- `src/app/listings/[id]/page.tsx`, `src/components/listing-detail.tsx`
+  — the verify panel (seller, eBay imports — draft and live, so a
+  listing published unverified can still be verified later) and the
+  "Verified owner" badge next to the seller name.
+
+### Follow-up (NOT built): per-user eBay OAuth verification
+
+The stronger path is per-user eBay OAuth: register a RuName in the
+eBay developer portal, request Trading/Inventory API scopes, have the
+seller connect their eBay account, store the refresh token per user
+encrypted at rest (no such pattern exists in the repo yet), and match
+the eBay seller name from the Account/Trading API against the
+importing user. That needs Dan: portal work + connecting his eBay
+account. It replaces the description token rather than layering on
+it — the token check stays as the no-portal fallback.
+
 ## Open questions (not built)
 
 - **Fee model.** Lower seller fees than eBay's ~13.75%, or a
@@ -181,6 +235,12 @@ together (114/114 tests, build, lint, and a production smoke test).
   new test files added to the `test` script. `.env.example` —
   `RESEND_API_KEY`, `RESEND_FROM`, `SOLDCOMPS_API_KEY`, `CRON_SECRET`.
 - `db/README.md` — 002/003 documented.
+- `db/migrations/006_ebay_alerts.sql` (feature 1) — `ebay_listing_alerts`,
+  `ebay_favorite_checks` for the eBay pass in the favorites-alerts cron.
+- `db/migrations/007_ebay_verify.sql` (feature 2) — `import_verifications`
+  for eBay import ownership codes. `src/lib/ebay-verify.ts` (+ test),
+  `src/app/api/imports/ebay/verify/route.ts`, the verify panel + badge
+  in `src/components/listing-detail.tsx`.
 
 ## Verification
 
