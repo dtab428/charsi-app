@@ -20,6 +20,8 @@ import { asPrintSlug } from "./marketplace";
  *   grade    10 | 9.5 | 9 | … | 1
  *   min      minimum price in dollars
  *   max      maximum price in dollars
+ *   type     fixed | auction — fixed-price only, or auctions only
+ *   sort     newest | ending — newest first (default), or ending soonest
  *   page     1-based page number, default 1
  *   pageSize 10 | 20 | 50, default 20
  */
@@ -61,6 +63,9 @@ export const PRINT_SLUG_OPTIONS = [
   "first-edition-shadowless-holo",
 ] as const;
 
+export type ListingTypeFilter = "fixed" | "auction";
+export type ListingSort = "newest" | "endingSoonest";
+
 export type ListingFilters = {
   cardId?: string;
   printSlug?: string;
@@ -71,6 +76,10 @@ export type ListingFilters = {
   grade?: string;
   minPriceCents?: number;
   maxPriceCents?: number;
+  /** fixed-price only, auctions only, or (unset) both. */
+  listingType?: ListingTypeFilter;
+  /** newest first (default), or auctions ending soonest first. */
+  sort?: ListingSort;
 };
 
 export type ParsedListingParams = {
@@ -139,6 +148,17 @@ function parseGrade(value: string | undefined): string | undefined {
   return trimmed;
 }
 
+function parseListingType(value: string | undefined): ListingTypeFilter | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed === "fixed" || trimmed === "auction" ? trimmed : undefined;
+}
+
+function parseSort(value: string | undefined): ListingSort | undefined {
+  const trimmed = value?.trim();
+  // The URL spells it "ending" — short, shareable, and unambiguous.
+  return trimmed === "ending" ? "endingSoonest" : trimmed === "newest" ? "newest" : undefined;
+}
+
 /** Dollars ("12.50") → integer cents. $0 means "no bound" and is dropped. */
 function parseDollarsToCents(value: string | undefined): number | undefined {
   const text = value?.trim();
@@ -174,6 +194,10 @@ export function parseListingParams(input: SearchParamsInput): ParsedListingParam
   }
   if (minPriceCents !== undefined) filters.minPriceCents = minPriceCents;
   if (maxPriceCents !== undefined) filters.maxPriceCents = maxPriceCents;
+  const listingType = parseListingType(firstValue(input.type));
+  if (listingType) filters.listingType = listingType;
+  const sort = parseSort(firstValue(input.sort));
+  if (sort) filters.sort = sort;
   return {
     filters,
     page: parsePage(firstValue(input.page)),
@@ -206,6 +230,8 @@ export function filterParams(filters: ListingFilters): Record<string, string> {
   if (filters.grade) params.grade = filters.grade;
   if (filters.minPriceCents !== undefined) params.min = (filters.minPriceCents / 100).toFixed(2).replace(/\.00$/, "");
   if (filters.maxPriceCents !== undefined) params.max = (filters.maxPriceCents / 100).toFixed(2).replace(/\.00$/, "");
+  if (filters.listingType) params.type = filters.listingType;
+  if (filters.sort) params.sort = filters.sort === "endingSoonest" ? "ending" : "newest";
   return params;
 }
 

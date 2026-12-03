@@ -133,3 +133,16 @@ test("hasActiveFilters and filterParams round-trip through listingsHref", () => 
   assert.equal(listingsHref({}, 1, 50), "/listings?pageSize=50");
   assert.equal(listingsHref({ cardId: "fossil-4", printSlug: "1st-edition-holo" }, 3, 10), "/listings?card=fossil-4&print=1st-edition-holo&page=3&pageSize=10");
 });
+
+test("type and sort: auctions only and ending-soonest parse and round-trip", () => {
+  assert.deepEqual(parseListingParams({ type: "auction", sort: "ending" }).filters, { listingType: "auction", sort: "endingSoonest" });
+  assert.deepEqual(parseListingParams({ type: "fixed", sort: "newest" }).filters, { listingType: "fixed", sort: "newest" });
+  assert.deepEqual(parseListingParams({ type: "bogus", sort: "bogus" }).filters, {});
+  assert.deepEqual(filterParams({ listingType: "auction", sort: "endingSoonest" }), { type: "auction", sort: "ending" });
+  assert.equal(listingsHref({ listingType: "auction", sort: "endingSoonest" }, 1, 20), "/listings?type=auction&sort=ending");
+});
+
+test("type and sort count as active filters", () => {
+  assert.equal(hasActiveFilters({ listingType: "auction" }), true);
+  assert.equal(hasActiveFilters({ sort: "endingSoonest" }), true);
+});

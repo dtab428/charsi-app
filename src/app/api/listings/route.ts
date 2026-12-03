@@ -6,6 +6,7 @@ import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
 import type { ListingStatus } from "@/lib/marketplace";
+import { DEFAULT_AUCTION_DURATION_DAYS, asAuctionDurationDays } from "@/lib/auctions";
 import { isWear } from "@/lib/wear";
 
 function asLimit(value: string | null, fallback: number): number {
@@ -64,10 +65,25 @@ export async function POST(request: Request) {
   const input = await readBody(request);
   if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
   const entryId = typeof input.collectionEntryId === "string" ? input.collectionEntryId : "";
-  const priceCents = asPriceCents(input.priceCents);
+  // Auctions (feature 3): the form sends a starting bid and a duration
+  // instead of a price. The starting bid becomes the mirrored
+  // price_cents in createListing; the duration defaults to 7 days.
+  const listingType = input.listingType === "auction" ? "auction" : "fixed";
+  const startingBidCents = listingType === "auction" ? asPriceCents(input.startingBidCents) : null;
+  const durationDays =
+    listingType === "auction" ? asAuctionDurationDays(input.durationDays === undefined ? DEFAULT_AUCTION_DURATION_DAYS : input.durationDays) : null;
+  const priceCents = listingType === "auction" ? startingBidCents : asPriceCents(input.priceCents);
   const notes = asNotes(input.notes ?? "");
-  if (!entryId || priceCents === null || notes === null) {
-    return Response.json({ error: "Pick a copy from your collection and a price between $0.50 and $100,000." }, { status: 400 });
+  if (!entryId || priceCents === null || notes === null || (listingType === "auction" && (startingBidCents === null || durationDays === null))) {
+    return Response.json(
+      {
+        error:
+          listingType === "auction"
+            ? "Pick a copy from your collection, a starting bid between $0.50 and $100,000, and a duration of 1, 3, 5, or 7 days."
+            : "Pick a copy from your collection and a price between $0.50 and $100,000.",
+      },
+      { status: 400 },
+    );
   }
   const uploaded = input.photoUrls === undefined ? [] : asPhotoUrls(input.photoUrls);
   if (uploaded === null) {
@@ -115,6 +131,9 @@ export async function POST(request: Request) {
       notes,
       photos,
       certNumber,
+      listingType,
+      durationDays: durationDays ?? undefined,
+      startingBidCents: startingBidCents ?? undefined,
     });
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {

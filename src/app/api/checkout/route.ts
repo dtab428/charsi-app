@@ -26,6 +26,8 @@ export async function POST(request: Request) {
   try {
     const listing = await getListing(listingId);
     if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
+    // Auctions are won by bidding, never bought outright (design Q2: no Buy It Now in v1).
+    if (listing.listingType === "auction") return Response.json({ error: "That’s an auction — place a bid on the listing instead of checking out." }, { status: 400 });
     if (listing.status !== "active") return Response.json({ error: "That listing isn’t for sale right now." }, { status: 409 });
     if (listing.sellerId === checked.user.id) return Response.json({ error: "That’s your own listing." }, { status: 400 });
     const origin = appOrigin(request);

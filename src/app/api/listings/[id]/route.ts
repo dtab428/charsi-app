@@ -35,7 +35,11 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
   const priceCents = input.priceCents === undefined ? undefined : asPriceCents(input.priceCents);
   const status =
-    input.status === undefined ? undefined : input.status === "active" || input.status === "cancelled" || input.status === "sold" ? input.status : null;
+    input.status === undefined
+      ? undefined
+      : input.status === "active" || input.status === "cancelled" || input.status === "sold" || input.status === "ended"
+        ? input.status
+        : null;
   const photos = input.photos === undefined ? undefined : asPhotoUrls(input.photos);
   const textField = (value: unknown): string | null | undefined | false => {
     if (value === undefined) return undefined;
@@ -60,7 +64,7 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     (priceCents === undefined && status === undefined && photos === undefined && !hasEdit)
   ) {
     return Response.json(
-      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, or cancelled, up to 6 photo URLs, or draft details (wear, kind, company, grade, cert number)." },
+      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, cancelled, or ended, up to 6 photo URLs, or draft details (wear, kind, company, grade, cert number)." },
       { status: 400 },
     );
   }

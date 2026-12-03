@@ -17,6 +17,7 @@ import {
   ListingDetailSkeleton,
   ListingGridSkeleton,
   MarketplaceLoadingSkeleton,
+  OrderDetailsSkeleton,
   PageHeaderSkeleton,
   SiteHeaderSkeleton,
   SoldsSkeleton,
@@ -53,6 +54,7 @@ test("every shared skeleton renders pulsing blocks", () => {
     html(<FormSkeleton />),
     html(<ImportPreviewSkeleton />),
     html(<AccountSkeleton />),
+    html(<OrderDetailsSkeleton />),
   ];
   for (const markup of rendered) assert.match(markup, PULSE);
 });

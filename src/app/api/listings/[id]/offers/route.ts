@@ -36,6 +36,8 @@ export async function POST(request: Request, { params }: { params: Params }) {
   try {
     const listing = await getListing(id);
     if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
+    // Auctions take bids, not offers (design Q10).
+    if (listing.listingType === "auction") return Response.json({ error: "That’s an auction — place a bid on the listing instead of an offer." }, { status: 400 });
     if (listing.status !== "active") return Response.json({ error: "That listing isn’t taking offers right now." }, { status: 409 });
     if (listing.sellerId === checked.user.id) return Response.json({ error: "That’s your own listing." }, { status: 400 });
     const offer = await createOffer({

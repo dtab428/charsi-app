@@ -33,7 +33,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   const years = [...new Set([...catalog.sets.values()].map((set) => releaseYear(set.released)).filter(Boolean))].sort((a, b) => Number(b) - Number(a));
   const sets = [...catalog.sets.values()].sort((a, b) => (b.released < a.released ? -1 : b.released > a.released ? 1 : a.name.localeCompare(b.name)));
   const activeFilters = hasActiveFilters(filters);
-  const activeCount = [filters.year, filters.setId, filters.printSlug, filters.kind, filters.company, filters.grade, filters.minPriceCents, filters.maxPriceCents, filters.cardId].filter(
+  const activeCount = [filters.year, filters.setId, filters.printSlug, filters.kind, filters.company, filters.grade, filters.minPriceCents, filters.maxPriceCents, filters.cardId, filters.listingType, filters.sort].filter(
     (value) => value !== undefined && value !== null && value !== "",
   ).length;
   const clearHref = listingsHref(filters.cardId ? { cardId: filters.cardId } : {}, 1, 20);
@@ -107,6 +107,26 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                     <option value="">Raw or graded</option>
                     <option value="raw">Raw</option>
                     <option value="graded">Graded</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="filter-type" className={LABEL}>
+                    Type
+                  </label>
+                  <select id="filter-type" name="type" defaultValue={filters.listingType ?? ""} className={FIELD}>
+                    <option value="">Fixed price or auction</option>
+                    <option value="fixed">Fixed price</option>
+                    <option value="auction">Auctions</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="filter-sort" className={LABEL}>
+                    Sort
+                  </label>
+                  <select id="filter-sort" name="sort" defaultValue={filters.sort === "endingSoonest" ? "ending" : filters.sort === "newest" ? "newest" : ""} className={FIELD}>
+                    <option value="">Newest first</option>
+                    <option value="newest">Newest first</option>
+                    <option value="ending">Ending soonest</option>
                   </select>
                 </div>
                 <div className="grid grid-cols-2 gap-3">

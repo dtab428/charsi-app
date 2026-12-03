@@ -367,3 +367,24 @@ export function AccountSkeleton() {
     </PageShell>
   );
 }
+
+/** Mirrors the order details page: back link + title, then stacked detail sections. */
+export function OrderDetailsSkeleton() {
+  return (
+    <PageShell>
+      <div aria-hidden>
+        <Skeleton className={`mb-2 h-4 w-32 ${BLOCK}`} />
+        <Skeleton className={`h-10 w-64 sm:w-80 ${BLOCK}`} />
+      </div>
+      <div className="flex flex-col gap-6" aria-hidden>
+        {["Order", "Status", "Price breakdown", "Buyer & seller", "Shipping", "Payment"].map((heading) => (
+          <section key={heading} className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+            <Skeleton className={`mb-3 h-3 w-28 ${BLOCK}`} />
+            <Skeleton className={`mb-2 h-4 w-2/3 ${BLOCK}`} />
+            <Skeleton className={`h-4 w-1/2 ${BLOCK}`} />
+          </section>
+        ))}
+      </div>
+    </PageShell>
+  );
+}

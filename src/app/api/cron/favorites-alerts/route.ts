@@ -23,6 +23,8 @@ import {
 import { cronGuard, dbErrorResponse } from "@/lib/market-guard";
 import { printLabel } from "@/lib/prints";
 import { appOrigin } from "@/lib/session";
+import { finalizeExpiredAuctions, sendReservedReminder } from "@/lib/auction-notify";
+import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-store";
 
 /**
  * Vercel Cron: email users about new listings for their favorited cards.
@@ -36,17 +38,50 @@ import { appOrigin } from "@/lib/session";
  * per user), stalest first, and is email-only: it never marks
  * favorites seen, so the wishlist blue dot stays Charsi-only.
  *
+ * The auction pass runs first: it closes expired Charsi auctions (the
+ * daily sweep backstop for lazy close on read) and sends the +3/+7 day
+ * reminders to sellers of reserved auctions. It skips quietly until
+ * migration 008 is applied.
+ *
  * Bounded: at most 50 users and 200 listings per run. One bad user or
  * email never fails the whole run. Returns
- * { sent, users, skipped, unconfigured, ebayChecked }.
+ * { sent, users, skipped, unconfigured, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped }.
  */
 export async function GET(request: Request) {
   const blocked = cronGuard(request);
   if (blocked) return blocked;
   try {
+    const origin = appOrigin(request);
+    // Auction pass (feature 3, design Q7/Q8): close expired auctions and
+    // nudge sellers of reserved ones (+3/+7 days). Runs even when email
+    // is unconfigured — the close still lands, the emails just don't.
+    // A missing migration 008 skips this pass instead of failing the
+    // favorites run.
+    let auctionsClosed = 0;
+    let auctionReminders = 0;
+    let auctionsSkipped = false;
+    try {
+      auctionsClosed = await finalizeExpiredAuctions(origin);
+      const reserved = await listReservedAuctions();
+      for (const listing of reserved) {
+        if (await sendReservedReminder(listing, origin)) auctionReminders += 1;
+      }
+    } catch (error) {
+      if (!isAuctionsNotSetupError(error)) throw error;
+      auctionsSkipped = true;
+    }
     const users = await listEnabledAlertUsers(50);
     if (!emailConfigured()) {
-      return Response.json({ sent: 0, users: users.length, skipped: users.length, unconfigured: true, ebayChecked: 0 });
+      return Response.json({
+        sent: 0,
+        users: users.length,
+        skipped: users.length,
+        unconfigured: true,
+        ebayChecked: 0,
+        auctionsClosed,
+        auctionReminders,
+        auctionsSkipped,
+      });
     }
     const wishlists = await listAllInBucket("wishlists");
     const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
@@ -55,7 +90,6 @@ export async function GET(request: Request) {
     const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
     const recent = await listRecentActiveListings(cardIds, since, 200);
     const catalog = getCatalog();
-    const origin = appOrigin(request);
     // eBay pass setup: pick the stalest favorites across all alert
     // users. A missing ebay_favorite_checks table (migration 006 not
     // applied yet) skips the eBay pass for this run instead of failing
@@ -138,7 +172,7 @@ export async function GET(request: Request) {
         skipped += 1;
       }
     }
-    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked });
+    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped });
   } catch (error) {
     return dbErrorResponse(error);
   }
