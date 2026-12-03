@@ -375,7 +375,13 @@ function Holdings({
                 {entries.length === 0 ? empty : "Nothing matches these filters."}
               </p>
             ) : (
-              <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {/*
+                  Tiles hug their own height: a graded slab is much taller
+                  than a raw picture, and stretching short tiles to the row
+                  height strands the raw price above a void (the stepper is
+                  pinned to the bottom with mt-auto).
+                */}
                 {shown.map((entry) => (
                   <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} onSaved={setEntries} endpoint={endpoint} listable={endpoint === "/api/collection"} newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined} />
                 ))}

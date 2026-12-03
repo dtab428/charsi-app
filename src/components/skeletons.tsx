@@ -231,7 +231,7 @@ export function CollectionTileSkeleton() {
 
 export function CollectionGridSkeleton({ count = 6 }: { count?: number }) {
   return (
-    <ul aria-busy="true" aria-label="Loading collection" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <ul aria-busy="true" aria-label="Loading collection" className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: count }, (_, index) => (
         <CollectionTileSkeleton key={index} />
       ))}

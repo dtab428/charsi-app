@@ -69,6 +69,16 @@ test("collection grid skeleton renders the requested number of tiles", () => {
   assert.equal(markup.match(/aspect-\[245\/342\]/g)?.length, 6);
 });
 
+test("collection tiles hug their own height so a short raw tile never strands its price above a void", () => {
+  // A graded slab is much taller than a raw picture; stretching short
+  // tiles to the row height left the raw price floating above a gap (the
+  // stepper is pinned to the bottom with mt-auto).
+  const collection = readFileSync(new URL("../components/collection.tsx", import.meta.url), "utf8");
+  assert.match(collection, /<ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">/);
+  const skeleton = html(<CollectionGridSkeleton count={2} />);
+  assert.match(skeleton, /grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3/);
+});
+
 test("loading shells exist for every server-rendered page that awaits data", () => {
   for (const route of ["listings", "listings/[id]", "card/[id]/[[...printing]]", "account", "listings/new"]) {
     const source = readFileSync(new URL(`../app/${route}/loading.tsx`, import.meta.url), "utf8");
