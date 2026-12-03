@@ -21,18 +21,18 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
         ? WEAR_LABEL[listing.wear]
         : "Raw";
   return (
-    <li className="flex gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3">
-      <Link href={`/listings/${listing.id}`} className="block shrink-0 self-start rounded-md">
+    <li className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1c1814]/80">
+      <Link href={`/listings/${listing.id}`} className="block bg-[#2a241e]">
         {thumb ? (
-          <img src={thumb} alt={card?.name ?? "Listing photo"} className="aspect-[120/168] w-20 rounded-md bg-[#2a241e] object-cover sm:w-24" onError={() => setThumbFailed(true)} />
+          <img src={thumb} alt={card?.name ?? "Listing photo"} className="aspect-[5/7] w-full object-cover" onError={() => setThumbFailed(true)} />
         ) : card ? (
-          <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-20 sm:w-24" />
+          <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-full rounded-md bg-[#2a241e]" />
         ) : (
-          <span className="block h-[168px] w-20 rounded-md bg-white/10 sm:w-24" />
+          <span className="block aspect-[5/7] w-full bg-white/10" />
         )}
       </Link>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Link href={`/listings/${listing.id}`} className="truncate font-serif text-lg leading-tight hover:underline sm:text-xl">
+      <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-4">
+        <Link href={`/listings/${listing.id}`} className="truncate font-serif text-lg leading-tight hover:underline">
           {card?.name ?? listing.cardId}
         </Link>
         <p className="mt-0.5 text-xs text-[#b3a694]">
@@ -41,7 +41,7 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
             .join(" · ")}
         </p>
         <p className="mt-2">
-          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-[#f3ecdf]">{condition}</span>
+          <span className="inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#f3ecdf]">{condition}</span>
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
         <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(listing.priceCents / 100, "USD")}</p>
