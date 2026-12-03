@@ -11,7 +11,7 @@ export type TradePost = {
 const PICTURE = /^https:\/\/(?:i\.imgur\.com|imgur\.com|i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it)\//i;
 const cache: { at: number; posts: TradePost[] } = { at: 0, posts: [] };
 
-function picturesOf(record: Record<string, unknown>): string[] {
+export function picturesOf(record: Record<string, unknown>): string[] {
   const found = new Set<string>();
   const text = typeof record.selftext === "string" ? record.selftext : "";
   for (const match of text.matchAll(/https:\/\/(?:i\.imgur\.com|imgur\.com|i\.redd\.it)\/[^\s)>\]]+/gi)) {

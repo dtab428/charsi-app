@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/ripple";
-import { Skeleton } from "@/components/ui/skeleton";
+import { FeedRowSkeleton } from "@/components/skeletons";
 import { useCurrency } from "@/components/currency";
 import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
@@ -344,7 +344,7 @@ export function CardMarket({
     return (
       <div className="mt-4 flex flex-col gap-1.5" aria-busy="true" aria-label="Loading prices">
         {Array.from({ length: 5 }, (_, index) => (
-          <Skeleton key={index} className="h-[3.4rem] w-full rounded-xl bg-white/10" />
+          <FeedRowSkeleton key={index} />
         ))}
       </div>
     );
@@ -359,7 +359,7 @@ export function CardMarket({
           </Pressable>
         </div>
       ) : null}
-      {needsAsk && ask === undefined ? <Skeleton className="h-[3.4rem] w-full rounded-xl bg-white/10" aria-label="Loading condition price" /> : null}
+      {needsAsk && ask === undefined ? <FeedRowSkeleton label="Loading condition price" /> : null}
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
         <Section title="Ended recently" rows={feed.ended} />
         <Section title="Live now" rows={feed.live} />

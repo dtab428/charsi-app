@@ -49,7 +49,10 @@ export function listingMatchesNumber(title: string, number: string, printed: num
   const digits = trimmed.replace(/^0+(?=\d)/, "");
   if (/^\d+$/.test(digits)) {
     if (printed && new RegExp(`(?<!\\d)0*${digits}\\s*/\\s*0*${printed}(?!\\d)`, "i").test(title)) return true;
-    return new RegExp(`#\\s*0*${digits}(?!\\d)`, "i").test(title);
+    if (new RegExp(`#\\s*0*${digits}(?!\\d)`, "i").test(title)) return true;
+    // Sellers also write the number bare — "Rayquaza ex Black Star Promo 039
+    // PSA 8" — with no # and no /total. The lookarounds keep 1039 and 390 out.
+    return new RegExp(`(?<!\\d)0*${digits}(?!\\d)`, "i").test(title);
   }
   if (!trimmed) return true;
   return new RegExp(`\\b${trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(title);

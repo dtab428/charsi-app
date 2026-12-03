@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { SiteHeader } from "@/components/account-menu";
 import { HoldingsProvider, HoldingToggles } from "@/components/holding-toggles";
 import { AddToCollection } from "@/components/add-to-collection";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
+import { CharsiListings } from "@/components/charsi-listings";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
+import { ChartSkeleton } from "@/components/skeletons";
+import { Skeleton } from "@/components/ui/skeleton";
 import { PrintingPicker } from "@/components/printing-picker";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
 import { DEFAULT_FILTERS, type Filters } from "@/lib/feed";
@@ -36,12 +39,29 @@ function facts(card: PublicCard): [string, string][] {
   return rows;
 }
 
-export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; printing: string | null; siblings?: PublicCard[] }) {
+export function CardPage({
+  card,
+  printing,
+  siblings = [],
+  solds,
+  priceHistory,
+}: {
+  card: PublicCard;
+  printing: string | null;
+  siblings?: PublicCard[];
+  /** Server-rendered sold-price sections for the selected print, passed in by the card page route. */
+  solds?: ReactNode;
+  priceHistory?: ReactNode;
+}) {
   const [quote, setQuote] = useState<PriceQuote | null | undefined>(undefined);
   const [siblingQuotes, setSiblingQuotes] = useState<Record<string, PriceQuote | null>>({});
   const [loading, setLoading] = useState(true);
   const [lanes, setLanes] = useState<{ auctions: ListingLane; buyNow: ListingLane } | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [historyCardId, setHistoryCardId] = useState<string | null>(null);
+  // History counts as loaded only once the fetch for this card has settled;
+  // deriving it from the card id avoids resetting state inside the effect.
+  const historyLoaded = historyCardId === card.id;
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [pin, setPin] = useState<Pin>(NO_PIN);
   const { present } = useCurrency();
@@ -77,6 +97,8 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
         if (live && response.ok) setSnapshots(payload.snapshots ?? []);
       } catch {
         /* history is optional */
+      } finally {
+        if (live) setHistoryCardId(card.id);
       }
     })();
 
@@ -195,7 +217,7 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
                 </p>
               </div>
             ) : null}
-            {waiting && !asking ? <p className="text-sm text-[#b3a694]">Checking the price.</p> : null}
+            {waiting && !asking ? <Skeleton className="h-4 w-44 bg-white/10" aria-label="Checking the price" /> : null}
             {variants.length > 1 ? (
               <PrintingPicker
                 variants={variants}
@@ -218,20 +240,28 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
 
             {filters.condition === "raw" || filters.condition === "all" ? (
               <div className="grid gap-4 md:grid-cols-2">
-                <PriceChart
-                  title="TCGplayer market price"
-                  currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
-                  points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
-                  empty={loading ? "Loading…" : "No price saved for this printing yet."}
-                  note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
-                />
-                <PriceChart
-                  title="Cardmarket 7-day average"
-                  currency={present((cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints)[0]?.value ?? 0, "EUR").currency}
-                  points={(cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints).map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
-                  empty={loading ? "Loading…" : "Cardmarket has no sales average for this card."}
-                  note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
-                />
+                {loading || !historyLoaded ? (
+                  <ChartSkeleton title="TCGplayer market price" />
+                ) : (
+                  <PriceChart
+                    title="TCGplayer market price"
+                    currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
+                    points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
+                    empty="No price saved for this printing yet."
+                    note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
+                  />
+                )}
+                {loading || !historyLoaded ? (
+                  <ChartSkeleton title="Cardmarket 7-day average" />
+                ) : (
+                  <PriceChart
+                    title="Cardmarket 7-day average"
+                    currency={present((cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints)[0]?.value ?? 0, "EUR").currency}
+                    points={(cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints).map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
+                    empty="Cardmarket has no sales average for this card."
+                    note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
+                  />
+                )}
               </div>
             ) : (
               <section className="rounded-2xl border border-dashed border-white/15 p-4 text-sm leading-relaxed text-[#b3a694]">
@@ -257,6 +287,9 @@ export function CardPage({ card, printing, siblings = [] }: { card: PublicCard; 
                 hideDetailsLink
               />
             </section>
+            <CharsiListings cardId={card.id} printSlug={activeKey ? printingSlug(activeKey) : null} />
+            {solds}
+            {priceHistory}
             {card.attacks.length > 0 ? (
               <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Attacks</h3>

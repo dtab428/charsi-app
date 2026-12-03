@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/account-menu";
 import { Pressable } from "@/components/ui/ripple";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TradeRowSkeleton } from "@/components/skeletons";
 import type { TradeMatch } from "@/lib/trade-read";
 
 type Row = {
@@ -57,9 +57,9 @@ export function TradesView() {
         {discord ? <p className="rounded-2xl border border-dashed border-white/15 px-4 py-3 text-sm leading-relaxed text-[#b3a694]">{discord}</p> : null}
         {error ? <p className="rounded-2xl border border-[#d4654f]/40 bg-[#d4654f]/10 px-4 py-3 text-sm">{error}</p> : null}
         {rows == null && !error ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading trade posts">
             {Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="h-36 rounded-2xl bg-white/10" />
+              <TradeRowSkeleton key={index} />
             ))}
           </div>
         ) : null}

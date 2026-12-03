@@ -1,0 +1,320 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { CardPicture } from "@/components/card-picture";
+import { finishOf, releaseYear } from "@/lib/format";
+import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
+import { printingName } from "@/lib/printing";
+import { WEAR_LABEL, WEARS, isWear, type Wear } from "@/lib/wear";
+import type { PublicCard } from "@/lib/types";
+
+export type ListableEntry = {
+  id: string;
+  cardId: string;
+  kind: "raw" | "graded";
+  company: string | null;
+  grade: string | null;
+  printing: string | null;
+  wear: string | null;
+  quantity: number;
+  /** The slab's cert number, when the collection entry has one. */
+  certNumber?: string | null;
+  /** Official slab photos resolved from the cert, cached on the entry. */
+  slabPhotos?: string[];
+};
+
+const MAX_BYTES = 700_000;
+
+function isImageFile(file: File): boolean {
+  return file.size > 0 && file.size <= MAX_BYTES && ["image/jpeg", "image/png", "image/webp"].includes(file.type);
+}
+
+export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: PublicCard }) {
+  const [price, setPrice] = useState("");
+  const [notes, setNotes] = useState("");
+  const [quantity, setQuantity] = useState(1);
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [cert, setCert] = useState(entry.certNumber ?? "");
+  const [wear, setWear] = useState<Wear | "">(isWear(entry.wear) ? (entry.wear as Wear) : "");
+  const [ocrState, setOcrState] = useState<"idle" | "reading" | "found" | "missed">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const finish = finishOf(entry.printing);
+  const graded = entry.kind === "graded" && entry.company && entry.grade;
+  const inherited = entry.slabPhotos ?? [];
+  const condition = graded ? `${entry.company} ${entry.grade}` : isWear(entry.wear) ? WEAR_LABEL[entry.wear] : wear ? WEAR_LABEL[wear] : "Raw";
+  const needsCondition = entry.kind === "raw" && !isWear(entry.wear);
+  const photoCount = files.length + inherited.length;
+
+  async function readCertFromPhoto(photo: File) {
+    if (!graded || !entry.company || cert.trim() !== "") return;
+    setOcrState("reading");
+    const form = new FormData();
+    form.append("image", photo);
+    form.append("company", entry.company);
+    try {
+      const response = await fetch("/api/ocr", { method: "POST", body: form });
+      const payload = (await response.json()) as { certNumber?: string | null };
+      if (response.ok && payload.certNumber) {
+        setCert(payload.certNumber);
+        setOcrState("found");
+        toast("Cert number read from the photo — check it before listing.");
+      } else {
+        setOcrState("missed");
+      }
+    } catch {
+      setOcrState("missed");
+    }
+  }
+
+  function addPhotos(picked: FileList | null) {
+    if (!picked) return;
+    const next: File[] = [];
+    const nextPreviews: string[] = [];
+    for (const file of [...picked]) {
+      if (files.length + next.length >= MAX_LISTING_PHOTOS) {
+        setError(`At most ${MAX_LISTING_PHOTOS} photos per listing.`);
+        break;
+      }
+      if (!isImageFile(file)) {
+        setError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
+        continue;
+      }
+      next.push(file);
+      nextPreviews.push(URL.createObjectURL(file));
+    }
+    if (next.length > 0) {
+      setError(null);
+      setFiles((current) => [...current, ...next]);
+      setPreviews((current) => [...current, ...nextPreviews]);
+      void readCertFromPhoto(next[0] as File);
+    }
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
+  function removePhoto(index: number) {
+    setFiles((current) => current.filter((_, i) => i !== index));
+    setPreviews((current) => {
+      const url = current[index];
+      if (url) URL.revokeObjectURL(url);
+      return current.filter((_, i) => i !== index);
+    });
+  }
+
+  async function uploadPhotos(): Promise<string[] | null> {
+    if (files.length === 0) return [];
+    const form = new FormData();
+    for (const file of files) form.append("photos", file);
+    const response = await fetch("/api/listings/photos", { method: "POST", body: form });
+    const payload = (await response.json()) as { error?: string; urls?: string[] };
+    if (!response.ok || !payload.urls) {
+      setError(payload.error ?? "Those photos didn’t upload.");
+      return null;
+    }
+    return payload.urls;
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const priceCents = dollarsToCents(price);
+    if (priceCents === null) {
+      setError("Enter a price between $0.50 and $100,000, like 12.50.");
+      return;
+    }
+    if (photoCount === 0) {
+      setError("Add at least one photo of the actual card or slab.");
+      return;
+    }
+    if (needsCondition && !wear) {
+      setError("Pick a condition for this raw card.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const photoUrls = await uploadPhotos();
+    if (photoUrls === null) {
+      setBusy(false);
+      return;
+    }
+    const response = await fetch("/api/listings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        collectionEntryId: entry.id,
+        priceCents,
+        quantity,
+        notes,
+        photoUrls,
+        certNumber: graded ? cert.trim() || undefined : undefined,
+        wear: needsCondition ? wear || undefined : undefined,
+      }),
+    });
+    const payload = (await response.json()) as { error?: string; url?: string };
+    if (!response.ok) {
+      setError(payload.error ?? "That didn’t save.");
+      setBusy(false);
+      return;
+    }
+    toast("Listed.");
+    router.push(payload.url ?? "/listings");
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 sm:p-6">
+      <div className="flex gap-4">
+        <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-20 shrink-0 sm:w-24" />
+        <div className="min-w-0">
+          <p className="font-serif text-2xl leading-tight">{card.name}</p>
+          <p className="mt-1 text-xs text-[#b3a694]">
+            {[card.setName, releaseYear(card.releaseDate), card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number, entry.printing ? printingName(entry.printing) : ""]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <p className="mt-2">
+            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-[#f3ecdf]">{condition}</span>
+          </p>
+          <p className="mt-2 text-xs text-[#b3a694]">
+            Listing one exact print: the buyer gets this copy, this printing, this condition. The copy stays in your collection until it sells — inventory
+            reservation arrives in a later slice.
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <span className="text-sm text-[#b3a694]">
+          Photos of the actual card or slab <span className="text-[#f3ecdf]">(required — {photoCount} of {MAX_LISTING_PHOTOS})</span>
+        </span>
+        {inherited.length > 0 ? (
+          <p className="text-xs leading-relaxed text-[#b3a694]">
+            {inherited.length} slab {inherited.length === 1 ? "photo" : "photos"} from the {entry.company} cert lookup {inherited.length === 1 ? "is" : "are"} already on this
+            listing — no re-upload needed. Your own photos show first.
+          </p>
+        ) : null}
+        {previews.length > 0 ? (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {previews.map((url, index) => (
+              <div key={url} className="relative overflow-hidden rounded-lg bg-[#2a241e]">
+                <img src={url} alt={`Upload ${index + 1}`} className="aspect-[3/4] w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => removePhoto(index)}
+                  aria-label={`Remove photo ${index + 1}`}
+                  className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-xs text-white"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            className="hidden"
+            onChange={(event) => addPhotos(event.target.files)}
+          />
+          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
+            {files.length === 0 ? "Add photos" : "Add more photos"}
+          </Button>
+          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP, 700 KB max each. Buyers see your photos, not the catalog picture.</p>
+        </div>
+      </div>
+
+      {graded ? (
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-[#b3a694]">Cert number {entry.certNumber ? "(from your collection)" : "(optional — read from a slab photo or type it)"}</span>
+          <span className="flex items-center gap-2">
+            <input
+              value={cert}
+              onChange={(event) => {
+                setCert(event.target.value);
+                setOcrState("idle");
+              }}
+              inputMode="text"
+              autoCapitalize="characters"
+              placeholder={entry.company === "TAG" ? "P1234567" : "12345678"}
+              className="h-10 w-48 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+            />
+            {files.length > 0 && cert.trim() === "" ? (
+              <Button type="button" size="sm" variant="outline" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(files[0] as File)}>
+                {ocrState === "reading" ? "Reading…" : "Read cert from photo"}
+              </Button>
+            ) : null}
+          </span>
+          {ocrState === "found" ? <span className="text-xs text-[#f3ecdf]">Read from the photo — check it matches the slab.</span> : null}
+          {ocrState === "missed" ? <span className="text-xs text-[#b3a694]">Couldn’t read a cert off that photo. Type it in, or try a closer shot of the label.</span> : null}
+        </label>
+      ) : null}
+
+      {needsCondition ? (
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-[#b3a694]">Condition (required for raw cards)</span>
+          <select value={wear} onChange={(event) => setWear(event.target.value as Wear)} className="h-10 w-56 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
+            <option value="">Pick a condition</option>
+            {WEARS.map((option) => (
+              <option key={option} value={option}>
+                {WEAR_LABEL[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="text-[#b3a694]">Price (USD)</span>
+        <span className="flex items-center gap-2">
+          <span className="text-[#b3a694]">$</span>
+          <input
+            value={price}
+            onChange={(event) => setPrice(event.target.value)}
+            inputMode="decimal"
+            placeholder="12.50"
+            className="h-10 w-40 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+          />
+        </span>
+      </label>
+
+      {entry.quantity > 1 ? (
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-[#b3a694]">Copies to list (you hold {entry.quantity})</span>
+          <input
+            type="number"
+            min={1}
+            max={entry.quantity}
+            value={quantity}
+            onChange={(event) => setQuantity(Number(event.target.value))}
+            className="h-10 w-24 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]"
+          />
+        </label>
+      ) : null}
+
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="text-[#b3a694]">Notes for the buyer (optional, 500 characters)</span>
+        <textarea
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+          rows={3}
+          maxLength={500}
+          placeholder="Anything about this exact copy — centering, whitening, where it came from."
+          className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+        />
+      </label>
+
+      {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
+      <div>
+        <Button type="submit" disabled={busy}>
+          {busy ? "Listing…" : "List this copy"}
+        </Button>
+      </div>
+    </form>
+  );
+}

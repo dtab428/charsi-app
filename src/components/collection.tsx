@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
 import { Pressable } from "@/components/ui/ripple";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
 import { pickVariant, shownPicture } from "@/lib/facts";
 import { useCurrency } from "@/components/currency";
+import { certLookupUrl } from "@/lib/cert";
 import { finishOf, releaseYear, reverseStamp } from "@/lib/format";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PriceQuote, PublicCard } from "@/lib/types";
@@ -25,14 +26,107 @@ type Entry = {
   wear?: string | null;
   quantity: number;
   addedAt: number;
+  certNumber?: string | null;
+  slabPhotos?: string[];
   card: PublicCard;
 };
 
 type Tab = "all" | "raw" | "graded";
 
-function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void }) {
+/** Add or change the cert on a graded entry saved earlier. Resolving the slab photo happens server-side; a failed lookup keeps the cert. */
+function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/api/collection" | "/api/wishlist"; onSaved: (entries: Entry[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [cert, setCert] = useState(entry.certNumber ?? "");
+  const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function readFromPhoto(file: File) {
+    if (!entry.company) return;
+    if (file.size === 0 || file.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("That photo must be a JPEG, PNG, or WebP under 700 KB.");
+      return;
+    }
+    setReading(true);
+    setError(null);
+    const form = new FormData();
+    form.append("image", file);
+    form.append("company", entry.company);
+    try {
+      const response = await fetch("/api/ocr", { method: "POST", body: form });
+      const payload = (await response.json()) as { certNumber?: string | null; error?: string };
+      if (response.ok && payload.certNumber) setCert(payload.certNumber);
+      else setError(payload.error ?? "Couldn’t read a cert off that photo.");
+    } catch {
+      setError("That photo didn’t read.");
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    const response = await fetch(endpoint, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry.id, certNumber: cert }) });
+    const payload = (await response.json().catch(() => ({}))) as { entries?: Entry[]; error?: string };
+    setSaving(false);
+    if (!response.ok || !payload.entries) {
+      setError(payload.error ?? "That didn’t save.");
+      return;
+    }
+    onSaved(payload.entries);
+    setOpen(false);
+    toast("Cert saved.");
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-[#ecd0ab] hover:underline">
+        {entry.certNumber ? "Change cert" : "Add cert"}
+      </button>
+    );
+  }
+  return (
+    <span className="mt-1.5 flex flex-wrap items-center gap-2">
+      <input
+        value={cert}
+        onChange={(event) => setCert(event.target.value)}
+        inputMode="text"
+        autoCapitalize="characters"
+        placeholder={entry.company === "TAG" ? "P1234567" : "12345678"}
+        aria-label="Cert number"
+        className="h-8 w-36 rounded-lg border border-white/15 bg-[#14110e] px-2.5 text-xs text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+      />
+      <label className="cursor-pointer rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#f3ecdf] hover:border-white/30">
+        {reading ? "Reading…" : "Read from photo"}
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void readFromPhoto(file);
+            event.target.value = "";
+          }}
+        />
+      </label>
+      <button type="button" disabled={saving} onClick={() => void save()} className="rounded-full bg-[#d4a574] px-2.5 py-1 text-xs font-medium text-[#1c1814] disabled:opacity-50">
+        {saving ? "Saving…" : "Save"}
+      </button>
+      <button type="button" onClick={() => setOpen(false)} className="text-xs text-[#b3a694] hover:underline">
+        Cancel
+      </button>
+      {error ? <span className="w-full text-xs text-[#e8a0a0]">{error}</span> : null}
+    </span>
+  );
+}
+
+function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable, newCount }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; onSaved: (entries: Entry[]) => void; endpoint: "/api/collection" | "/api/wishlist"; listable: boolean; newCount?: number }) {
   const { format } = useCurrency();
   const finish = finishOf(entry.printing);
+  const [slabFailed, setSlabFailed] = useState(false);
+  const slabPhoto = entry.kind === "graded" && !slabFailed ? entry.slabPhotos?.[0] : undefined;
+  const lookup = entry.kind === "graded" && entry.company && entry.certNumber ? certLookupUrl(entry.company, entry.certNumber) : null;
   const picture = (
     <CardPicture
       src={shownPicture([], entry.printing, finish, entry.card.small, entry.card.large)}
@@ -46,7 +140,9 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
   return (
     <li className="flex gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3">
       <Pressable sameTab href={cardHref(entry.cardId, entry.printing)} className={`block shrink-0 self-start rounded-md ${entry.kind === "graded" ? "w-28 sm:w-32" : "w-20 sm:w-24"}`}>
-        {entry.kind === "graded" && entry.company && entry.grade ? (
+        {slabPhoto ? (
+          <img src={slabPhoto} alt={`${entry.card.name} slab`} className="aspect-[245/342] w-full rounded-md bg-[#2a241e] object-contain" onError={() => setSlabFailed(true)} />
+        ) : entry.kind === "graded" && entry.company && entry.grade ? (
           <Slab company={entry.company} grade={entry.grade}>
             {picture}
           </Slab>
@@ -58,6 +154,12 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
         <a href={cardHref(entry.cardId, entry.printing)} className="truncate font-serif text-xl leading-tight hover:underline">
           {entry.card.name}
         </a>
+        {newCount != null && newCount > 0 ? (
+          <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#7db4ff]">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-[#3b82f6]" />
+            {newCount} new
+          </p>
+        ) : null}
         <p className="mt-0.5 text-xs text-[#b3a694]">
           {[entry.card.setName, releaseYear(entry.card.releaseDate), entry.card.printedTotal ? `${entry.card.number}/${entry.card.printedTotal}` : entry.card.number, entry.printing ? printingName(entry.printing) : ""].filter(Boolean).join(" · ")}
         </p>
@@ -67,16 +169,48 @@ function Tile({ entry, value, onQuantity, onRemove }: { entry: Entry; value: num
             {entry.kind === "graded" ? `${entry.company} ${entry.grade}` : isWear(entry.wear) ? WEAR_LABEL[entry.wear] : "Raw"}
           </span>
         </p>
+        {entry.kind === "graded" ? (
+          <p className="mt-1.5 text-xs text-[#b3a694]">
+            {entry.certNumber ? (
+              <>
+                Cert #{entry.certNumber}
+                {lookup ? (
+                  <>
+                    {" · "}
+                    <a href={lookup} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                      Verify on {entry.company}
+                    </a>
+                  </>
+                ) : null}
+                {" · "}
+              </>
+            ) : null}
+            <CertEditor entry={entry} endpoint={endpoint} onSaved={onSaved} />
+          </p>
+        ) : null}
         {value != null ? <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p> : null}
-        <div className="mt-auto flex items-center gap-2 pt-3">
-          <Button type="button" size="sm" variant="outline" aria-label="One fewer" disabled={entry.quantity <= 1} onClick={() => onQuantity(entry, entry.quantity - 1)}>
-            −
-          </Button>
-          <span className="w-6 text-center tabular-nums">{entry.quantity}</span>
-          <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
-            +
-          </Button>
-          <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={() => onRemove(entry)}>
+        {/*
+          Actions flow right after the tile content, never bottom-pinned:
+          a tall slab image sets the tile height, and mt-auto here used to
+          strand the stepper at the bottom of graded tiles. The row wraps
+          so "List this copy" never crushes on narrow tiles.
+        */}
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <span className="flex shrink-0 items-center gap-2">
+            <Button type="button" size="sm" variant="outline" aria-label="One fewer" disabled={entry.quantity <= 1} onClick={() => onQuantity(entry, entry.quantity - 1)}>
+              −
+            </Button>
+            <span className="w-6 text-center tabular-nums">{entry.quantity}</span>
+            <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
+              +
+            </Button>
+          </span>
+          {listable ? (
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto shrink-0 whitespace-nowrap text-sm text-[#ecd0ab] hover:underline">
+              List this copy
+            </Pressable>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onRemove(entry)}>
             Remove
           </Button>
         </div>
@@ -109,6 +243,9 @@ function Holdings({
   const [year, setYear] = useState("");
   const [artist, setArtist] = useState("");
   const [quotes, setQuotes] = useState<Record<string, PriceQuote | null>>({});
+  const [newCounts, setNewCounts] = useState<Record<string, number> | null>(null);
+  const seenMarked = useRef(false);
+  const isWishlist = endpoint === "/api/wishlist";
 
   useEffect(() => {
     let live = true;
@@ -135,6 +272,29 @@ function Holdings({
   }, [endpoint]);
 
   const rawIds = useMemo(() => [...new Set((entries ?? []).filter((entry) => entry.kind === "raw").map((entry) => entry.cardId))].slice(0, 80), [entries]);
+
+  // Wishlist only: show a blue dot with how many listings are new since
+  // the last visit, then mark everything seen so the next visit starts
+  // fresh. Runs once per page load; a failed counts fetch stays silent
+  // (no badge) instead of breaking the wishlist.
+  useEffect(() => {
+    if (!isWishlist || entries === null || entries.length === 0 || seenMarked.current) return;
+    seenMarked.current = true;
+    let live = true;
+    fetch("/api/favorites/new")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { counts?: { cardId: string; printSlug: string; newCount: number }[] } | null) => {
+        if (!live || !payload?.counts) return;
+        const map: Record<string, number> = {};
+        for (const count of payload.counts) map[`${count.cardId}::${count.printSlug}`] = count.newCount;
+        setNewCounts(map);
+        fetch("/api/favorites/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [isWishlist, entries]);
   const rawKey = rawIds.join(",");
   useEffect(() => {
     if (!rawKey) return;
@@ -217,21 +377,22 @@ function Holdings({
               <Filter label="Artist" value={artist} options={artists} onChange={setArtist} />
             </div>
             {entries === null ? (
-              <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <li key={index}>
-                    <Skeleton className="h-40 w-full rounded-2xl bg-white/10" />
-                  </li>
-                ))}
-              </ul>
+              <CollectionGridSkeleton />
             ) : shown.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
                 {entries.length === 0 ? empty : "Nothing matches these filters."}
               </p>
             ) : (
-              <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {/*
+                  Tiles hug their own height: a graded slab is much taller
+                  than a raw picture, and stretching short tiles to the row
+                  height strands the raw price above a void. Tile actions
+                  flow right after the content instead of pinning to the
+                  bottom (see Tile).
+                */}
                 {shown.map((entry) => (
-                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} />
+                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} onSaved={setEntries} endpoint={endpoint} listable={endpoint === "/api/collection"} newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined} />
                 ))}
               </ul>
             )}

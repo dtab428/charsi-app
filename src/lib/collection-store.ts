@@ -15,6 +15,11 @@ export type CollectionEntry = {
   wear: string | null;
   quantity: number;
   addedAt: number;
+  /** The slab's cert number, for graded entries. Never blocks the add. */
+  certNumber?: string | null;
+  /** Official slab photos resolved from the cert (PSA API; see slab.ts),
+   *  cached here so the lookup runs once per cert, not on every load. */
+  slabPhotos?: string[];
 };
 
 export type NewEntry = Omit<CollectionEntry, "id" | "addedAt">;
@@ -106,6 +111,8 @@ export function addToCollection(userId: string, entry: NewEntry, bucket: Bucket 
         current.company === entry.company &&
         current.grade === entry.grade &&
         (current.printing ?? null) === entry.printing &&
+        // Two graded copies with different certs are different slabs.
+        (current.certNumber ?? null) === (entry.certNumber ?? null) &&
         (current.kind === "raw" ? (current.wear ?? "NM") === (entry.wear ?? "NM") : true),
     );
     if (match) {
@@ -129,10 +136,83 @@ export function setQuantity(userId: string, id: string, quantity: number, bucket
   });
 }
 
+/**
+ * Attach (or replace) a cert number and its resolved slab photos on one
+ * graded entry. Used when a cert is added after the copy was saved.
+ * Returns null when the entry is missing or not graded.
+ */
+export function setCert(
+  userId: string,
+  id: string,
+  certNumber: string | null,
+  slabPhotos: string[],
+  bucket: Bucket = "collections",
+): Promise<CollectionEntry[] | null> {
+  return serial(userId, bucket, async () => {
+    const entries = await read(userId, bucket);
+    const entry = entries.find((current) => current.id === id);
+    if (!entry || entry.kind !== "graded") return null;
+    entry.certNumber = certNumber;
+    entry.slabPhotos = slabPhotos;
+    await write(userId, bucket, entries);
+    return entries;
+  });
+}
+
 export function removeFromCollection(userId: string, id: string, bucket: Bucket = "collections"): Promise<CollectionEntry[]> {
   return serial(userId, bucket, async () => {
     const entries = (await read(userId, bucket)).filter((current) => current.id !== id);
     await write(userId, bucket, entries);
     return entries;
   });
+}
+
+/**
+ * Every user's entries in one bucket, for server-side jobs (cron alerts,
+ * price refreshes) that work across users instead of one signed-in viewer.
+ * With Redis it SCANs `charsi:<bucket>:*`; without it, it reads the local
+ * files. On Vercel the local files do not persist across instances, so a
+ * cron job effectively needs Redis configured. Capped at 500 users per call
+ * so one cron run stays bounded.
+ */
+export async function listAllInBucket(bucket: Bucket): Promise<{ userId: string; entries: CollectionEntry[] }[]> {
+  const config = redis();
+  if (config) {
+    const userIds: string[] = [];
+    let cursor = "0";
+    do {
+      const result = (await command(config, ["SCAN", cursor, "MATCH", `charsi:${bucket}:*`, "COUNT", "100"])) as [string, string[]];
+      cursor = result[0];
+      for (const key of result[1]) {
+        const userId = key.slice(`charsi:${bucket}:`.length);
+        if (userId) userIds.push(userId);
+      }
+    } while (cursor !== "0" && userIds.length < 500);
+    const out: { userId: string; entries: CollectionEntry[] }[] = [];
+    for (const userId of userIds.slice(0, 500)) {
+      try {
+        out.push({ userId, entries: await read(userId, bucket) });
+      } catch {
+        // One unreadable list must not fail the whole job.
+      }
+    }
+    return out;
+  }
+  const root = process.env.VERCEL ? path.join(os.tmpdir(), "charsi", bucket) : path.join(process.cwd(), ".data", bucket);
+  let names: string[] = [];
+  try {
+    names = await fs.readdir(root);
+  } catch {
+    return [];
+  }
+  const out: { userId: string; entries: CollectionEntry[] }[] = [];
+  for (const name of names.filter((entry) => entry.endsWith(".json")).slice(0, 500)) {
+    const userId = name.slice(0, -".json".length);
+    try {
+      out.push({ userId, entries: await read(userId, bucket) });
+    } catch {
+      // Skip one bad file; the rest still count.
+    }
+  }
+  return out;
 }

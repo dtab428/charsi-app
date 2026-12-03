@@ -103,6 +103,12 @@ export function AccountMenu() {
       <Pressable href="/wishlist" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
         My Wishlist
       </Pressable>
+      <Pressable href="/listings" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+        Marketplace
+      </Pressable>
+      <Pressable href="/account" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+        Account
+      </Pressable>
       {known && me?.user ? (
         <div className="flex items-center gap-2">
           {me.user.avatar ? (
