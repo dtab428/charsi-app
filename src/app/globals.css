@@ -50,6 +50,11 @@
 }
 
 :root {
+  /* Dark-only theme: tell the browser so native controls (select arrows,
+     dropdown popups, scrollbars) render in dark chrome instead of
+     light-mode black-on-dark. Without this, native <select> carets are
+     black and invisible against the dark backgrounds. */
+  color-scheme: dark;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
