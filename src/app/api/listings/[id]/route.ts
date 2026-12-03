@@ -24,6 +24,8 @@ export async function GET(request: Request, { params }: { params: Params }) {
  * it. Sold listings cannot be changed. Marking an imported (source =
  * 'reddit') listing sold also runs the Reddit sync-back — dry-run only in
  * the prototype, so the response carries the plan and nothing is posted.
+ * Drafts can also have their details fixed on review: wear, kind,
+ * company, grade, and cert number (draft-only, see updateListing).
  */
 export async function PATCH(request: Request, { params }: { params: Params }) {
   const { id } = await params;
@@ -35,14 +37,35 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   const status =
     input.status === undefined ? undefined : input.status === "active" || input.status === "cancelled" || input.status === "sold" ? input.status : null;
   const photos = input.photos === undefined ? undefined : asPhotoUrls(input.photos);
-  if (priceCents === null || status === null || photos === null || (priceCents === undefined && status === undefined && photos === undefined)) {
+  const textField = (value: unknown): string | null | undefined | false => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    return typeof value === "string" ? value : false;
+  };
+  const wear = textField(input.wear);
+  const company = textField(input.company);
+  const grade = textField(input.grade);
+  const certNumber = textField(input.certNumber);
+  const kind = input.kind === undefined ? undefined : input.kind === "raw" || input.kind === "graded" ? input.kind : false;
+  const hasEdit = wear !== undefined || company !== undefined || grade !== undefined || certNumber !== undefined || kind !== undefined;
+  if (
+    priceCents === null ||
+    status === null ||
+    photos === null ||
+    wear === false ||
+    company === false ||
+    grade === false ||
+    certNumber === false ||
+    kind === false ||
+    (priceCents === undefined && status === undefined && photos === undefined && !hasEdit)
+  ) {
     return Response.json(
-      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, or cancelled, or up to 6 photo URLs." },
+      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, or cancelled, up to 6 photo URLs, or draft details (wear, kind, company, grade, cert number)." },
       { status: 400 },
     );
   }
   try {
-    const listing = await updateListing(id, checked.user.id, { priceCents, status, photos });
+    const listing = await updateListing(id, checked.user.id, { priceCents, status, photos, wear, kind, company, grade, certNumber });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
     const postId = status === "sold" && listing.source === "reddit" && listing.originRef ? parseRedditPostUrl(listing.originRef) : null;
     const syncBack = postId && listing.originRef ? syncBackReddit(postId, listing.originRef, listing.id) : null;

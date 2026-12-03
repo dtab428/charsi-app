@@ -11,9 +11,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, money, releaseYear } from "@/lib/format";
+import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
 import { printingName } from "@/lib/printing";
-import { WEAR_LABEL, isWear } from "@/lib/wear";
+import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
 import type { PriceQuote } from "@/lib/types";
 
@@ -49,6 +50,13 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
+  const [editKind, setEditKind] = useState<"raw" | "graded">(listing.kind);
+  const [editWear, setEditWear] = useState<string>(isWear(listing.wear) ? listing.wear : "NM");
+  const [editCompany, setEditCompany] = useState<string>(listing.company ?? "PSA");
+  const [editGrade, setEditGrade] = useState<string>(listing.grade ?? "9");
+  const [editCert, setEditCert] = useState<string>(listing.certNumber ?? "");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
   const [markSoldBusy, setMarkSoldBusy] = useState(false);
   const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
   const [banner] = useState<string | null>(() => {
@@ -246,12 +254,34 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
     return true;
   }
 
+  /** Draft review: fix the condition or grading the import read wrong. Draft-only — the server refuses these edits once published. */
+  async function saveDetails() {
+    setEditBusy(true);
+    setEditError(null);
+    const body: Record<string, unknown> =
+      editKind === "raw"
+        ? { kind: "raw", wear: editWear }
+        : { kind: "graded", company: editCompany, grade: editGrade, certNumber: editCert.trim() || null };
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    setEditBusy(false);
+    if (!response.ok) {
+      setEditError("That didn’t save — check the company, grade, and cert number.");
+      return;
+    }
+    toast("Details updated.");
+    router.refresh();
+  }
+
   /** Publish a draft: saves any photo changes first, then flips it active. Needs at least one seller-owned photo. */
   async function publishDraft() {
     setPublishBusy(true);
     setPublishError(null);
     if (!hasOwnPhoto(photos)) {
-      setPublishError("Add at least one photo of your own — the Reddit photos alone don’t count as your photos of the card.");
+      setPublishError(`Add at least one photo of your own — the ${sourceName} photos alone don’t count as your photos of the card.`);
       setPublishBusy(false);
       return;
     }
@@ -295,7 +325,8 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
 
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
-  const isImported = listing.source === "reddit";
+  const isImported = listing.source === "reddit" || listing.source === "ebay";
+  const sourceName = listing.source === "ebay" ? "eBay" : "Reddit";
 
   return (
     <div className="flex flex-col gap-5">
@@ -395,16 +426,83 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                     <p className="mb-3 text-sm text-[#b3a694]">
                       Imported from{" "}
                       <a href={listing.originRef} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
-                        the Reddit post
+                        {listing.source === "ebay" ? "the eBay listing" : "the Reddit post"}
                       </a>{" "}
-                      — it stays a draft until you publish it. Nothing is listed, and nothing was posted back to Reddit.
+                      — it stays a draft until you publish it. Nothing is listed, and {listing.source === "ebay" ? "nothing was changed on eBay." : "nothing was posted back to Reddit."}
                     </p>
                   ) : null}
+                  <div className="mb-3 rounded-xl border border-white/10 bg-[#14110e] p-3">
+                    <h4 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Condition and grading</h4>
+                    <p className="mb-2 text-xs leading-relaxed text-[#b3a694]">Fix anything the import read wrong — the title doesn’t always say it right.</p>
+                    <div className="mb-2 flex gap-2" role="group" aria-label="Kind">
+                      {(["raw", "graded"] as const).map((kind) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          aria-pressed={editKind === kind}
+                          onClick={() => setEditKind(kind)}
+                          className={`rounded-full border px-3 py-1 text-xs ${editKind === kind ? "border-[#d4a574] bg-[#d4a574] font-medium text-[#1c1814]" : "border-white/15 text-[#f3ecdf] hover:border-white/30"}`}
+                        >
+                          {kind === "raw" ? "Raw" : "Graded"}
+                        </button>
+                      ))}
+                    </div>
+                    {editKind === "raw" ? (
+                      <label className="flex items-center gap-2 text-sm text-[#b3a694]">
+                        Wear
+                        <select value={editWear} onChange={(event) => setEditWear(event.target.value)} className="h-9 rounded-xl border border-white/15 bg-[#14110e] px-2 text-sm text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
+                          {WEARS.map((wear) => (
+                            <option key={wear} value={wear}>
+                              {WEAR_LABEL[wear]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <label className="flex items-center gap-2 text-[#b3a694]">
+                          Company
+                          <select value={editCompany} onChange={(event) => setEditCompany(event.target.value)} className="h-9 rounded-xl border border-white/15 bg-[#14110e] px-2 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
+                            {GRADING_COMPANIES.map((company) => (
+                              <option key={company} value={company}>
+                                {company}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-2 text-[#b3a694]">
+                          Grade
+                          <select value={editGrade} onChange={(event) => setEditGrade(event.target.value)} className="h-9 rounded-xl border border-white/15 bg-[#14110e] px-2 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
+                            {GRADE_OPTIONS.map((grade) => (
+                              <option key={grade} value={grade}>
+                                {grade}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-2 text-[#b3a694]">
+                          Cert #
+                          <input
+                            value={editCert}
+                            onChange={(event) => setEditCert(event.target.value)}
+                            placeholder={editCompany === "TAG" ? "P1234567" : "12345678"}
+                            className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    <div className="mt-2">
+                      <Button type="button" size="sm" variant="outline" disabled={editBusy} onClick={() => void saveDetails()}>
+                        {editBusy ? "Saving…" : "Save details"}
+                      </Button>
+                    </div>
+                    {editError ? <p className="mt-2 text-sm text-[#e8a0a0]">{editError}</p> : null}
+                  </div>
                   <ul className="mb-3 flex flex-wrap gap-2">
                     {photos.map((url) => (
                       <li key={url} className="relative w-20">
                         <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
-                        <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? "From Reddit" : "Your photo"}</span>
+                        <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? `From ${sourceName}` : "Your photo"}</span>
                         <button type="button" onClick={() => setPhotos((current) => current.filter((photo) => photo !== url))} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
                           ✕
                         </button>
@@ -428,8 +526,8 @@ export function ListingDetail({ listing, viewerId }: { listing: PublicListing; v
                   ) : null}
                   {photoError ? <p className="mb-2 text-sm text-[#e8a0a0]">{photoError}</p> : null}
                   <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
-                    Publishing needs at least one photo that isn’t from Reddit — your own photo of the card, or a slab photo. The Reddit photos stay on the
-                    listing unless you remove them.
+                    Publishing needs at least one photo that isn’t from {sourceName} — your own photo of the card, or a slab photo. The {sourceName} photos
+                    stay on the listing unless you remove them.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>

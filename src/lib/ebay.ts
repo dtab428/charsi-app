@@ -28,7 +28,7 @@ function ebaySandbox(): boolean {
   return id.includes("-SBX-") || secret.startsWith("SBX-");
 }
 
-function ebayApi(): string {
+export function ebayApi(): string {
   return ebaySandbox() ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
 }
 
@@ -49,9 +49,20 @@ function setTerm(name: string): string {
 function searchQuery(card: PublicCard, scope: ListingScope): string {
   const name = card.name.normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
   const digits = card.number.trim().replace(/^0+(?=\d)/, "");
-  const number = card.printedTotal && /^\d+$/.test(digits) ? `(${digits}/${card.printedTotal}, #${digits})` : card.number;
+  // Nintendo Black Star Promos are numbered 039 on the card, and sellers
+  // title them "Black Star Promo" — the catalog set name plus the short
+  // number returns nothing from eBay, so search the printed number only,
+  // the same shape links.ts already uses for the "Open eBay" link.
+  const nintendoPromo = card.setId === "np" && /^\d+$/.test(digits);
+  // No parentheses anywhere in q: a (39/40, #39) group makes eBay run a
+  // strict search with no partial-match fallback, and sellers write #039
+  // and never 39/40, so the lane came back empty. Plain terms let eBay
+  // relax; the client matchers still enforce the exact number, printing
+  // and grade.
+  const number = nintendoPromo ? digits.padStart(3, "0") : /^\d+$/.test(digits) ? `#${digits}` : card.number;
+  const set = nintendoPromo ? "" : setTerm(card.setName);
   const grade = scope.grade && scope.grade !== "raw" ? `${scope.grade.company} ${scope.grade.grade}` : scope.grade === "raw" ? "-PSA -BGS -CGC -SGC -TAG -graded" : "";
-  return ["Pokemon", name, setTerm(card.setName), number, finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
+  return ["Pokemon", name, set, number, finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")
@@ -71,7 +82,8 @@ function safeEbayUrl(value: unknown): string | null {
   }
 }
 
-async function appToken(): Promise<string | null> {
+/** Client-credentials app token for the Browse API, cached until shortly before expiry. Exported for the eBay import, which calls getItemByLegacyId on the same token. */
+export async function appToken(): Promise<string | null> {
   const id = process.env.EBAY_CLIENT_ID;
   const secret = process.env.EBAY_CLIENT_SECRET;
   if (!id || !secret) return null;

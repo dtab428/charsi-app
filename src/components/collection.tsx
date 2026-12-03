@@ -189,20 +189,28 @@ function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable,
           </p>
         ) : null}
         {value != null ? <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p> : null}
-        <div className="mt-auto flex items-center gap-2 pt-3">
-          <Button type="button" size="sm" variant="outline" aria-label="One fewer" disabled={entry.quantity <= 1} onClick={() => onQuantity(entry, entry.quantity - 1)}>
-            −
-          </Button>
-          <span className="w-6 text-center tabular-nums">{entry.quantity}</span>
-          <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
-            +
-          </Button>
+        {/*
+          Actions flow right after the tile content, never bottom-pinned:
+          a tall slab image sets the tile height, and mt-auto here used to
+          strand the stepper at the bottom of graded tiles. The row wraps
+          so "List this copy" never crushes on narrow tiles.
+        */}
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <span className="flex shrink-0 items-center gap-2">
+            <Button type="button" size="sm" variant="outline" aria-label="One fewer" disabled={entry.quantity <= 1} onClick={() => onQuantity(entry, entry.quantity - 1)}>
+              −
+            </Button>
+            <span className="w-6 text-center tabular-nums">{entry.quantity}</span>
+            <Button type="button" size="sm" variant="outline" aria-label="One more" onClick={() => onQuantity(entry, entry.quantity + 1)}>
+              +
+            </Button>
+          </span>
           {listable ? (
-            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto text-sm text-[#ecd0ab] hover:underline">
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto shrink-0 whitespace-nowrap text-sm text-[#ecd0ab] hover:underline">
               List this copy
             </Pressable>
           ) : null}
-          <Button type="button" size="sm" variant="ghost" onClick={() => onRemove(entry)}>
+          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onRemove(entry)}>
             Remove
           </Button>
         </div>
@@ -379,8 +387,9 @@ function Holdings({
                 {/*
                   Tiles hug their own height: a graded slab is much taller
                   than a raw picture, and stretching short tiles to the row
-                  height strands the raw price above a void (the stepper is
-                  pinned to the bottom with mt-auto).
+                  height strands the raw price above a void. Tile actions
+                  flow right after the content instead of pinning to the
+                  bottom (see Tile).
                 */}
                 {shown.map((entry) => (
                   <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} onSaved={setEntries} endpoint={endpoint} listable={endpoint === "/api/collection"} newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined} />

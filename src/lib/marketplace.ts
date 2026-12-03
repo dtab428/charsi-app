@@ -137,13 +137,13 @@ export function mergePhotos(uploaded: string[], inherited: string[]): string[] {
   return merged.slice(0, MAX_LISTING_PHOTOS);
 }
 
-/** A photo counts as the seller's own when it isn't hosted on Reddit or Imgur — i.e. an upload or a grader's slab image. Drafts imported from Reddit carry only Reddit photos until the seller adds one. */
-const IMPORTED_PHOTO = /^https:\/\/(?:i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it|i\.imgur\.com|imgur\.com)\//i;
+/** A photo counts as the seller's own when it isn't hosted on Reddit, Imgur, or eBay's CDN — i.e. an upload or a grader's slab image. Drafts imported from Reddit or eBay carry only imported photos until the seller adds one. */
+const IMPORTED_PHOTO = /^https:\/\/(?:i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it|i\.imgur\.com|imgur\.com|i\.ebayimg\.com)\//i;
 export function hasOwnPhoto(photos: readonly string[] | null | undefined): boolean {
   return (photos ?? []).some((url) => typeof url === "string" && url.length > 0 && !IMPORTED_PHOTO.test(url));
 }
 
-/** True for a photo that came from a Reddit post rather than the seller. */
+/** True for a photo that came from an import (Reddit, Imgur, or eBay) rather than the seller. */
 export function isImportedPhoto(url: string): boolean {
   return IMPORTED_PHOTO.test(url);
 }

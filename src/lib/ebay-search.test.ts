@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { getCatalog, toPublic } from "./catalog";
+import { marketFor } from "./ebay";
+import { listingMatchesNumber } from "./listing-match";
+
+// Rayquaza ex 039 PSA 8 showed an empty live lane while Dark Dragonite
+// showed three listings. eBay's own site returns 0 results for the old
+// query — the (39/40, #39) group forces a strict search with no
+// partial-match fallback, and sellers write #039 and never 39/40.
+// The fixed query is the links.ts shape: "Pokemon Rayquaza ex 039 -reverse
+// PSA 8", which returns live results.
+describe("marketFor live lanes", () => {
+  const realFetch = globalThis.fetch;
+  const queries: string[] = [];
+
+  function item(title: string, price: number, bids?: number): Record<string, unknown> {
+    return {
+      itemId: `v1|${Math.random().toString(36).slice(2)}|0`,
+      title,
+      itemWebUrl: "https://www.ebay.com/itm/123456789012",
+      price: { value: String(price), currency: "USD" },
+      ...(bids === undefined ? {} : { currentBidPrice: { value: String(price), currency: "USD" }, bidCount: bids }),
+      condition: "Used",
+      thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+      image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+      itemCreationDate: "2026-11-20T00:00:00.000Z",
+      itemEndDate: "2026-12-06T18:15:00.000Z",
+    };
+  }
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      const q = new URL(url).searchParams.get("q") ?? "";
+      queries.push(q);
+      const titles = q.includes("Rayquaza")
+        ? [
+            item("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8", 4300, 3),
+            item("Rayquaza EX 2006 POKEMON Black Star Promo 039 HOLO PSA 8 POP 642 #39", 3550),
+            item("Rayquaza ex Black Star Promo 039 PSA 8 Holo Rare", 3000),
+            item("Rayquaza ex Black Star Promo #39 PSA 8.5", 5000),
+            item("Rayquaza ex Black Star Promo #39 CGC 8", 2500),
+          ]
+        : [
+            item("Dark Dragonite EX Team Rocket Returns #15 Reverse Holo PSA 8", 1925, 17),
+            item("Dark Dragonite 15/109 Team Rocket Returns Reverse Holo PSA 8", 1700, 10),
+            item("Dark Dragonite Team Rocket Returns Reverse Holo PSA 8", 1800),
+          ];
+      return { ok: true, status: 200, json: async () => ({ itemSummaries: titles }) };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  });
+
+  it("sends a paren-free query for Rayquaza ex 039 and keeps its PSA 8 listings", async () => {
+    const catalog = getCatalog();
+    const ray = toPublic(catalog, catalog.cards.find((card) => card.id === "np-39")!);
+    const dra = toPublic(catalog, catalog.cards.find((card) => card.id === "ex7-15")!);
+    const out = await marketFor([
+      { card: ray, printing: "holo", grade: { company: "PSA", grade: "8" } },
+      { card: dra, printing: "reverse-holo", grade: { company: "PSA", grade: "8" } },
+    ]);
+    assert.equal(out.configured, true);
+    assert.equal(queries.filter((q) => q.includes("Rayquaza")).length, 2);
+    for (const q of queries) {
+      assert.doesNotMatch(q, /[()]/, `query must not use parens: ${q}`);
+      assert.doesNotMatch(q, /\d+\/\d+/, `query must not use a set-total fraction: ${q}`);
+    }
+    assert.equal(queries.find((q) => q.includes("Rayquaza")), "Pokemon Rayquaza ex 039 -reverse PSA 8");
+    assert.equal(queries.find((q) => q.includes("Dragonite")), "Pokemon Dark Dragonite Team Rocket Returns #15 reverse PSA 8");
+
+    const rayResult = out.results.find((entry) => entry.id === "np-39")!;
+    assert.equal(rayResult.auctions.status, "live");
+    assert.deepEqual(
+      rayResult.auctions.listings.map((listing) => listing.title),
+      [
+        "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8",
+        "Rayquaza EX 2006 POKEMON Black Star Promo 039 HOLO PSA 8 POP 642 #39",
+        "Rayquaza ex Black Star Promo 039 PSA 8 Holo Rare",
+      ],
+    );
+    assert.equal(rayResult.buyNow.status, "live");
+
+    const draResult = out.results.find((entry) => entry.id === "ex7-15")!;
+    assert.equal(draResult.auctions.status, "live");
+    assert.deepEqual(
+      draResult.auctions.listings.map((listing) => listing.title),
+      [
+        "Dark Dragonite EX Team Rocket Returns #15 Reverse Holo PSA 8",
+        "Dark Dragonite 15/109 Team Rocket Returns Reverse Holo PSA 8",
+      ],
+    );
+  });
+});
+
+describe("listingMatchesNumber bare numbers", () => {
+  it("keeps a bare zero-padded number and still rejects other numbers", () => {
+    assert.equal(listingMatchesNumber("Rayquaza ex Black Star Promo 039 PSA 8 Holo Rare", "39", 40), true);
+    assert.equal(listingMatchesNumber("Rayquaza ex Black Star Promo PSA 8", "39", 40), false);
+    assert.equal(listingMatchesNumber("Rayquaza ex 1039 PSA 8", "39", 40), false);
+    assert.equal(listingMatchesNumber("Rayquaza ex 390 PSA 8", "39", 40), false);
+    assert.equal(listingMatchesNumber("Dark Dragonite 015 PSA 8 Reverse Holo", "15", 109), true);
+  });
+});

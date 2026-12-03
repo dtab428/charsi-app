@@ -1,9 +1,11 @@
 import { getCatalog, toPublic } from "./catalog";
+import { asCertNumber } from "./cert";
 import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
-import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageMath, type ListingFilters } from "./listing-filters";
+import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
 import { hasOwnPhoto } from "./marketplace";
 import { printLabel } from "./prints";
+import { isWear } from "./wear";
 import type { InquiryRow, ListingRow, ListingStatus, OfferRow, PublicListing } from "./marketplace";
 
 /**
@@ -236,11 +238,16 @@ export async function createListing(input: {
  *  active/reserved → sold (seller marks it sold).
  * Price changes are allowed while draft, active, or reserved; photo changes
  * while draft, active, or reserved. Sold and cancelled listings never change.
+ * Detail edits (wear, kind, company, grade, certNumber) are draft-only:
+ * they exist so an imported draft whose condition or grading was read wrong
+ * can be fixed on review. A raw copy carries no grading; a graded copy
+ * needs a company and a grade, and a cert number must fit the company's
+ * shape when one is given.
  */
 export async function updateListing(
   id: string,
   sellerId: string,
-  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold"; photos?: string[] },
+  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold"; photos?: string[]; wear?: string | null; kind?: "raw" | "graded"; company?: string | null; grade?: string | null; certNumber?: string | null },
 ): Promise<PublicListing | null> {
   const current = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 AND seller_id = $2`, [id, sellerId]);
   if (!current) return null;
@@ -256,6 +263,32 @@ export async function updateListing(
       if (!hasOwnPhoto(photos)) return null;
     }
   }
+  const editRequested = patch.wear !== undefined || patch.kind !== undefined || patch.company !== undefined || patch.grade !== undefined || patch.certNumber !== undefined;
+  if (editRequested && from !== "draft") return null;
+  const editSets: { column: string; value: unknown }[] = [];
+  if (editRequested) {
+    const kind = patch.kind ?? (current.kind as "raw" | "graded");
+    if (kind === "raw") {
+      if (patch.wear !== undefined && patch.wear !== null && !isWear(patch.wear)) return null;
+      editSets.push({ column: "wear", value: patch.wear !== undefined ? patch.wear : (current.wear as string | null) });
+      editSets.push({ column: "kind", value: "raw" });
+      editSets.push({ column: "company", value: null });
+      editSets.push({ column: "grade", value: null });
+      editSets.push({ column: "cert_number", value: null });
+    } else if (kind === "graded") {
+      const company = patch.company !== undefined ? patch.company : current.company;
+      const grade = patch.grade !== undefined ? patch.grade : current.grade;
+      if (!company || !(GRADING_COMPANIES as string[]).includes(company) || !grade || !GRADE_OPTIONS.includes(grade)) return null;
+      if (patch.certNumber !== undefined && patch.certNumber && !asCertNumber(patch.certNumber, company as GradingCompany)) return null;
+      editSets.push({ column: "wear", value: null });
+      editSets.push({ column: "kind", value: "graded" });
+      editSets.push({ column: "company", value: company });
+      editSets.push({ column: "grade", value: grade });
+      if (patch.certNumber !== undefined) editSets.push({ column: "cert_number", value: patch.certNumber || null });
+    } else {
+      return null;
+    }
+  }
   const sets: string[] = ["updated_at = now()"];
   const params: unknown[] = [];
   if (patch.priceCents !== undefined) {
@@ -269,6 +302,10 @@ export async function updateListing(
   if (patch.photos !== undefined) {
     params.push(patch.photos);
     sets.push(`photos = $${params.length}`);
+  }
+  for (const edit of editSets) {
+    params.push(edit.value);
+    sets.push(`${edit.column} = $${params.length}`);
   }
   if (sets.length === 1) return toPublicListing(current);
   params.push(id, sellerId);

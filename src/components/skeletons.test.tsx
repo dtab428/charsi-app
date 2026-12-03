@@ -71,12 +71,24 @@ test("collection grid skeleton renders the requested number of tiles", () => {
 
 test("collection tiles hug their own height so a short raw tile never strands its price above a void", () => {
   // A graded slab is much taller than a raw picture; stretching short
-  // tiles to the row height left the raw price floating above a gap (the
-  // stepper is pinned to the bottom with mt-auto).
+  // tiles to the row height left the raw price floating above a gap.
   const collection = readFileSync(new URL("../components/collection.tsx", import.meta.url), "utf8");
   assert.match(collection, /<ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">/);
   const skeleton = html(<CollectionGridSkeleton count={2} />);
   assert.match(skeleton, /grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3/);
+});
+
+test("tile actions flow after the content and never crush the list link", () => {
+  // A tall slab sets the tile height, so bottom-pinning the stepper with
+  // mt-auto stranded it at the bottom of graded tiles; and one crowded
+  // flex row wrapped "List this copy" onto three lines on collection tiles.
+  const collection = readFileSync(new URL("../components/collection.tsx", import.meta.url), "utf8");
+  assert.match(collection, /<div className="flex flex-wrap items-center gap-2 pt-3">/);
+  assert.doesNotMatch(collection, /mt-auto flex items-center gap-2 pt-3/);
+  assert.match(collection, /className="ml-auto shrink-0 whitespace-nowrap text-sm text-\[#ecd0ab\] hover:underline"/);
+  const skeleton = html(<CollectionGridSkeleton count={1} />);
+  assert.doesNotMatch(skeleton, /mt-auto/);
+  assert.match(skeleton, /flex flex-wrap items-center gap-2 pt-3/);
 });
 
 test("loading shells exist for every server-rendered page that awaits data", () => {

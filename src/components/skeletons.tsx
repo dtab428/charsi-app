@@ -214,7 +214,7 @@ export function CardPageSkeleton() {
   );
 }
 
-/** Mirrors a collection/wishlist tile: card photo left, name, set line, condition pill, price. */
+/** Mirrors a collection/wishlist tile: card photo left, name, set line, condition pill, actions row. */
 export function CollectionTileSkeleton() {
   return (
     <li aria-hidden className="flex gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3">
@@ -223,7 +223,12 @@ export function CollectionTileSkeleton() {
         <Skeleton className={`h-6 w-2/3 ${BLOCK}`} />
         <Skeleton className={`mt-1.5 h-3.5 w-1/2 ${BLOCK}`} />
         <Skeleton className={`mt-3 h-5 w-16 rounded-full ${BLOCK}`} />
-        <Skeleton className={`mt-auto h-5 w-20 pt-2 ${BLOCK}`} />
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <Skeleton className={`h-7 w-7 ${BLOCK}`} />
+          <Skeleton className={`h-4 w-6 ${BLOCK}`} />
+          <Skeleton className={`h-7 w-7 ${BLOCK}`} />
+          <Skeleton className={`ml-auto h-4 w-24 ${BLOCK}`} />
+        </div>
       </div>
     </li>
   );
@@ -318,10 +323,10 @@ export function FormSkeleton({ fields = 4 }: { fields?: number }) {
   );
 }
 
-/** Mirrors the Reddit import preview card: post title, author, photo thumbs, matched cards, price, save button. */
-export function ImportPreviewSkeleton() {
+/** Mirrors the import preview card: listing title, seller, photo thumbs, matched cards, price, save button. */
+export function ImportPreviewSkeleton({ label = "Reading the Reddit post" }: { label?: string } = {}) {
   return (
-    <div aria-busy="true" aria-label="Reading the Reddit post" className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+    <div aria-busy="true" aria-label={label} className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <div>
         <Skeleton className={`h-6 w-3/4 ${BLOCK}`} />
         <Skeleton className={`mt-2 h-3 w-48 ${BLOCK}`} />
