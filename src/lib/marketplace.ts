@@ -8,8 +8,10 @@ import type { PublicCard } from "./types";
  * Postgres (see db/migrations/001_marketplace.sql) — never in the local JSON
  * store, which does not survive on Vercel.
  */
-export type ListingStatus = "active" | "reserved" | "sold" | "cancelled" | "draft";
+export type ListingStatus = "active" | "reserved" | "sold" | "cancelled" | "draft" | "ended";
 export type ListingKind = "raw" | "graded";
+/** Fixed-price sale, or a Charsi-native auction (feature 3). */
+export type ListingType = "fixed" | "auction";
 
 export type ListingRow = {
   id: string;
@@ -23,10 +25,28 @@ export type ListingRow = {
   grade: string | null;
   wear: string | null;
   quantity: number;
+  /**
+   * The ask for fixed listings. For auctions this MIRRORS
+   * startingBidCents at creation (deliberate dual-use, design Q2) so
+   * existing price filters/sorts keep working — it is never a buyable
+   * price for an auction; the listing page shows "Starting bid" instead.
+   */
   priceCents: number;
   currency: string;
   notes: string;
   status: ListingStatus;
+  /** 'fixed' or 'auction' (feature 3). */
+  listingType: ListingType;
+  /** When an auction ends; null for fixed listings. Computed server-side at creation. */
+  endsAt: string | null;
+  /** The auction's starting bid; null for fixed listings. Source of truth for the first bid. */
+  startingBidCents: number | null;
+  /** Highest bid so far (cache of MAX(auction_bids)); null before the first bid. */
+  currentBidCents: number | null;
+  /** Discord id of the current highest bidder; null before the first bid. */
+  currentBidderId: string | null;
+  /** Display name of the current highest bidder at bid time; null before the first bid. */
+  currentBidderName: string | null;
   /** Seller-uploaded photos first, then inherited slab photos. Never empty for slice-3 listings. */
   photos: string[];
   /** The slab's cert number, when the listing is graded. */
@@ -69,7 +89,7 @@ export type InquiryRow = {
   createdAt: string;
 };
 
-export const LISTING_STATUSES: ListingStatus[] = ["active", "reserved", "sold", "cancelled", "draft"];
+export const LISTING_STATUSES: ListingStatus[] = ["active", "reserved", "sold", "cancelled", "draft", "ended"];
 export const MIN_PRICE_CENTS = 50; // $0.50 — below that, fees eat the sale.
 export const MAX_PRICE_CENTS = 10_000_000; // $100,000.
 export const MAX_NOTES = 500;

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, money, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
+import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
 import { cardHref, printingName } from "@/lib/printing";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PublicListing } from "@/lib/marketplace";
@@ -20,6 +21,17 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
       : isWear(listing.wear)
         ? WEAR_LABEL[listing.wear]
         : "Raw";
+  const isAuction = listing.listingType === "auction";
+  // Auctions show the current bid (or the starting bid before the first
+  // bid) — price_cents mirrors the starting bid, never an ask.
+  const displayCents = isAuction ? (listing.currentBidCents ?? listing.startingBidCents ?? listing.priceCents) : listing.priceCents;
+  const auctionLine = !isAuction
+    ? null
+    : listing.status === "active"
+      ? `${listing.currentBidCents !== null ? "Current bid" : "Starting bid"} · ends in ${formatTimeLeft(timeLeftMs(listing.endsAt))}`
+      : listing.status === "reserved"
+        ? "Auction ended — won, awaiting payment"
+        : "Auction ended";
   return (
     <li className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1c1814]/80">
       <Link href={`/listings/${listing.id}`} className="block bg-[#2a241e]">
@@ -42,9 +54,13 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
         </p>
         <p className="mt-2">
           <span className="inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#f3ecdf]">{condition}</span>
+          {isAuction ? (
+            <span className="ml-2 inline-block rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#ecd0ab]">Auction</span>
+          ) : null}
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
-        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(listing.priceCents / 100, "USD")}</p>
+        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(displayCents / 100, "USD")}</p>
+        {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}
         <p className="mt-auto pt-2 text-xs text-[#b3a694]">
           Sold by {listing.sellerName} ·{" "}
           <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">

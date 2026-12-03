@@ -1,12 +1,14 @@
+import { asAuctionDurationDays } from "./auctions";
+import { finalizeExpiredAuctions, finalizeListingRow } from "./auction-notify";
 import { getCatalog, toPublic } from "./catalog";
 import { asCertNumber } from "./cert";
 import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
-import { hasOwnPhoto } from "./marketplace";
+import { asPriceCents, hasOwnPhoto } from "./marketplace";
 import { printLabel } from "./prints";
 import { isWear } from "./wear";
-import type { InquiryRow, ListingRow, ListingStatus, OfferRow, PublicListing } from "./marketplace";
+import type { InquiryRow, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
 
 /**
  * Server-only data access for listings, offers and inquiries. Routes and
@@ -31,6 +33,12 @@ const LISTING_COLS = [
   "currency",
   "notes",
   "status",
+  'listing_type AS "listingType"',
+  `to_char(ends_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "endsAt"`,
+  'starting_bid_cents AS "startingBidCents"',
+  'current_bid_cents AS "currentBidCents"',
+  'current_bidder_id AS "currentBidderId"',
+  'current_bidder_name AS "currentBidderName"',
   "photos",
   'cert_number AS "certNumber"',
   "source",
@@ -96,12 +104,16 @@ export async function listListings(filters: {
     `SELECT ${LISTING_COLS} FROM listings ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
-  return rows.map(toPublicListing);
+  // Lazy close (design Q8): an expired auction in this lane closes on
+  // read, with its close emails, instead of showing as still active.
+  const finalized = await Promise.all(rows.map((row) => finalizeListingRow(row)));
+  return finalized.map(toPublicListing);
 }
 
 export async function getListing(id: string): Promise<PublicListing | null> {
   const row = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1`, [id]);
-  return row ? toPublicListing(row) : null;
+  if (!row) return null;
+  return toPublicListing(await finalizeListingRow(row));
 }
 
 export type ListingPageFilters = ListingFilters & {
@@ -152,6 +164,10 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
   if (candidates !== null && candidates.length === 0) {
     return { items: [], total: 0, page: 1, pageSize: size, totalPages: 1 };
   }
+  // Lazy close first (design Q8): an auction that expired since the last
+  // read closes here, with its close emails, so the count below and the
+  // page itself never include it as active.
+  await finalizeExpiredAuctions();
   const where: string[] = [];
   const params: unknown[] = [];
   const push = (clause: string, value: unknown) => {
@@ -168,13 +184,17 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
   if (filters.grade) push("grade = ?", filters.grade);
   if (filters.minPriceCents !== undefined) push("price_cents >= ?", filters.minPriceCents);
   if (filters.maxPriceCents !== undefined) push("price_cents <= ?", filters.maxPriceCents);
+  if (filters.listingType) push("listing_type = ?", filters.listingType);
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const countRows = await dbQuery<{ total: number }>(`SELECT COUNT(*)::int AS "total" FROM listings ${whereSql}`, params);
   const total = countRows[0]?.total ?? 0;
   const math = pageMath(total, page, size);
   const itemParams = [...params, math.pageSize, math.offset];
+  // "Ending soonest" puts auctions first by end time; fixed listings have
+  // no end time and fall to the back in newest-first order.
+  const orderBy = filters.sort === "endingSoonest" ? "ends_at ASC NULLS LAST, created_at DESC" : "created_at DESC";
   const rows = await dbQuery<ListingRow>(
-    `SELECT ${LISTING_COLS} FROM listings ${whereSql} ORDER BY created_at DESC LIMIT $${itemParams.length - 1} OFFSET $${itemParams.length}`,
+    `SELECT ${LISTING_COLS} FROM listings ${whereSql} ORDER BY ${orderBy} LIMIT $${itemParams.length - 1} OFFSET $${itemParams.length}`,
     itemParams,
   );
   return { items: rows.map(toPublicListing), total: math.total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
@@ -198,13 +218,37 @@ export async function createListing(input: {
   status?: ListingStatus;
   source?: string;
   originRef?: string | null;
+  /** 'auction' for a Charsi-native auction (feature 3); 'fixed' is the default. */
+  listingType?: ListingType;
+  /** Auction duration in days (1|3|5|7); required for auctions, ignored for fixed. */
+  durationDays?: unknown;
+  /** Auction starting bid in cents (min $0.50); required for auctions, ignored for fixed. */
+  startingBidCents?: unknown;
 }): Promise<PublicListing> {
   const status = input.status ?? "active";
   const source = input.source ?? "charsi";
+  const listingType = input.listingType ?? "fixed";
+  let priceCents = input.priceCents;
+  let quantity = input.quantity;
+  let durationDays: number | null = null;
+  let startingBidCents: number | null = null;
+  if (listingType === "auction") {
+    // Backstop validation — the route validates first. A bad starting
+    // bid or duration throws rather than writing a broken auction.
+    startingBidCents = asPriceCents(input.startingBidCents);
+    if (startingBidCents === null) throw new Error("Auctions need a starting bid of at least $0.50.");
+    durationDays = asAuctionDurationDays(input.durationDays);
+    if (durationDays === null) throw new Error("Auctions need a duration of 1, 3, 5, or 7 days.");
+    // price_cents mirrors the starting bid (design Q2) so existing
+    // price filters/sorts keep working; it is never an ask for auctions.
+    priceCents = startingBidCents;
+    // Auctions are quantity 1, always.
+    quantity = 1;
+  }
   const row = await dbOne<ListingRow>(
     `INSERT INTO listings
-       (seller_id, seller_name, seller_avatar, card_id, print_slug, kind, company, grade, wear, quantity, price_cents, currency, notes, status, photos, cert_number, source, origin_ref)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, $13, $14, $15, $16, $17)
+       (seller_id, seller_name, seller_avatar, card_id, print_slug, kind, company, grade, wear, quantity, price_cents, currency, notes, status, photos, cert_number, source, origin_ref, listing_type, ends_at, starting_bid_cents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, $13, $14, $15, $16, $17, $18, CASE WHEN $19 IS NULL THEN NULL ELSE now() + ($19 || ' days')::interval END, $20)
      RETURNING ${LISTING_COLS}`,
     [
       input.sellerId,
@@ -216,14 +260,17 @@ export async function createListing(input: {
       input.company,
       input.grade,
       input.wear,
-      input.quantity,
-      input.priceCents,
+      quantity,
+      priceCents,
       input.notes,
       status,
       input.photos,
       input.certNumber,
       source,
       input.originRef ?? null,
+      listingType,
+      durationDays,
+      startingBidCents,
     ],
   );
   if (!row) throw new Error("Listing was not created.");
@@ -236,8 +283,14 @@ export async function createListing(input: {
  *  draft → active (publish; needs at least one seller-owned photo),
  *  draft → cancelled (discard), active/reserved → cancelled,
  *  active/reserved → sold (seller marks it sold).
+ * Auctions (design Q10) extend the table: an active auction with bids
+ * cannot be cancelled; a reserved auction cannot be cancelled at all —
+ * only sold (seller confirms) or ended (seller clicks "Winner didn't
+ * pay"). Sold, cancelled, and ended listings never change.
  * Price changes are allowed while draft, active, or reserved; photo changes
- * while draft, active, or reserved. Sold and cancelled listings never change.
+ * while draft, active, or reserved. On an auction a price change is
+ * blocked once a bid has landed, and before any bid it updates BOTH
+ * price_cents and starting_bid_cents to keep the mirror invariant.
  * Detail edits (wear, kind, company, grade, certNumber) are draft-only:
  * they exist so an imported draft whose condition or grading was read wrong
  * can be fixed on review. A raw copy carries no grading; a graded copy
@@ -247,16 +300,22 @@ export async function createListing(input: {
 export async function updateListing(
   id: string,
   sellerId: string,
-  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold"; photos?: string[]; wear?: string | null; kind?: "raw" | "graded"; company?: string | null; grade?: string | null; certNumber?: string | null },
+  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold" | "ended"; photos?: string[]; wear?: string | null; kind?: "raw" | "graded"; company?: string | null; grade?: string | null; certNumber?: string | null },
 ): Promise<PublicListing | null> {
   const current = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 AND seller_id = $2`, [id, sellerId]);
   if (!current) return null;
   const from = current.status as ListingStatus;
-  if (from === "sold" || from === "cancelled") return null;
+  if (from === "sold" || from === "cancelled" || from === "ended") return null;
+  const isAuction = current.listingType === "auction";
+  const hasBids = current.currentBidCents !== null;
   if (patch.status !== undefined) {
     const allowed =
       (from === "draft" && (patch.status === "active" || patch.status === "cancelled")) ||
-      ((from === "active" || from === "reserved") && (patch.status === "cancelled" || patch.status === "sold"));
+      (from === "active" && patch.status === "sold") ||
+      (from === "active" && patch.status === "cancelled" && !(isAuction && hasBids)) ||
+      (from === "reserved" && patch.status === "sold") ||
+      (from === "reserved" && patch.status === "cancelled" && !isAuction) ||
+      (from === "reserved" && patch.status === "ended" && isAuction);
     if (!allowed) return null;
     if (patch.status === "active" && from === "draft") {
       const photos = patch.photos ?? (current.photos as string[] | null) ?? [];
@@ -292,8 +351,15 @@ export async function updateListing(
   const sets: string[] = ["updated_at = now()"];
   const params: unknown[] = [];
   if (patch.priceCents !== undefined) {
+    // An auction's price is locked once a bid has landed; before any bid
+    // the price and the starting bid move together (mirror invariant).
+    if (isAuction && hasBids) return null;
     params.push(patch.priceCents);
     sets.push(`price_cents = $${params.length}`);
+    if (isAuction) {
+      params.push(patch.priceCents);
+      sets.push(`starting_bid_cents = $${params.length}`);
+    }
   }
   if (patch.status !== undefined) {
     params.push(patch.status);

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildAlertEmail, sendEmail, type AlertListing } from "./email";
+import {
+  buildAlertEmail,
+  buildAuctionClosedSellerEmail,
+  buildAuctionNoBidsEmail,
+  buildAuctionWonEmail,
+  buildOutbidEmail,
+  buildReservedReminderEmail,
+  sendEmail,
+  type AlertListing,
+} from "./email";
 
 function listing(overrides: Partial<AlertListing> = {}): AlertListing {
   return {
@@ -54,4 +63,85 @@ test("sendEmail without RESEND_API_KEY reports unconfigured instead of throwing"
   } finally {
     if (saved !== undefined) process.env.RESEND_API_KEY = saved;
   }
+});
+
+test("auction won email names the card, the amount, and the seller", () => {
+  const email = buildAuctionWonEmail({
+    winnerName: "Dan",
+    sellerName: "Misty",
+    cardName: "Dragonite",
+    printLabel: "1st edition holo",
+    amountCents: 172500,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(email.subject, "You won Dragonite on Charsi");
+  assert.match(email.text, /^Hi Dan,/);
+  assert.match(email.text, /Dragonite · 1st edition holo at \$1725\.00/);
+  assert.match(email.text, /The seller is Misty/);
+  assert.match(email.text, /don't take payment in the app yet/);
+});
+
+test("auction closed seller email names the winner and the amount", () => {
+  const email = buildAuctionClosedSellerEmail({
+    sellerName: "Misty",
+    winnerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "",
+    amountCents: 5000,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(email.subject, "Your auction ended — Dan won Dragonite");
+  assert.match(email.text, /Dan won it at \$50\.00/);
+  assert.match(email.text, /Winner didn't pay/);
+});
+
+test("auction no-bids email says the listing is closed", () => {
+  const email = buildAuctionNoBidsEmail({
+    sellerName: "Misty",
+    cardName: "Dragonite",
+    printLabel: "holo",
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(email.subject, "Your auction for Dragonite ended with no bids");
+  assert.match(email.text, /ended with no bids/);
+});
+
+test("outbid email gives the current bid and the new minimum", () => {
+  const email = buildOutbidEmail({
+    bidderName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "",
+    amountCents: 6000,
+    minimumCents: 6100,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(email.subject, "You've been outbid on Dragonite");
+  assert.match(email.text, /current bid is now \$60\.00, and the minimum bid is \$61\.00/);
+});
+
+test("reserved reminder email counts the days and names the winner", () => {
+  const email = buildReservedReminderEmail({
+    sellerName: "Misty",
+    winnerName: "Dan",
+    cardName: "Dragonite",
+    printLabel: "",
+    amountCents: 5000,
+    daysReserved: 3,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.equal(email.subject, "Reminder: Dan is waiting on your Dragonite auction");
+  assert.match(email.text, /It's been 3 days since Dan won/);
+});
+
+test("auction emails escape card names in html", () => {
+  const email = buildAuctionWonEmail({
+    winnerName: "Dan",
+    sellerName: "Misty",
+    cardName: "<b>Not bold</b>",
+    printLabel: "",
+    amountCents: 5000,
+    url: "https://charsi.example/listings/abc",
+  });
+  assert.doesNotMatch(email.html, /<b>Not bold<\/b>/);
+  assert.match(email.html, /&lt;b&gt;Not bold&lt;\/b&gt;/);
 });

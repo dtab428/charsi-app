@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, money, releaseYear } from "@/lib/format";
+import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
@@ -86,6 +87,40 @@ export type ListingVerification = {
   verifiedAt: string | null;
 };
 
+/** One row of the public bid history: the route masks names for non-sellers, and flags the viewer's own bids. */
+type BidView = {
+  id: string;
+  amountCents: number;
+  createdAt: string;
+  bidderName: string;
+  mine: boolean;
+};
+
+function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; startingBidCents: number }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Bids{bids ? ` (${bids.length})` : ""}</h3>
+      {bids === null ? (
+        <p className="text-sm text-[#b3a694]">Loading…</p>
+      ) : bids.length === 0 ? (
+        <p className="text-sm text-[#b3a694]">No bids yet — the starting bid is {money(startingBidCents / 100, "USD")}.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {bids.map((bid) => (
+            <li key={bid.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <span>
+                <span className="font-serif text-lg text-[#f3ecdf]">{money(bid.amountCents / 100, "USD")}</span>{" "}
+                <span className="text-[#b3a694]">from {bid.mine ? "you" : bid.bidderName}</span>
+              </span>
+              <span className="text-xs text-[#b3a694]">{new Date(bid.createdAt).toLocaleString()}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function ListingDetail({
   listing,
   viewerId,
@@ -136,6 +171,15 @@ export function ListingDetail({
   const [markSoldBusy, setMarkSoldBusy] = useState(false);
   const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
   const [verify, setVerify] = useState<ListingVerification | null>(verification ?? null);
+  // Auctions: bid history, the bid box, and the live countdown.
+  const isAuction = listing.listingType === "auction";
+  const [bids, setBids] = useState<BidView[] | null>(null);
+  const [bidAmount, setBidAmount] = useState("");
+  const [bidError, setBidError] = useState<string | null>(null);
+  const [bidBusy, setBidBusy] = useState(false);
+  const [bidPlaced, setBidPlaced] = useState(false);
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
   const [verifyCopied, setVerifyCopied] = useState(false);
@@ -164,6 +208,31 @@ export function ListingDetail({
       live = false;
     };
   }, [listing.cardId, listing.printSlug]);
+
+  // Auctions: the countdown ticks every second while the auction is live.
+  useEffect(() => {
+    if (!isAuction || listing.status !== "active") return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isAuction, listing.status]);
+
+  // Auctions: bid history, newest first. Names arrive masked for
+  // non-sellers (the route decides); the viewer's own bids say "you".
+  useEffect(() => {
+    if (!isAuction) return;
+    let live = true;
+    fetch(`/api/listings/${listing.id}/bids`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { bids?: BidView[] } | null) => {
+        if (live) setBids(payload?.bids ?? []);
+      })
+      .catch(() => {
+        if (live) setBids([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [isAuction, listing.id]);
 
   async function loadSellerData() {
     const [offersResponse, inquiriesResponse] = await Promise.all([
@@ -220,6 +289,38 @@ export function ListingDetail({
     setOfferAmount("");
     setOfferMessage("");
     toast("Offer sent.");
+  }
+
+  /** Place a bid on an auction: binding, at least the minimum the listing shows. The server re-checks everything — end time included — in one transaction. */
+  async function submitBid(event: React.FormEvent) {
+    event.preventDefault();
+    const amountCents = dollarsToCents(bidAmount);
+    if (amountCents === null) {
+      setBidError("Enter a bid between $0.50 and $100,000, like 12.50.");
+      return;
+    }
+    setBidBusy(true);
+    setBidError(null);
+    const response = await fetch(`/api/listings/${listing.id}/bids`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ amountCents }),
+    });
+    const payload = (await response.json()) as { error?: string };
+    setBidBusy(false);
+    if (!response.ok) {
+      setBidError(payload.error ?? "That bid didn’t go through.");
+      return;
+    }
+    setBidError(null);
+    setBidPlaced(true);
+    setBidAmount("");
+    toast("Bid placed — you’re the highest bidder.");
+    router.refresh();
+    fetch(`/api/listings/${listing.id}/bids`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { bids?: BidView[] } | null) => setBids(data?.bids ?? []))
+      .catch(() => undefined);
   }
 
   async function submitInquiry(event: React.FormEvent) {
@@ -453,10 +554,49 @@ export function ListingDetail({
     router.refresh();
   }
 
+  /** "Winner didn't pay": release a reserved auction back to ended, so the card is free to list again. The winner is not auto-charged and gets no second-chance offer in v1. */
+  async function releaseWinner() {
+    setReleaseBusy(true);
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "ended" }),
+    });
+    setReleaseBusy(false);
+    if (!response.ok) {
+      toast.error("That didn’t save.");
+      return;
+    }
+    toast("Released — the listing is ended and the card is free to list again.");
+    router.refresh();
+  }
+
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
   const isImported = listing.source === "reddit" || listing.source === "ebay";
   const sourceName = listing.source === "ebay" ? "eBay" : "Reddit";
+  // Auction display values: the current bid (or the starting bid before
+  // the first bid), the minimum next bid, and the live countdown.
+  const currentBidCents = listing.currentBidCents;
+  const startingBidCents = listing.startingBidCents ?? listing.priceCents;
+  const displayBidCents = isAuction ? (currentBidCents ?? startingBidCents) : listing.priceCents;
+  const minimumCents = isAuction ? nextMinimumBid(currentBidCents, startingBidCents) : 0;
+  const bidCheck = isAuction ? canBid(listing, viewerId, new Date(nowMs)) : { ok: false as const, reason: "not-auction" as const };
+  const canCancel = isAuction ? canCancelAuction(listing, viewerId) : false;
+  const timeLeft = isAuction ? formatTimeLeft(timeLeftMs(listing.endsAt, new Date(nowMs))) : "";
+  const isWinner = isAuction && listing.status === "reserved" && listing.currentBidderId !== null && listing.currentBidderId === viewerId;
+  const auctionStatusNote =
+    !isAuction || listing.status === "active"
+      ? null
+      : listing.status === "reserved"
+        ? isWinner
+          ? `You won this auction for ${money((currentBidCents ?? 0) / 100, "USD")} — the seller will be in touch about payment.`
+          : `${listing.currentBidderName ?? "The winning bidder"} won this auction for ${money((currentBidCents ?? 0) / 100, "USD")}. ${isMine ? "Mark it sold once they've paid, or release it if they don't follow through." : "The sale is being arranged."}`
+        : listing.status === "ended"
+          ? "This auction ended with no bids."
+          : listing.status === "sold"
+            ? `This auction ended — sold for ${money((currentBidCents ?? 0) / 100, "USD")}.`
+            : `This listing is ${listing.status}.`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -465,7 +605,9 @@ export function ListingDetail({
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
           {isDraft
             ? "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
-            : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
+            : isAuction && auctionStatusNote
+              ? auctionStatusNote
+              : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
         </p>
       ) : null}
 
@@ -530,7 +672,23 @@ export function ListingDetail({
           </div>
 
           <div className="flex flex-wrap items-baseline gap-4">
-            <p className="font-serif text-4xl text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</p>
+            <p className="font-serif text-4xl text-[#f3ecdf]">{money(displayBidCents / 100, "USD")}</p>
+            {isAuction ? (
+              <p className="text-sm text-[#b3a694]">
+                {listing.status === "active" ? (
+                  <>
+                    <span className="mr-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">Auction</span>
+                    {currentBidCents !== null ? `Current bid · ends in ${timeLeft}` : `Starting bid · ends in ${timeLeft}`}
+                  </>
+                ) : listing.status === "reserved" ? (
+                  "Winning bid"
+                ) : listing.status === "ended" ? (
+                  "Auction ended"
+                ) : (
+                  "Auction"
+                )}
+              </p>
+            ) : null}
             {market !== undefined ? (
               <p className="text-sm text-[#b3a694]">{market != null ? `Market ${money(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
             ) : (
@@ -548,7 +706,9 @@ export function ListingDetail({
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
-              Sign in with Discord to make an offer, contact the seller, or check out.
+              {isAuction
+                ? "Sign in with Discord to place a bid or contact the seller."
+                : "Sign in with Discord to make an offer, contact the seller, or check out."}
             </div>
           ) : isMine ? (
             <section className="flex flex-col gap-5">
@@ -737,32 +897,68 @@ export function ListingDetail({
               ) : null}
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your listing</h3>
-                <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-[#b3a694]">Price $</span>
-                  <input
-                    value={reprice}
-                    onChange={(event) => setReprice(event.target.value)}
-                    inputMode="decimal"
-                    placeholder={(listing.priceCents / 100).toFixed(2)}
-                    className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
-                  />
-                  <Button type="submit" size="sm">
-                    Update price
-                  </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
-                    Cancel listing
-                  </Button>
-                  {isImported && (forSale || listing.status === "reserved") ? (
-                    <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
-                      {markSoldBusy ? "Marking…" : "Mark as sold"}
+                {isAuction ? (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {canCancel ? (
+                        <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
+                          Cancel auction
+                        </Button>
+                      ) : null}
+                      {listing.status === "reserved" ? (
+                        <>
+                          <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
+                            {markSoldBusy ? "Marking…" : "Mark as sold"}
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" disabled={releaseBusy} onClick={() => void releaseWinner()}>
+                            {releaseBusy ? "Releasing…" : "Winner didn't pay"}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                    {listing.status === "active" && !canCancel ? (
+                      <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                        Bids are binding — this auction can’t be cancelled once the first bid lands. It closes on its own when time runs out.
+                      </p>
+                    ) : null}
+                    {listing.status === "reserved" ? (
+                      <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                        {listing.currentBidderName} won at {money((currentBidCents ?? 0) / 100, "USD")} — mark it sold once they’ve paid, or release it if
+                        they don’t follow through.
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-[#b3a694]">Price $</span>
+                    <input
+                      value={reprice}
+                      onChange={(event) => setReprice(event.target.value)}
+                      inputMode="decimal"
+                      placeholder={(listing.priceCents / 100).toFixed(2)}
+                      className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                    />
+                    <Button type="submit" size="sm">
+                      Update price
                     </Button>
-                  ) : null}
-                </form>
-                {repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
+                    <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
+                      Cancel listing
+                    </Button>
+                    {isImported && (forSale || listing.status === "reserved") ? (
+                      <Button type="button" size="sm" variant="outline" disabled={markSoldBusy} onClick={() => void markSold()}>
+                        {markSoldBusy ? "Marking…" : "Mark as sold"}
+                      </Button>
+                    ) : null}
+                  </form>
+                )}
+                {!isAuction && repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
               </div>
+
+              {isAuction && !isDraft ? <BidHistory bids={bids} startingBidCents={startingBidCents} /> : null}
 
               {isDraft ? null : (
               <>
+              {!isAuction ? (
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Offers</h3>
                 {offers === null ? (
@@ -795,6 +991,7 @@ export function ListingDetail({
                   </ul>
                 )}
               </div>
+              ) : null}
 
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Messages from buyers</h3>
@@ -817,48 +1014,95 @@ export function ListingDetail({
             </section>
           ) : (
             <section className="flex flex-col gap-5">
-              <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Buy this copy</h3>
-                <Button type="button" disabled={!forSale || checkoutBusy} onClick={() => void startCheckout()}>
-                  {checkoutBusy ? "Starting test checkout…" : "Buy — test checkout"}
-                </Button>
-                <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                  Test mode only: Stripe opens a test Checkout page and no real money moves. No order is recorded yet — that arrives with checkout webhooks
-                  in slice 3.
-                </p>
-                {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
-              </div>
+              {isAuction ? (
+                <>
+                  <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Place a bid</h3>
+                    {listing.status === "active" ? (
+                      <form onSubmit={submitBid} className="flex flex-col gap-3">
+                        <p className="text-sm text-[#b3a694]">
+                          Minimum bid {money(minimumCents / 100, "USD")} — bids are binding, and the highest bid wins when time runs out.
+                        </p>
+                        <label className="flex items-center gap-2 text-sm">
+                          <span className="text-[#b3a694]">$</span>
+                          <input
+                            value={bidAmount}
+                            onChange={(event) => setBidAmount(event.target.value)}
+                            inputMode="decimal"
+                            placeholder={(minimumCents / 100).toFixed(2)}
+                            disabled={!bidCheck.ok || bidBusy}
+                            className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                          />
+                        </label>
+                        {bidError ? <p className="text-sm text-[#e8a0a0]">{bidError}</p> : null}
+                        {bidPlaced ? <p className="text-sm text-[#f3ecdf]">Bid placed — you’re the highest bidder. You’ll get an email if someone outbids you.</p> : null}
+                        {!bidCheck.ok ? (
+                          <p className="text-sm text-[#e8a0a0]">{bidCheck.reason === "ended" ? "This auction just ended." : "Bidding isn’t available on this listing right now."}</p>
+                        ) : null}
+                        <div>
+                          <Button type="submit" disabled={!bidCheck.ok || bidBusy}>
+                            {bidBusy ? "Bidding…" : "Place bid"}
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <p className="text-sm text-[#b3a694]">
+                        {listing.status === "reserved"
+                          ? isWinner
+                            ? "You won this auction — the seller will be in touch about payment."
+                            : "This auction has ended."
+                          : "This auction has ended."}
+                      </p>
+                    )}
+                  </div>
+                  <BidHistory bids={bids} startingBidCents={startingBidCents} />
+                </>
+              ) : (
+                <>
+                  <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Buy this copy</h3>
+                    <Button type="button" disabled={!forSale || checkoutBusy} onClick={() => void startCheckout()}>
+                      {checkoutBusy ? "Starting test checkout…" : "Buy — test checkout"}
+                    </Button>
+                    <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                      Test mode only: Stripe opens a test Checkout page and no real money moves. No order is recorded yet — that arrives with checkout webhooks
+                      in slice 3.
+                    </p>
+                    {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+                  </div>
 
-              <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
-                <label className="flex items-center gap-2 text-sm">
-                  <span className="text-[#b3a694]">$</span>
-                  <input
-                    value={offerAmount}
-                    onChange={(event) => setOfferAmount(event.target.value)}
-                    inputMode="decimal"
-                    placeholder="10.00"
-                    disabled={!forSale}
-                    className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
-                  />
-                </label>
-                <textarea
-                  value={offerMessage}
-                  onChange={(event) => setOfferMessage(event.target.value)}
-                  rows={2}
-                  maxLength={1000}
-                  disabled={!forSale}
-                  placeholder="A short note for the seller (optional)."
-                  className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
-                />
-                {offerError ? <p className="text-sm text-[#e8a0a0]">{offerError}</p> : null}
-                {offerSent ? <p className="text-sm text-[#f3ecdf]">Offer sent. The seller sees it on this listing.</p> : null}
-                <div>
-                  <Button type="submit" disabled={!forSale}>
-                    Send offer
-                  </Button>
-                </div>
-              </form>
+                  <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                    <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
+                    <label className="flex items-center gap-2 text-sm">
+                      <span className="text-[#b3a694]">$</span>
+                      <input
+                        value={offerAmount}
+                        onChange={(event) => setOfferAmount(event.target.value)}
+                        inputMode="decimal"
+                        placeholder="10.00"
+                        disabled={!forSale}
+                        className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                      />
+                    </label>
+                    <textarea
+                      value={offerMessage}
+                      onChange={(event) => setOfferMessage(event.target.value)}
+                      rows={2}
+                      maxLength={1000}
+                      disabled={!forSale}
+                      placeholder="A short note for the seller (optional)."
+                      className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+                    />
+                    {offerError ? <p className="text-sm text-[#e8a0a0]">{offerError}</p> : null}
+                    {offerSent ? <p className="text-sm text-[#f3ecdf]">Offer sent. The seller sees it on this listing.</p> : null}
+                    <div>
+                      <Button type="submit" disabled={!forSale}>
+                        Send offer
+                      </Button>
+                    </div>
+                  </form>
+                </>
+              )}
 
               <form onSubmit={submitInquiry} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Contact seller</h3>

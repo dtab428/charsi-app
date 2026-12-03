@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, releaseYear } from "@/lib/format";
+import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
 import { printingName } from "@/lib/printing";
@@ -29,6 +30,9 @@ export type ListableEntry = {
 
 export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: PublicCard }) {
   const [price, setPrice] = useState("");
+  const [listingType, setListingType] = useState<"fixed" | "auction">("fixed");
+  const [startingBid, setStartingBid] = useState("");
+  const [durationDays, setDurationDays] = useState<number>(DEFAULT_AUCTION_DURATION_DAYS);
   const [notes, setNotes] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [files, setFiles] = useState<File[]>([]);
@@ -121,9 +125,15 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    const priceCents = dollarsToCents(price);
-    if (priceCents === null) {
-      setError("Enter a price between $0.50 and $100,000, like 12.50.");
+    // Fixed listings take a price; auctions take a starting bid (the
+    // price is mirrored from it server-side, never an ask).
+    const amountCents = dollarsToCents(listingType === "auction" ? startingBid : price);
+    if (amountCents === null) {
+      setError(
+        listingType === "auction"
+          ? "Enter a starting bid between $0.50 and $100,000, like 12.50."
+          : "Enter a price between $0.50 and $100,000, like 12.50.",
+      );
       return;
     }
     if (photoCount === 0) {
@@ -146,7 +156,9 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         collectionEntryId: entry.id,
-        priceCents,
+        ...(listingType === "auction"
+          ? { listingType: "auction", startingBidCents: amountCents, durationDays }
+          : { priceCents: amountCents }),
         quantity,
         notes,
         photoUrls,
@@ -163,6 +175,9 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     toast("Listed.");
     router.push(payload.url ?? "/listings");
   }
+
+  const typeButton = (active: boolean) =>
+    `rounded-full border px-3 py-1.5 text-sm ${active ? "border-[#d4a574] bg-[#d4a574] font-medium text-[#1c1814]" : "border-white/15 text-[#f3ecdf] hover:border-white/30"}`;
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 sm:p-6">
@@ -268,13 +283,31 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
         </label>
       ) : null}
 
+      <div className="flex flex-col gap-2">
+        <span className="text-sm text-[#b3a694]">How to sell it</span>
+        <div className="flex gap-2" role="group" aria-label="Listing type">
+          <button type="button" aria-pressed={listingType === "fixed"} onClick={() => setListingType("fixed")} className={typeButton(listingType === "fixed")}>
+            Fixed price
+          </button>
+          <button type="button" aria-pressed={listingType === "auction"} onClick={() => setListingType("auction")} className={typeButton(listingType === "auction")}>
+            Auction
+          </button>
+        </div>
+        {listingType === "auction" ? (
+          <p className="text-xs leading-relaxed text-[#b3a694]">
+            Buyers bid against each other and the highest bid wins when time runs out. No reserve, no Buy It Now — and bids are binding, so you can’t
+            cancel once the first bid lands.
+          </p>
+        ) : null}
+      </div>
+
       <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-[#b3a694]">Price (USD)</span>
+        <span className="text-[#b3a694]">{listingType === "auction" ? "Starting bid (USD)" : "Price (USD)"}</span>
         <span className="flex items-center gap-2">
           <span className="text-[#b3a694]">$</span>
           <input
-            value={price}
-            onChange={(event) => setPrice(event.target.value)}
+            value={listingType === "auction" ? startingBid : price}
+            onChange={(event) => (listingType === "auction" ? setStartingBid(event.target.value) : setPrice(event.target.value))}
             inputMode="decimal"
             placeholder="12.50"
             className="h-10 w-40 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
@@ -282,7 +315,20 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
         </span>
       </label>
 
-      {entry.quantity > 1 ? (
+      {listingType === "auction" ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-[#b3a694]">Auction length</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Auction length">
+            {AUCTION_DURATIONS.map((days) => (
+              <button key={days} type="button" aria-pressed={durationDays === days} onClick={() => setDurationDays(days)} className={typeButton(durationDays === days)}>
+                {days} {days === 1 ? "day" : "days"}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {entry.quantity > 1 && listingType === "fixed" ? (
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-[#b3a694]">Copies to list (you hold {entry.quantity})</span>
           <input
@@ -311,7 +357,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div>
         <Button type="submit" disabled={busy}>
-          {busy ? "Listing…" : "List this copy"}
+          {busy ? "Listing…" : listingType === "auction" ? "Start auction" : "List this copy"}
         </Button>
       </div>
     </form>
