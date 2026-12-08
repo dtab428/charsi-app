@@ -38,17 +38,61 @@ function withNicknames(aliases: Alias[]): Alias[] {
 
 const globalCache = globalThis as unknown as { __charsiCatalog?: IndexedCatalog };
 
+function readCatalogFile(file: string): CatalogFile | null {
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, "utf8")) as CatalogFile;
+}
+
+/**
+ * Every Latin token a card can be found by: its name, its English alias
+ * (Japanese cards), and its precomputed search tokens (romaji, species
+ * name, nicknames). The Japanese name itself normalizes to nothing — the
+ * alias and search tokens are what make a Japanese card findable in
+ * English. The resolver scores against this same set, so the index and
+ * the scorer never disagree.
+ */
+export function catalogSearchTokens(card: CatalogCard): string[] {
+  const tokens: string[] = [];
+  for (const text of [card.name, card.alias ?? "", ...(card.search ?? [])]) {
+    for (const token of normalize(text).split(" ").filter(Boolean)) {
+      if (!tokens.includes(token)) tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+/**
+ * The tokens of the card's display name only (English alias when one
+ * exists, otherwise the catalog name). Search tokens (romaji, species
+ * fallbacks, nicknames) are for matching, not for judging how close a
+ * query is to the name — scoring the similarity ratio against the full
+ * search list double-punishes cards that carry extra search tokens.
+ */
+export function cardDisplayTokens(card: CatalogCard): string[] {
+  return normalize(card.alias ?? card.name)
+    .split(" ")
+    .filter(Boolean);
+}
+
 export function getCatalog(): IndexedCatalog {
   if (globalCache.__charsiCatalog) return globalCache.__charsiCatalog;
-  const file = path.join(process.cwd(), "data/catalog/pokemon.json");
-  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as CatalogFile;
+  const dir = path.join(process.cwd(), "data/catalog");
+  const files = [readCatalogFile(path.join(dir, "pokemon.json")), readCatalogFile(path.join(dir, "pokemon-ja.json"))].filter(
+    (file): file is CatalogFile => file !== null,
+  );
+  if (files.length === 0) throw new Error("No catalog file found under data/catalog");
+  const raw: CatalogFile = {
+    sets: files.flatMap((file) => file.sets),
+    aliases: files.flatMap((file) => file.aliases),
+    cards: files.flatMap((file) => file.cards),
+  };
   const sets = new Map(raw.sets.map((set) => [set.id, set]));
   const tokenIndex = new Map<string, number[]>();
   const setIndex = new Map<string, number[]>();
   const words = new Set<string>();
 
   raw.cards.forEach((card, index) => {
-    for (const token of normalize(card.name).split(" ").filter(Boolean)) {
+    for (const token of catalogSearchTokens(card)) {
       if (token.length < 2) continue;
       const bucket = tokenIndex.get(token);
       if (bucket) bucket.push(index);
@@ -83,15 +127,18 @@ export function getCatalog(): IndexedCatalog {
 
 export function toPublic(catalog: IndexedCatalog, card: CatalogCard): PublicCard {
   const set = catalog.sets.get(card.set);
+  const language = card.lang ?? "en";
+  const name = card.alias ?? card.name;
+  const setName = set?.alias ?? set?.name ?? card.set;
   return {
     id: card.id,
-    name: card.name,
+    name,
     supertype: card.super,
     subtypes: card.subs,
     hp: card.hp,
     types: card.types,
     setId: card.set,
-    setName: set?.name ?? card.set,
+    setName,
     setCode: set?.code ?? "",
     series: set?.series ?? "",
     number: card.num,
@@ -107,5 +154,8 @@ export function toPublic(catalog: IndexedCatalog, card: CatalogCard): PublicCard
     expanded: card.expanded,
     releaseDate: set?.released ?? "",
     symbol: set?.symbol ?? "",
+    language,
+    nativeName: card.alias ? card.name : undefined,
+    nativeSetName: set?.alias ? set.name : undefined,
   };
 }

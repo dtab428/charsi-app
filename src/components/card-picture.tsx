@@ -64,6 +64,22 @@ export function CardPicture({
 }) {
   const [attempt, setAttempt] = useState<{ for: string; step: number }>({ for: src, step: 0 });
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  // Japanese cards only have a TCGdex image when one was contributed —
+  // about a third of them do. With no image at all, render a name tile
+  // instead of an <Image> with an empty src (which throws).
+  if (!src.trim()) {
+    return (
+      <span className="relative block">
+        <span
+          className="flex items-center justify-center rounded-md bg-[#2a241e] px-3 text-center text-sm leading-snug text-[#f3ecdf]/75"
+          style={{ width: "100%", aspectRatio: `${width} / ${height}` }}
+        >
+          {alt}
+        </span>
+        <Mark finish={finish} stamp={stamp} badge={badge} />
+      </span>
+    );
+  }
   const chain = [src, `/api/image?src=${encodeURIComponent(src)}`, ...(backup ? [backup, `/api/image?src=${encodeURIComponent(backup)}`] : [])].filter((entry) => entry.startsWith("https://") || entry.startsWith("/api/image") || entry === src);
   const step = attempt.for === src ? attempt.step : 0;
   const current = chain[Math.min(step, chain.length - 1)] ?? src;

@@ -1,5 +1,5 @@
 import type { IndexedCatalog } from "./catalog";
-import { toPublic } from "./catalog";
+import { cardDisplayTokens, catalogSearchTokens, toPublic } from "./catalog";
 import { normalize, numbersEqual, parseList, type ParsedLine } from "./parse";
 import type { CatalogCard, ResolveItem } from "./types";
 
@@ -54,14 +54,7 @@ function nearWeight(token: string, printed: string): number {
 }
 
 function cardTokens(card: CatalogCard): string[] {
-  return card.name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean);
+  return catalogSearchTokens(card);
 }
 
 function hasStage(card: CatalogCard, tokens: string[], stage: string): boolean {
@@ -96,6 +89,23 @@ function findSet(catalog: IndexedCatalog, tokens: string[], number: string | nul
       const names = nameLeft(tokens, consumed, number);
       if (alias.words.length === 1 && /^\d+$/.test(code) && names.length === 0) continue;
       if (alias.words.length === 1 && names.length === 0 && catalog.tokenIndex.has(code)) continue;
+      if (alias.words.length === 1 && names.length > 0 && catalog.tokenIndex.has(code)) {
+        // The alias word is also a card-name word (e.g. "mew" is both the
+        // 151 set's nickname and a card name). If the alias word together
+        // with the remaining name words jointly names one card — their
+        // token buckets intersect — the word is part of the card name,
+        // not a set reference, so don't consume it. "shining mew" names
+        // the Shining Mew card; "charizard jungle" doesn't name a card
+        // (no card carries both tokens), so "jungle" still reads as the
+        // Jungle set there.
+        const words = [code, ...names];
+        if (words.every((word) => catalog.tokenIndex.has(word))) {
+          const buckets = words.map((word) => catalog.tokenIndex.get(word) ?? []);
+          const smallest = buckets.reduce((a, b) => (a.length <= b.length ? a : b));
+          const joint = smallest.some((index) => buckets.every((bucket) => bucket === smallest || bucket.includes(index)));
+          if (joint) continue;
+        }
+      }
       const hit = { setIds: alias.sets, consumed, words: alias.words.length, names: names.length };
       if (!best || hit.words > best.words || (hit.words === best.words && hit.names > best.names)) best = hit;
     }
@@ -153,11 +163,15 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
     }
     const recall = hit / nameTokens.length;
     const joined = nameTokens.join(" ");
-    const printed = tokens.join(" ");
+    // Similarity is judged against the display name only — search tokens
+    // (romaji, species fallbacks) earn recall but must not drag the ratio
+    // or the extra-token penalty down.
+    const display = cardDisplayTokens(card);
+    const printed = display.join(" ");
     const distance = levenshtein(joined, printed, 12);
     const ratio = 1 - distance / Math.max(joined.length, printed.length, 1);
     const exact = joined === printed ? 0.12 : 0;
-    const extra = Math.max(0, tokens.length - nameTokens.length) * 0.035;
+    const extra = Math.max(0, display.length - nameTokens.length) * 0.035;
     nameScore = 0.64 * recall + 0.36 * Math.max(0, ratio) + exact - extra;
   }
 
@@ -303,7 +317,16 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   });
   const lead = second ? best.score - second.score : 1;
   const locked = sameSlot.length === 1 && best.score >= 0.5;
-  const status = locked || (best.score >= 0.72 && lead >= 0.075) ? "matched" : "ambiguous";
+  // An exact display-name match with a clear lead is a confident
+  // identification even without a set or number: a bare exact name
+  // otherwise caps at 0.694 (1.12 * 0.62) and could never reach the 0.72
+  // bar. Printings that share the name tie each other, so the lead check
+  // keeps genuinely ambiguous names ("Pikachu 025", "Shining Mew" with
+  // its English and Japanese printings) asking for a pick.
+  const display = cardDisplayTokens(winner);
+  const exactName =
+    display.length > 0 && display.length === nameTokens.length && nameTokens.every((token) => display.includes(token));
+  const status = locked || (exactName && lead >= 0.075) || (best.score >= 0.72 && lead >= 0.075) ? "matched" : "ambiguous";
   const closeTokens = nameTokens.filter((token) =>
     ranked.some((entry) => {
       const weight = tokenWeight(catalog.cards[entry.index] as CatalogCard, token);

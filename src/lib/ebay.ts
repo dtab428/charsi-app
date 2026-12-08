@@ -63,7 +63,13 @@ function searchQuery(card: PublicCard, scope: ListingScope): string {
   // relax; the client matchers still enforce the exact number, printing
   // and grade.
   const number = nintendoPromo ? digits.padStart(3, "0") : /^\d+$/.test(digits) ? `#${digits}` : card.number;
-  const set = nintendoPromo ? "" : setTerm(card.setName);
+  // A Japanese set name is not a term eBay sellers use — strip it the same
+  // way as the name, so a Japanese card searches on its English alias plus
+  // number instead of coming back empty. English set names are ASCII, so
+  // this is a no-op for them.
+  const set = nintendoPromo
+    ? ""
+    : setTerm(card.setName).normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
   const grade = scope.grade && scope.grade !== "raw" ? `${scope.grade.company} ${scope.grade.grade}` : scope.grade === "raw" ? "-PSA -BGS -CGC -SGC -TAG -graded" : "";
   return ["Pokemon", name, set, number, finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
     .filter(Boolean)

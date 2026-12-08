@@ -29,6 +29,7 @@ function dragonite(): PublicCard {
     expanded: "",
     releaseDate: "1999-10-10",
     symbol: "",
+    language: "en",
   };
 }
 

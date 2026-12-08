@@ -16,6 +16,12 @@ export type CatalogCard = {
   attacks: string[];
   standard: string;
   expanded: string;
+  /** "en" for the PokemonTCG dataset, "ja" for the TCGdex Japanese dataset. Absent means "en". */
+  lang?: "en" | "ja";
+  /** English display name for a Japanese card (curated alias or species-derived). Absent means the name is already English. */
+  alias?: string;
+  /** Extra Latin search tokens for a Japanese card (romaji, species name, nicknames). Japanese cards only. */
+  search?: string[];
 };
 
 export type CatalogSet = {
@@ -27,6 +33,10 @@ export type CatalogSet = {
   total: number;
   released: string;
   symbol: string;
+  /** "en" for the PokemonTCG dataset, "ja" for the TCGdex Japanese dataset. Absent means "en". */
+  lang?: "en" | "ja";
+  /** English set name for a Japanese set (curated). Absent means the name is already English. */
+  alias?: string;
 };
 
 export type PublicCard = {
@@ -53,6 +63,12 @@ export type PublicCard = {
   expanded: string;
   releaseDate: string;
   symbol: string;
+  /** "en" for the PokemonTCG dataset, "ja" for the TCGdex Japanese dataset. */
+  language: "en" | "ja";
+  /** Name in the card's own language, when the display name is an English alias. */
+  nativeName?: string;
+  /** Set name in the set's own language, when the display set name is an English alias. */
+  nativeSetName?: string;
 };
 
 export type ResolveStatus = "matched" | "ambiguous" | "unmatched";

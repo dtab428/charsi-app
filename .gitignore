@@ -43,3 +43,10 @@ next-env.d.ts
 
 # local sessions and collections
 .data/
+
+# Japanese catalog build inputs: raw TCGdex API responses (55 MB, 13k
+# files). Not pushed — rebuilds re-fetch them with the resume-friendly
+# scripts/fetch-tcgdex-ja-details.py. The built catalog
+# data/catalog/pokemon-ja.json IS committed.
+/data/catalog/tcgdex-ja/
+scripts/__pycache__/

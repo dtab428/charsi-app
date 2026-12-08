@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getCatalog } from "./catalog";
+import { getCatalog, toPublic } from "./catalog";
 import { parseList } from "./parse";
 import { resolveText } from "./resolve";
 
@@ -188,4 +188,63 @@ test("Tag Team is not a grader and 9.5 stays a grade", () => {
   assert.equal(team.grading, null);
   const half = parseList("BGS 9.5 Charizard base set 4")[0];
   assert.deepEqual(half?.grading, { company: "BGS", grade: "9.5" });
+});
+
+test("finds Karen's Umbreon by its English name (Japanese catalog)", () => {
+  const item = one("karen's umbreon");
+  assert.equal(item.card?.id, "ja-VS1-091");
+  assert.equal(item.card?.name, "Karen's Umbreon");
+  assert.equal(item.status, "matched");
+});
+
+test("finds Karen's Umbreon with its VS number", () => {
+  const item = one("karen's umbreon 91");
+  assert.equal(item.card?.id, "ja-VS1-091");
+  assert.equal(item.status, "matched");
+});
+
+test("finds the CoroCoro Mew by its English name (curated Japanese card)", () => {
+  const item = one("corocoro mew");
+  assert.equal(item.card?.id, "ja-corocoro-151");
+  assert.equal(item.card?.name, "CoroCoro Mew");
+  assert.equal(item.status, "matched");
+});
+
+test("finds Falkner's Pidgeot through the trainer map (Japanese catalog)", () => {
+  const item = one("falkner's pidgeot");
+  assert.equal(item.card?.id, "ja-VS1-001");
+  assert.equal(item.status, "matched");
+});
+
+test("finds a Japanese Mew by species, set id, and number", () => {
+  const item = one("mew s12a 52");
+  assert.equal(item.card?.id, "ja-S12a-052");
+  assert.equal(item.status, "matched");
+});
+
+test("finds Shining Mew through its adjective alias (Japanese catalog)", () => {
+  // Bare "shining mew" correctly lands on the English Shining Legends
+  // print (sm35-40) — the exact name match — with the Japanese print
+  // offered as an alternative. The number disambiguates to the Japanese
+  // card (SM3p 041 vs the English 40).
+  const plain = one("shining mew");
+  assert.equal(plain.card?.id, "sm35-40");
+  assert.ok(plain.alternatives.some((card) => card.id === "ja-SM3p-041"));
+  const numbered = one("shining mew 041");
+  assert.equal(numbered.card?.id, "ja-SM3p-041");
+  assert.equal(numbered.status, "matched");
+});
+
+test("a Japanese card exposes its English display name and native name", () => {
+  const catalogEntry = catalog.cards.find((entry) => entry.id === "ja-VS1-091");
+  assert.ok(catalogEntry);
+  const card = toPublic(catalog, catalogEntry);
+  assert.equal(card.name, "Karen's Umbreon");
+  assert.equal(card.language, "ja");
+  assert.equal(card.nativeName, "カレンのウンブレオン");
+  // TCGdex has no image for the VS set yet, so the card page shows the name tile.
+  assert.equal(card.small, "");
+  const mew = catalog.cards.find((entry) => entry.id === "ja-S12a-052");
+  assert.ok(mew);
+  assert.equal(toPublic(catalog, mew).small, "https://assets.tcgdex.net/ja/S/S12a/052/low.png");
 });
