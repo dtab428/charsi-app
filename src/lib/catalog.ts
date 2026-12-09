@@ -77,7 +77,18 @@ export function cardDisplayTokens(card: CatalogCard): string[] {
 export function getCatalog(): IndexedCatalog {
   if (globalCache.__charsiCatalog) return globalCache.__charsiCatalog;
   const dir = path.join(process.cwd(), "data/catalog");
-  const files = [readCatalogFile(path.join(dir, "pokemon.json")), readCatalogFile(path.join(dir, "pokemon-ja.json"))].filter(
+  // The Japanese catalog ships sharded (pokemon-ja-01.json, -02.json, ...)
+  // because the single 5 MB file exceeds the snapshot push gateway's
+  // request-body limit. Read the chunks when they exist; otherwise fall
+  // back to the single file for local builds that have not been sharded
+  // yet. Never read both — that would double-count every Japanese card.
+  const chunkNames = fs
+    .readdirSync(dir)
+    .filter((name) => /^pokemon-ja-\d+\.json$/.test(name))
+    .sort();
+  const jaFiles =
+    chunkNames.length > 0 ? chunkNames : fs.existsSync(path.join(dir, "pokemon-ja.json")) ? ["pokemon-ja.json"] : [];
+  const files = [readCatalogFile(path.join(dir, "pokemon.json")), ...jaFiles.map((name) => readCatalogFile(path.join(dir, name)))].filter(
     (file): file is CatalogFile => file !== null,
   );
   if (files.length === 0) throw new Error("No catalog file found under data/catalog");
