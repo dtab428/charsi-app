@@ -64,10 +64,19 @@ export function CardPicture({
 }) {
   const [attempt, setAttempt] = useState<{ for: string; step: number }>({ for: src, step: 0 });
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  // The URL that failed last. When the whole chain is exhausted, render the
+  // name tile instead of pulsing forever on a dead image (a Limitless
+  // fallback URL for a set whose numbering differs, a revoked hotlink).
+  const [errored, setErrored] = useState<{ for: string; step: number } | null>(null);
+  const chain = [src, `/api/image?src=${encodeURIComponent(src)}`, ...(backup ? [backup, `/api/image?src=${encodeURIComponent(backup)}`] : [])].filter((entry) => entry.startsWith("https://") || entry.startsWith("/api/image") || entry === src);
+  const step = attempt.for === src ? attempt.step : 0;
+  const current = chain[Math.min(step, chain.length - 1)] ?? src;
+  const loaded = loadedFor === current;
+  const exhausted = errored?.for === src && errored.step >= chain.length - 1;
   // Japanese cards only have a TCGdex image when one was contributed —
   // about a third of them do. With no image at all, render a name tile
   // instead of an <Image> with an empty src (which throws).
-  if (!src.trim()) {
+  if (!src.trim() || exhausted) {
     return (
       <span className="relative block">
         <span
@@ -80,10 +89,6 @@ export function CardPicture({
       </span>
     );
   }
-  const chain = [src, `/api/image?src=${encodeURIComponent(src)}`, ...(backup ? [backup, `/api/image?src=${encodeURIComponent(backup)}`] : [])].filter((entry) => entry.startsWith("https://") || entry.startsWith("/api/image") || entry === src);
-  const step = attempt.for === src ? attempt.step : 0;
-  const current = chain[Math.min(step, chain.length - 1)] ?? src;
-  const loaded = loadedFor === current;
 
   return (
     <span className="relative block">
@@ -100,6 +105,7 @@ export function CardPicture({
         onLoad={() => setLoadedFor(current)}
         onError={() => {
           if (step + 1 < chain.length) setAttempt({ for: src, step: step + 1 });
+          else setErrored({ for: src, step });
         }}
       />
       <Mark finish={finish} stamp={stamp} badge={badge} />

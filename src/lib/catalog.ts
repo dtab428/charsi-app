@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogCard, CatalogSet, PublicCard } from "./types";
+import { limitlessJaImageUrl } from "./ja-images";
 import { normalize } from "./parse";
 
 type Alias = { phrase: string; words: string[]; sets: string[] };
@@ -141,6 +142,13 @@ export function toPublic(catalog: IndexedCatalog, card: CatalogCard): PublicCard
   const language = card.lang ?? "en";
   const name = card.alias ?? card.name;
   const setName = set?.alias ?? set?.name ?? card.set;
+  // Japanese cards TCGdex has no art for get a best-effort Limitless scan
+  // URL (see ja-images.ts). A URL that 404s degrades to the name tile in
+  // CardPicture; a card with a TCGdex image keeps it.
+  const fallback =
+    card.lang === "ja" && !card.small
+      ? limitlessJaImageUrl({ setCode: set?.code ?? "", number: card.num, releaseDate: set?.released ?? "" })
+      : null;
   return {
     id: card.id,
     name,
@@ -158,8 +166,8 @@ export function toPublic(catalog: IndexedCatalog, card: CatalogCard): PublicCard
     artist: card.artist,
     dex: card.dex,
     regulation: card.reg,
-    small: card.small,
-    large: card.large || card.small,
+    small: card.small || fallback || "",
+    large: card.large || card.small || fallback || "",
     attacks: card.attacks,
     standard: card.standard,
     expanded: card.expanded,

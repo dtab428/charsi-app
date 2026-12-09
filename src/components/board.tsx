@@ -249,7 +249,7 @@ function CardDesk({
               <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
                 {outside.map((alt) => (
                   <Pressable key={alt.id} onClick={() => onChoose(item.key, alt)} className="w-28 shrink-0 rounded-sm text-left">
-                    <CardPicture src={alt.small} alt="" finish={null} width={56} height={78} className="rounded-sm bg-[#2a241e]" />
+                    <CardPicture src={alt.small} alt={alt.name} finish={null} width={56} height={78} className="rounded-sm bg-[#2a241e]" />
                     <span className="mt-1 block text-[10px] leading-tight text-[#b3a694]">
                       {alt.setName}
                       <br />

@@ -34,6 +34,13 @@ names to their Japanese pronunciation (ウンブレオン -> "unburion", not
 covers trainer names and other Latin-less words. Trainer cards with no
 dex number and no curated alias keep their Japanese display name.
 
+Hand-verified scan URLs for cards TCGdex has no art for live in the
+"images" map in ja-aliases.json (card id -> URL, e.g. a Bulbapedia
+archive link) and are applied over the empty TCGdex fields below, so a
+rebuild keeps them. The Japanese cards that stay imageless get a
+best-effort Limitless scan URL at load time instead (see
+src/lib/ja-images.ts) — that is runtime, not catalog data.
+
 Japanese card ids are namespaced "ja-<tcgdex id>" (e.g. ja-VS1-091) and
 set ids "ja-<tcgdex set>" because four set ids (neo1-neo4) collide with
 the English catalog's ids.
@@ -228,6 +235,7 @@ def main() -> None:
     set_aliases = curated.get("sets", {})
     trainers = curated.get("trainers", {})
     adjectives = curated.get("adjectives", {})
+    image_overrides = curated.get("images", {})
 
     sets_list = json.loads((JA_DIR / "sets.json").read_text())
     cards_list = json.loads((JA_DIR / "cards.json").read_text())
@@ -307,6 +315,13 @@ def main() -> None:
             small = ""
             large = ""
             stats["without_image"] += 1
+        # Hand-verified scan (Bulbapedia archive etc.) for a card TCGdex
+        # has no art for. Applied over the empty fields, never over a
+        # TCGdex image.
+        override = image_overrides.get(f"ja-{tid}")
+        if override and not image:
+            small = large = override
+            stats["with_curated_image"] += 1
         if detail:
             stats["with_detail"] += 1
         else:
@@ -410,6 +425,9 @@ def main() -> None:
                 add_alias(phrase, curated_set["id"])
     for curated_card in curated.get("curatedCards", []):
         row = {k: v for k, v in curated_card.items() if k != "note"}
+        override = image_overrides.get(row.get("id", ""))
+        if override and not row.get("small"):
+            row["small"] = row["large"] = override
         cards.append(row)
         stats["curated_cards"] += 1
 
