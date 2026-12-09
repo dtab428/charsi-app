@@ -8,6 +8,19 @@ const RESERVED_CODES = new Set(["ex", "hp", "v"]);
 const NOISE = new Set(["pokemon", "card", "cards", "the", "a", "of", "and"]);
 const STAGES = new Set(["ex", "gx", "v", "vmax", "vstar", "break", "mega"]);
 
+// Dan's stated preference (Dec 8 2026): when he says "corocoro mew" he
+// means the 2001 Shining Mew (CoroCoro Comic May bonus card), not the
+// 1997 glossy Mew. The 1997 Mew's display name is an exact match for the
+// query, so the scorer would otherwise always pick it; this override
+// encodes the preference explicitly instead of distorting display names.
+// Keys are the query's tokens sorted, so word order doesn't matter
+// ("mew corocoro" means the same as "corocoro mew").
+const PREFERRED_CARD: Record<string, string> = {
+  "corocoro mew": "ja-corocoro-shining-151",
+  "151 corocoro mew": "ja-corocoro-shining-151",
+  "corocoro mew shining": "ja-corocoro-shining-151",
+};
+
 type Scored = { index: number; score: number; corrections: string[] };
 
 function levenshtein(a: string, b: string, max: number): number {
@@ -300,14 +313,43 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
     }))
     .sort((a, b) => b.score - a.score);
 
-  const best = ranked[0];
-  const second = ranked[1];
+  let best = ranked[0];
+  let second = ranked[1];
   if (!best || best.score < 0.4) {
     const alternatives = ranked
       .filter((entry) => entry.score >= 0.34)
       .slice(0, 4)
       .map((entry) => toPublic(catalog, catalog.cards[entry.index] as CatalogCard));
     return { ...base, status: "unmatched", confidence: best?.score ?? 0, card: null, alternatives };
+  }
+
+  // A curated preference (see PREFERRED_CARD) promotes one card to the
+  // winner when it genuinely matches the query. It runs after the 0.4
+  // floor above, so the floor judges the natural best, not the promoted
+  // card. The gate is token coverage, not score: the string-similarity
+  // ratio punishes word order ("mew corocoro" vs "shining mew" scores
+  // 0.397), while the card still carries every query token. The promoted
+  // card keeps its own score; only its position and the
+  // matched/ambiguous call change.
+  let preferred = false;
+  const preferredId = PREFERRED_CARD[normalize(line.raw).split(" ").sort().join(" ")];
+  if (preferredId) {
+    const preferredPos = ranked.findIndex((entry) => catalog.cards[entry.index]?.id === preferredId);
+    const preferredCard = preferredPos >= 0 ? (catalog.cards[ranked[preferredPos]?.index as number] as CatalogCard) : null;
+    const coversQuery =
+      preferredCard !== null && nameTokens.every((token) => tokenWeight(preferredCard, token) >= 0.86);
+    if (preferredPos === 0) {
+      // Already the winner; the preference still settles the call below.
+      preferred = true;
+    } else if (preferredPos > 0 && coversQuery) {
+      const [entry] = ranked.splice(preferredPos, 1);
+      if (entry) {
+        ranked.unshift(entry);
+        preferred = true;
+      }
+    }
+    best = ranked[0] as Scored;
+    second = ranked[1];
   }
 
   const winner = catalog.cards[best.index] as CatalogCard;
@@ -326,7 +368,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   const display = cardDisplayTokens(winner);
   const exactName =
     display.length > 0 && display.length === nameTokens.length && nameTokens.every((token) => display.includes(token));
-  const status = locked || (exactName && lead >= 0.075) || (best.score >= 0.72 && lead >= 0.075) ? "matched" : "ambiguous";
+  const status = preferred || locked || (exactName && lead >= 0.075) || (best.score >= 0.72 && lead >= 0.075) ? "matched" : "ambiguous";
   const closeTokens = nameTokens.filter((token) =>
     ranked.some((entry) => {
       const weight = tokenWeight(catalog.cards[entry.index] as CatalogCard, token);

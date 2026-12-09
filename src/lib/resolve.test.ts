@@ -203,11 +203,27 @@ test("finds Karen's Umbreon with its VS number", () => {
   assert.equal(item.status, "matched");
 });
 
-test("finds the CoroCoro Mew by its English name (curated Japanese card)", () => {
+test("finds the CoroCoro Shining Mew by its English name (curated Japanese card)", () => {
+  // Dan's "CoroCoro Mew" is the 2001 Shining Mew (CoroCoro Comic May
+  // bonus card), not the 1997 glossy Mew — see PREFERRED_CARD in
+  // resolve.ts. The 1997 Mew stays an alternative.
   const item = one("corocoro mew");
+  assert.equal(item.card?.id, "ja-corocoro-shining-151");
+  assert.equal(item.card?.name, "Shining Mew");
+  assert.equal(item.status, "matched");
+  assert.ok(item.alternatives.some((card) => card.id === "ja-corocoro-151"));
+  const named = one("shining mew corocoro");
+  assert.equal(named.card?.id, "ja-corocoro-shining-151");
+  assert.equal(named.status, "matched");
+  const reversed = one("mew corocoro");
+  assert.equal(reversed.card?.id, "ja-corocoro-shining-151");
+  assert.equal(reversed.status, "matched");
+});
+
+test("finds the 1997 glossy CoroCoro Mew by its nickname", () => {
+  const item = one("glossy mew");
   assert.equal(item.card?.id, "ja-corocoro-151");
   assert.equal(item.card?.name, "CoroCoro Mew");
-  assert.equal(item.status, "matched");
 });
 
 test("finds Falkner's Pidgeot through the trainer map (Japanese catalog)", () => {
@@ -246,6 +262,9 @@ test("a Japanese card exposes its English display name and native name", () => {
   // Bulbapedia scan for this card instead (see the "images" map in
   // ja-aliases.json).
   assert.equal(card.small, "https://archives.bulbagarden.net/media/upload/c/c9/KarenUmbreonVS91.jpg");
+  const shiningMew = catalog.cards.find((entry) => entry.id === "ja-corocoro-shining-151");
+  assert.ok(shiningMew);
+  assert.equal(toPublic(catalog, shiningMew).small, "https://archives.bulbagarden.net/media/upload/f/fe/ShiningMewCoroCoroPromo.jpg");
   const mew = catalog.cards.find((entry) => entry.id === "ja-S12a-052");
   assert.ok(mew);
   assert.equal(toPublic(catalog, mew).small, "https://assets.tcgdex.net/ja/S/S12a/052/low.png");
