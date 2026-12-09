@@ -22,6 +22,8 @@ export type CatalogCard = {
   alias?: string;
   /** Extra Latin search tokens for a Japanese card (romaji, species name, nicknames). Japanese cards only. */
   search?: string[];
+  /** Per-card release date (YYYY-MM-DD) when it differs from the set's — e.g. a hand-curated promo whose set spans years. Absent means the set's date. */
+  released?: string;
 };
 
 export type CatalogSet = {

@@ -171,7 +171,7 @@ export function toPublic(catalog: IndexedCatalog, card: CatalogCard): PublicCard
     attacks: card.attacks,
     standard: card.standard,
     expanded: card.expanded,
-    releaseDate: set?.released ?? "",
+    releaseDate: card.released ?? set?.released ?? "",
     symbol: set?.symbol ?? "",
     language,
     nativeName: card.alias ? card.name : undefined,

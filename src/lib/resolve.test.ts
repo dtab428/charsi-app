@@ -259,12 +259,12 @@ test("a Japanese card exposes its English display name and native name", () => {
   assert.equal(card.language, "ja");
   assert.equal(card.nativeName, "カレンのウンブレオン");
   // TCGdex has no image for the VS set; the catalog carries a hand-verified
-  // Bulbapedia scan for this card instead (see the "images" map in
-  // ja-aliases.json).
-  assert.equal(card.small, "https://archives.bulbagarden.net/media/upload/c/c9/KarenUmbreonVS91.jpg");
+  // scan for this card instead, self-hosted under public/images/ja/ (see
+  // the "images" map in ja-aliases.json).
+  assert.equal(card.small, "/images/ja/karens-umbreon-vs91.jpg");
   const shiningMew = catalog.cards.find((entry) => entry.id === "ja-corocoro-shining-151");
   assert.ok(shiningMew);
-  assert.equal(toPublic(catalog, shiningMew).small, "https://archives.bulbagarden.net/media/upload/f/fe/ShiningMewCoroCoroPromo.jpg");
+  assert.equal(toPublic(catalog, shiningMew).small, "/images/ja/shining-mew-corocoro.jpg");
   const mew = catalog.cards.find((entry) => entry.id === "ja-S12a-052");
   assert.ok(mew);
   assert.equal(toPublic(catalog, mew).small, "https://assets.tcgdex.net/ja/S/S12a/052/low.png");

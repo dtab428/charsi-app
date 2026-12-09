@@ -100,3 +100,25 @@ test("toPublic keeps a TCGdex image when one exists", () => {
   assert.equal(pub.small, "https://assets.tcgdex.net/ja/S9/001/low.png");
   assert.equal(pub.large, "https://assets.tcgdex.net/ja/S9/001/high.png");
 });
+
+test("toPublic prefers a per-card release date over the set's", () => {
+  // The CoroCoro set spans 1997 (glossy Mew) to 2001 (Shining Mew); the
+  // Shining Mew row carries its own 2001-04-15 date.
+  const pub = toPublic(
+    catalog,
+    card({ id: "ja-corocoro-shining-151", set: "ja-VS1", num: "151", lang: "ja", released: "2001-04-15" }),
+  );
+  assert.equal(pub.releaseDate, "2001-04-15");
+  const plain = toPublic(catalog, card({ id: "ja-VS1-091", set: "ja-VS1", num: "091", lang: "ja" }));
+  assert.equal(plain.releaseDate, "2001-07-19");
+});
+
+test("toPublic keeps a self-hosted relative image path as-is", () => {
+  // Scans self-hosted under public/images/ja/ (no Bulbapedia hotlink).
+  const pub = toPublic(
+    catalog,
+    card({ id: "ja-corocoro-shining-151", set: "ja-VS1", num: "151", lang: "ja", small: "/images/ja/shining-mew-corocoro.jpg", large: "/images/ja/shining-mew-corocoro.jpg" }),
+  );
+  assert.equal(pub.small, "/images/ja/shining-mew-corocoro.jpg");
+  assert.equal(pub.large, "/images/ja/shining-mew-corocoro.jpg");
+});
