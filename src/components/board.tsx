@@ -195,7 +195,7 @@ function CardDesk({
   const buyNow = shown ? lanes?.buyNow ?? emptyLane(shown, "bin") : null;
 
   return (
-    <li className="rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
+    <li id={`desk-card-${item.key}`} className="scroll-mt-24 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
       <div className="flex gap-3 sm:gap-5">
         <div inert={hold} className={`${dim} ${columns === 2 ? "w-24 shrink-0 self-start sm:w-32" : "w-24 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (

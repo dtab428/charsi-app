@@ -1,6 +1,6 @@
 import type { IndexedCatalog } from "./catalog";
 import { cardDisplayTokens, catalogSearchTokens, toPublic } from "./catalog";
-import { normalize, numbersEqual, parseList, type ParsedLine } from "./parse";
+import { normalize, numbersEqual, parseList, type LineFinish, type ParsedLine } from "./parse";
 import type { CatalogCard, ResolveItem } from "./types";
 
 const MAX_LINES = 80;
@@ -19,6 +19,12 @@ const PREFERRED_CARD: Record<string, string> = {
   "corocoro mew": "ja-corocoro-shining-151",
   "151 corocoro mew": "ja-corocoro-shining-151",
   "corocoro mew shining": "ja-corocoro-shining-151",
+  // Dan writes it two words ("coro coro mew", as on the desk) as often as
+  // one — normalize() keeps the two words apart, so the one-word keys
+  // above never matched it and the 1997 Mew won instead.
+  "coro coro mew": "ja-corocoro-shining-151",
+  "151 coro coro mew": "ja-corocoro-shining-151",
+  "coro coro mew shining": "ja-corocoro-shining-151",
 };
 
 type Scored = { index: number; score: number; corrections: string[] };
@@ -60,6 +66,11 @@ function nearWeight(token: string, printed: string): number {
   const max = Math.max(printed.length, token.length) >= 8 ? 2 : 1;
   if (Math.abs(printed.length - token.length) > max) return 0;
   const distance = levenshtein(token, printed, max);
+  // levenshtein returns max + 1 when the true distance exceeds the cap,
+  // which is not a real distance — without this check a distance-5 pair
+  // like "espeon"/"flareon" (max 1, capped return 2) earned 0.6 typo
+  // credit and let every gold-star card crowd "gold star espeon".
+  if (distance > max) return 0;
   if (distance === 0) return 1;
   if (distance === 1) return 0.86;
   if (distance === 2) return 0.6;
@@ -116,7 +127,20 @@ function findSet(catalog: IndexedCatalog, tokens: string[], number: string | nul
           const buckets = words.map((word) => catalog.tokenIndex.get(word) ?? []);
           const smallest = buckets.reduce((a, b) => (a.length <= b.length ? a : b));
           const joint = smallest.some((index) => buckets.every((bucket) => bucket === smallest || bucket.includes(index)));
-          if (joint) continue;
+          if (joint) {
+            // A number overrules the joint-name guard: "rayquaza deoxys
+            // 22" names the Deoxys set's #22 even though "rayquaza" +
+            // "deoxys" also jointly name the Rayquaza & Deoxys Legend
+            // cards, which carry neither that number nor the remaining
+            // name. Only let the guard stand when the number doesn't pick
+            // a card in this set whose name covers the remaining words.
+            const numbered =
+              number != null
+                ? alias.sets.flatMap((setId) => catalog.setIndex.get(setId) ?? []).filter((index) => numbersEqual(number, catalog.cards[index]?.num ?? ""))
+                : [];
+            const covers = numbered.some((index) => names.every((token) => tokenWeight(catalog.cards[index] as CatalogCard, token) >= 0.86));
+            if (!covers) continue;
+          }
         }
       }
       const hit = { setIds: alias.sets, consumed, words: alias.words.length, names: names.length };
@@ -161,7 +185,7 @@ function tokenWeight(card: CatalogCard, token: string): number {
   return Math.max(0, ...tokens.map((printed) => nearWeight(token, printed)));
 }
 
-function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], number: string | null, modifiers: string[]): number {
+function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], number: string | null, modifiers: string[], finish: LineFinish | null): number {
   const tokens = cardTokens(card);
   let nameScore = 0.42;
   if (nameTokens.length > 0) {
@@ -191,6 +215,16 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
   let score = nameScore * 0.62;
   if (setIds.length > 0) score += setIds.includes(card.set) ? 0.23 : -0.3;
   if (number) score += numbersEqual(number, card.num) ? 0.32 : -0.38;
+  // The finish only breaks near-ties between printings of the same card:
+  // "dragonite expedition holo" names #9 (Rare Holo) and #43 (Rare)
+  // identically on name and set, so without it the two tie and the call
+  // stays ambiguous. The bonus is small on purpose — it never overrules
+  // name, set, or number evidence. Only "holo" is scored: no card in
+  // the catalog carries "reverse" in its rarity, so a reverse branch
+  // could only ever penalise every candidate equally and push good
+  // matches (like a stamped TRR ask) below the 0.72 bar. Reverse-holo
+  // printings are separated by the desk's variant/stamp logic instead.
+  if (finish === "holo") score += /holo/i.test(card.rarity) && !/reverse/i.test(card.rarity) ? 0.06 : -0.06;
 
   for (const stage of nameTokens) {
     if (!STAGES.has(stage)) continue;
@@ -308,7 +342,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   const ranked: Scored[] = collect(catalog, nameTokens, located.setIds, number)
     .map((index) => ({
       index,
-      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, number, line.modifiers),
+      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, number, line.modifiers, line.finish),
       corrections: [],
     }))
     .sort((a, b) => b.score - a.score);
@@ -367,7 +401,14 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   // its English and Japanese printings) asking for a pick.
   const display = cardDisplayTokens(winner);
   const exactName =
-    display.length > 0 && display.length === nameTokens.length && nameTokens.every((token) => display.includes(token));
+    (display.length > 0 && display.length === nameTokens.length && nameTokens.every((token) => display.includes(token))) ||
+    // A gold-star card's display name is "Espeon ★", so "gold star espeon"
+    // never matches it token-for-token — but it does match the card's
+    // search tokens exactly, and the display name sits inside the query,
+    // so the user did type this card's name in full.
+    (cardTokens(winner).length === nameTokens.length &&
+      nameTokens.every((token) => cardTokens(winner).includes(token)) &&
+      display.every((token) => nameTokens.includes(token)));
   const status = preferred || locked || (exactName && lead >= 0.075) || (best.score >= 0.72 && lead >= 0.075) ? "matched" : "ambiguous";
   const closeTokens = nameTokens.filter((token) =>
     ranked.some((entry) => {

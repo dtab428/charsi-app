@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ebaySearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
+import { allowedImageUrl, ebaySearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
 import type { PublicCard } from "./types";
 
 const umbreon = {
@@ -76,4 +76,21 @@ test("a graded eBay search uses Graded, Grade, and Professional Grader", () => {
   assert.equal(keywords.includes("PSA"), false);
   assert.equal(keywords.includes("Umbreon"), true);
   assert.equal(keywords.includes("BW93/101"), true);
+});
+
+// December 15, 2026 — the Downloaded sheet left Karen's Umbreon and
+// CoroCoro Mew blank because the image proxy rejected their pictures:
+// self-hosted scans are relative /images/ja/... paths and the 1997 Mew
+// is hosted on serebii.net, neither of which the allow-list knew.
+test("allows self-hosted catalog scans and Serebii, rejects the rest", () => {
+  assert.equal(allowedImageUrl("/images/ja/karens-umbreon-vs91.jpg"), true);
+  assert.equal(allowedImageUrl("/images/ja/shining-mew-corocoro.jpg"), true);
+  assert.equal(allowedImageUrl("https://www.serebii.net/card/miscellaneouspromos1997/1.jpg"), true);
+  assert.equal(allowedImageUrl("https://images.pokemontcg.io/ex7/15.png"), true);
+  assert.equal(allowedImageUrl("/images/../.env"), false);
+  assert.equal(allowedImageUrl("/images/ja/x.jpg?secret=1"), false);
+  assert.equal(allowedImageUrl("//evil.example.com/images/ja/x.jpg"), false);
+  assert.equal(allowedImageUrl("https://evil.example.com/images/ja/x.jpg"), false);
+  assert.equal(allowedImageUrl("http://images.pokemontcg.io/ex7/15.png"), false);
+  assert.equal(allowedImageUrl("/other/x.jpg"), false);
 });

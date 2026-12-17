@@ -15,8 +15,12 @@ export async function GET(request: Request) {
   }
 
   let upstream: Response;
+  // A relative src is one of our own self-hosted scans (see
+  // allowedImageUrl): resolve it against this request so fetch hits our
+  // own origin instead of treating "/images/..." as a bare path.
+  const target = src.startsWith("/") ? new URL(src, request.url).toString() : src;
   try {
-    upstream = await fetch(src, {
+    upstream = await fetch(target, {
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
       headers: { accept: "image/avif,image/webp,image/png,image/jpeg,*/*" },
