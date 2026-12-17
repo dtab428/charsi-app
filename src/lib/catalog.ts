@@ -55,7 +55,12 @@ function readCatalogFile(file: string): CatalogFile | null {
 export function catalogSearchTokens(card: CatalogCard): string[] {
   const tokens: string[] = [];
   for (const text of [card.name, card.alias ?? "", ...(card.search ?? [])]) {
-    for (const token of normalize(text).split(" ").filter(Boolean)) {
+    // Catalog names carry the ★ glyph for gold-star cards ("Espeon ★"),
+    // and normalize() strips it, so "gold" and "star" never became search
+    // tokens and "gold star espeon" matched nothing. Expand the glyphs
+    // the same way searchCardName does for eBay phrases.
+    const expanded = text.replace(/★/g, " gold star ").replace(/☆/g, " star ");
+    for (const token of normalize(expanded).split(" ").filter(Boolean)) {
       if (!tokens.includes(token)) tokens.push(token);
     }
   }

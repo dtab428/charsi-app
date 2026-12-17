@@ -27,6 +27,48 @@ test("finds Dark Dragonite from a short stamped ask", () => {
   assert.ok(item.notes.some((note) => note.toLowerCase().includes("stamp")));
 });
 
+// December 15, 2026 — Dan's desk-list regressions. "gold star espeon"
+// returned nothing because normalize() stripped ★ and no gold-star
+// token existed; the exact-card asks stayed ambiguous because the
+// finish was never scored, a number couldn't overrule the joint-name
+// set guard, and "coro coro mew" missed the preferred-card keys.
+test("matches Gold Star Espeon by its written-out name", () => {
+  const item = one("gold star espeon");
+  assert.equal(item.card?.id, "pop5-16");
+  assert.equal(item.status, "matched");
+});
+
+test("matches Gold Star Flareon without Espeon crowding it", () => {
+  const item = one("gold star flareon");
+  assert.equal(item.card?.id, "ex16-100");
+  assert.equal(item.status, "matched");
+});
+
+test("matches the exact Rayquaza Deoxys reverse-holo #22", () => {
+  const item = one("rayquaza deoxys reverse 22");
+  assert.equal(item.card?.id, "ex8-22");
+  assert.equal(item.status, "matched");
+});
+
+test("matches the holo Dragonite Expedition #9 over the non-holo #43", () => {
+  const item = one("dragonite expedition holo");
+  assert.equal(item.card?.id, "ecard1-9");
+  assert.equal(item.status, "matched");
+});
+
+test("reads coro coro mew as the Shining Mew", () => {
+  const item = one("coro coro mew");
+  assert.equal(item.card?.id, "ja-corocoro-shining-151");
+  assert.equal(item.status, "matched");
+});
+
+test("leaves espeon 16 ambiguous between the two #16 Espeons", () => {
+  const item = one("espeon 16");
+  assert.equal(item.card?.id, "ex2-16");
+  assert.equal(item.status, "ambiguous");
+  assert.ok(item.alternatives.some((alt) => alt.id === "pop5-16"));
+});
+
 test("corrects a charizard typo with set and number", () => {
   const item = one("charzard base set 4");
   assert.equal(item.card?.id, "base1-4", JSON.stringify(item.corrections));

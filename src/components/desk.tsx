@@ -587,6 +587,31 @@ export function Desk() {
                 </Button>
               </div>
             </div>
+            <nav aria-label="Cards on the desk" className="sticky top-0 z-20 -mx-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur">
+              <ul className="flex items-center gap-2">
+                {items.map((item) => {
+                  const card = item.card;
+                  if (!card) return null;
+                  return (
+                    <li key={item.key} className="shrink-0">
+                      <button
+                        type="button"
+                        title={`${card.name} · ${card.setName} ${card.number}`}
+                        aria-label={`Jump to ${card.name}`}
+                        onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                        className="block overflow-hidden rounded-lg border border-white/15 transition hover:border-white/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4]"
+                      >
+                        {card.small ? (
+                          <img src={card.small} alt="" width={36} height={50} loading="lazy" className="h-[50px] w-[36px] object-cover" />
+                        ) : (
+                          <span className="flex h-[50px] w-[36px] items-center justify-center bg-[#2a241d] px-1 text-center text-[9px] leading-tight text-[#b3a694]">{card.name}</span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <MarketFilters filters={filters} onChange={changeFilters} />
               <div className="hidden items-center gap-1.5 lg:flex" role="group" aria-label="Cards per row">

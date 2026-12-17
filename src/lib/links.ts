@@ -216,6 +216,14 @@ export function httpsHref(value: string | null | undefined, fallback: string): s
 }
 
 export function allowedImageUrl(value: string): boolean {
+  // Self-hosted catalog scans live under /images/ on our own origin
+  // (Karen's Umbreon, the Shining Mew). A relative path can only ever
+  // point back at this app, so it is safe by construction — but it must
+  // stay inside /images/ and never climb out of it.
+  if (value.startsWith("/images/")) {
+    if (value.includes("..") || value.includes("\\") || value.includes("?") || value.includes("#")) return false;
+    return true;
+  }
   let url: URL;
   try {
     url = new URL(value);
@@ -224,7 +232,17 @@ export function allowedImageUrl(value: string): boolean {
   }
   if (url.protocol !== "https:") return false;
   if (url.username || url.password) return false;
-  const images = new Set(["images.pokemontcg.io", "images.scrydex.com", "tcgplayer-cdn.tcgplayer.com", "assets.tcgdex.net", "card-images.fetchtcg.com"]);
+  // www.serebii.net hosts the 1997 CoroCoro Mew's catalog scan (and a
+  // handful of other promo scans) — without it that card's picture can
+  // never load in the sheet.
+  const images = new Set([
+    "images.pokemontcg.io",
+    "images.scrydex.com",
+    "tcgplayer-cdn.tcgplayer.com",
+    "assets.tcgdex.net",
+    "card-images.fetchtcg.com",
+    "www.serebii.net",
+  ]);
   if (!images.has(url.hostname)) return false;
   if (url.pathname.includes("..") || url.pathname.includes("\\")) return false;
   return true;
