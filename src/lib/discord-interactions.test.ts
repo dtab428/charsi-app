@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import {
   ASK_FAILED,
   ASK_MISSING_KEY,
@@ -10,16 +10,23 @@ import {
   buildCardEmbed,
   buildDisambiguationEmbeds,
   buildDisambiguationLabel,
+  buildLastsoldEmbeds,
   buildListingsEmbeds,
   buildNoMatchBody,
+  buildPriceEmbed,
   buildPsaAskBody,
   decodeDisambiguationId,
   describeListingTiming,
+  editOriginalBestEffort,
   encodeAskDisambiguationId,
   encodeDisambiguationId,
+  encodeLastsoldDisambiguationId,
+  encodePriceDisambiguationId,
   parseInteractionOptions,
+  runWithDeadline,
+  sendFollowupBestEffort,
 } from "./discord-interactions";
-import type { BotAskResult, BotCardDetail, BotListingsResult, CardSummary } from "./discord-commands";
+import type { BotAskResult, BotCardDetail, BotLastsoldResult, BotListingsResult, BotPriceResult, CardSummary } from "./discord-commands";
 import type { Print } from "./prints";
 import type { Listing } from "./types";
 
@@ -58,11 +65,20 @@ function listing(overrides: Partial<Listing> = {}): Listing {
 }
 
 describe("SLASH_COMMANDS", () => {
-  it("registers listings, card, and ask with the right options", () => {
+  it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask"],
+      ["listings", "card", "ask", "lastsold", "price"],
     );
+    const lastsold = SLASH_COMMANDS[3];
+    assert.equal(lastsold?.options.find((option) => option.name === "card")?.required, true);
+    assert.deepEqual(
+      lastsold?.options.find((option) => option.name === "grader")?.choices?.map((choice) => choice.value),
+      ["PSA", "BGS", "CGC"],
+    );
+    const price = SLASH_COMMANDS[4];
+    assert.equal(price?.options.find((option) => option.name === "card")?.required, true);
+    assert.equal(price?.options.find((option) => option.name === "grade")?.required, false);
     const listings = SLASH_COMMANDS[0];
     assert.equal(listings?.options.find((option) => option.name === "card")?.required, true);
     assert.deepEqual(
@@ -84,7 +100,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "" },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined },
     );
   });
 
@@ -94,11 +110,25 @@ describe("parseInteractionOptions", () => {
       grade: undefined,
       sort: undefined,
       question: "what's it worth?",
+      grader: undefined,
     });
   });
 
+  it("pulls the lastsold grader out of the option list", () => {
+    assert.deepEqual(
+      parseInteractionOptions({
+        options: [
+          { name: "card", value: "Karen's Umbreon" },
+          { name: "grade", value: "8" },
+          { name: "grader", value: "BGS" },
+        ],
+      }),
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS" },
+    );
+  });
+
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "" });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined });
   });
 });
 
@@ -416,6 +446,13 @@ describe("buildAskEmbed", () => {
     assert.match(embed.footer?.text ?? "", /AI answer/);
     assert.match(embed.footer?.text ?? "", /not a price guarantee/);
   });
+
+  it("marks a degraded answer as data, not AI", () => {
+    const embed = buildAskEmbed(askResult({ degraded: true, answer: "Karen's Umbreon — Pokémon VS #091." }), "https://charsi-app.vercel.app");
+    assert.equal(embed.description, "Karen's Umbreon — Pokémon VS #091.");
+    assert.match(embed.footer?.text ?? "", /The AI took too long/);
+    assert.doesNotMatch(embed.footer?.text ?? "", /AI answer/);
+  });
 });
 
 describe("buildAskBody", () => {
@@ -503,5 +540,323 @@ describe("buildPsaAskBody", () => {
   it("cert points at /cert and the PSA key", () => {
     assert.match(buildPsaAskBody("cert").content, /\/cert/);
     assert.match(buildPsaAskBody("cert").content, /PSA key/);
+  });
+});
+
+function lastsoldResult(overrides: Partial<Extract<BotLastsoldResult, { ok: true }>> = {}): Extract<BotLastsoldResult, { ok: true }> {
+  return {
+    ok: true,
+    card: summary(),
+    grade: { company: "PSA", grade: "8" },
+    grader: null,
+    finish: null,
+    sales: [
+      { priceCents: 160000, soldAt: "2026-12-20T10:00:00.000Z", title: "Karen's Umbreon PSA 8", url: "https://www.ebay.com/itm/1", source: "eBay", grade: { company: "PSA", grade: "8" } },
+      { priceCents: 150000, soldAt: "2026-12-18T10:00:00.000Z", title: "Karen's Umbreon PSA 8", url: "https://www.ebay.com/itm/2", source: "eBay", grade: { company: "PSA", grade: "8" } },
+    ],
+    medianCents: 152500,
+    saleCount: 6,
+    configured: true,
+    ...overrides,
+  };
+}
+
+function priceResult(overrides: Partial<Extract<BotPriceResult, { ok: true }>> = {}): Extract<BotPriceResult, { ok: true }> {
+  return {
+    ok: true,
+    card: summary(),
+    grade: { company: "PSA", grade: "8" },
+    finish: null,
+    estimate: { kind: "range", lowCents: 120500, highCents: 152500 },
+    lastsold: lastsoldResult(),
+    market: { configured: true, count: 4, min: 120.5, max: 140, searchUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon" },
+    ...overrides,
+  };
+}
+
+describe("lastsold and price disambiguation ids", () => {
+  it("round-trips a lastsold button with grade, grader, and finish", () => {
+    const id = encodeLastsoldDisambiguationId("np-39", { company: "PSA", grade: "8" }, "BGS", "reverse");
+    assert.deepEqual(decodeDisambiguationId(id), {
+      command: "lastsold",
+      cardId: "np-39",
+      grade: { company: "PSA", grade: "8" },
+      sort: "newest",
+      finish: "reverse",
+      grader: "BGS",
+    });
+  });
+
+  it("round-trips a lastsold button with no grade or grader", () => {
+    const id = encodeLastsoldDisambiguationId("np-39", null, null, null);
+    assert.deepEqual(decodeDisambiguationId(id), {
+      command: "lastsold",
+      cardId: "np-39",
+      grade: null,
+      sort: "newest",
+      finish: null,
+      grader: null,
+    });
+  });
+
+  it("round-trips a price button with a grade", () => {
+    const id = encodePriceDisambiguationId("np-39", { company: "PSA", grade: "8" }, null);
+    assert.deepEqual(decodeDisambiguationId(id), {
+      command: "price",
+      cardId: "np-39",
+      grade: { company: "PSA", grade: "8" },
+      sort: "newest",
+      finish: null,
+      grader: null,
+    });
+  });
+
+  it("rejects lastsold and price buttons with a bad grader or finish", () => {
+    assert.equal(decodeDisambiguationId("s:np-39:PSA8:X:-"), null);
+    assert.equal(decodeDisambiguationId("s:np-39:XX:-:-"), null);
+    assert.equal(decodeDisambiguationId("p:np-39:-:x"), null);
+  });
+});
+
+describe("buildLastsoldEmbeds", () => {
+  it("shows the newest sales with the stats median and the grade", () => {
+    const embeds = buildLastsoldEmbeds(lastsoldResult(), "https://charsi-app.vercel.app");
+    assert.equal(embeds.length, 1);
+    assert.match(embeds[0]?.description ?? "", /Median \$1,525 across 6 sales · PSA 8/);
+    assert.equal(embeds[0]?.fields?.length, 3);
+    assert.match(embeds[0]?.fields?.[0]?.name ?? "", /\$1,600 · Dec 20, 2026 · eBay/);
+    assert.match(embeds[0]?.fields?.[1]?.name ?? "", /\$1,500 · Dec 18, 2026 · eBay/);
+    assert.equal(embeds[0]?.footer?.text, "Sold data by SoldComps.io — past sales, not a guaranteed price.");
+  });
+
+  it("labels a grader-only lookup as any grade", () => {
+    const embeds = buildLastsoldEmbeds(lastsoldResult({ grade: null, grader: "BGS" }), "https://charsi-app.vercel.app");
+    assert.match(embeds[0]?.description ?? "", /BGS sales \(any grade\)/);
+  });
+
+  it("empty solds is an honest empty state", () => {
+    const embeds = buildLastsoldEmbeds(
+      lastsoldResult({ sales: [], medianCents: null, saleCount: 0 }),
+      "https://charsi-app.vercel.app",
+    );
+    assert.match(embeds[0]?.description ?? "", /No recent sales found for Karen's Umbreon \(PSA 8\) on eBay/);
+  });
+
+  it("unconfigured SoldComps says so", () => {
+    const embeds = buildLastsoldEmbeds(lastsoldResult({ configured: false, sales: [] }), "https://charsi-app.vercel.app");
+    assert.match(embeds[0]?.description ?? "", /SoldComps isn't connected/);
+  });
+});
+
+describe("buildPriceEmbed", () => {
+  it("leads with the estimate range and cites both inputs", () => {
+    const embed = buildPriceEmbed(priceResult(), "https://charsi-app.vercel.app");
+    assert.match(embed.description ?? "", /Estimated value: \$1,205 – \$1,525/);
+    assert.match(embed.fields?.[0]?.value ?? "", /Median \$1,525 · 6 sales · PSA 8/);
+    assert.match(embed.fields?.[1]?.value ?? "", /4 live listings · \$120\.50 – \$140/);
+  });
+
+  it("a sold-only estimate is a single value", () => {
+    const embed = buildPriceEmbed(
+      priceResult({
+        estimate: { kind: "single", cents: 152500 },
+        market: { configured: false, count: 0, min: null, max: null, searchUrl: "" },
+      }),
+      "https://charsi-app.vercel.app",
+    );
+    assert.match(embed.description ?? "", /Estimated value: \$1,525/);
+    assert.match(embed.fields?.[1]?.value ?? "", /eBay isn't connected/);
+  });
+
+  it("no inputs means no estimate, never a made-up number", () => {
+    const embed = buildPriceEmbed(
+      priceResult({
+        estimate: { kind: "none" },
+        lastsold: lastsoldResult({ sales: [], medianCents: null, saleCount: 0 }),
+        market: { configured: true, count: 0, min: null, max: null, searchUrl: "" },
+      }),
+      "https://charsi-app.vercel.app",
+    );
+    assert.match(embed.description ?? "", /No estimate — no recent sales or live listings on file/);
+    assert.match(embed.fields?.[0]?.value ?? "", /No recent sales found on eBay/);
+    assert.match(embed.fields?.[1]?.value ?? "", /No live listings right now/);
+  });
+});
+
+describe("buildNoMatchBody for lastsold and price", () => {
+  it("lastsold buttons carry the grade and grader", () => {
+    const body = buildNoMatchBody(
+      "Charizard",
+      { ok: false, reason: "ambiguous", alternatives: [summary(), summary({ id: "bw5-61", name: "Umbreon" })], finish: null },
+      "lastsold",
+      { company: "PSA", grade: "8" },
+      "newest",
+      null,
+      "",
+      "",
+      "BGS",
+    );
+    const customId = body.components?.[0]?.components[0]?.custom_id ?? "";
+    assert.deepEqual(decodeDisambiguationId(customId), {
+      command: "lastsold",
+      cardId: "ja-VS1-091",
+      grade: { company: "PSA", grade: "8" },
+      sort: "newest",
+      finish: null,
+      grader: "BGS",
+    });
+  });
+
+  it("price buttons carry the grade", () => {
+    const body = buildNoMatchBody(
+      "Charizard",
+      { ok: false, reason: "ambiguous", alternatives: [summary()], finish: null },
+      "price",
+      { company: "PSA", grade: "8" },
+    );
+    const customId = body.components?.[0]?.components[0]?.custom_id ?? "";
+    assert.deepEqual(decodeDisambiguationId(customId), {
+      command: "price",
+      cardId: "ja-VS1-091",
+      grade: { company: "PSA", grade: "8" },
+      sort: "newest",
+      finish: null,
+      grader: null,
+    });
+  });
+});
+
+describe("sendFollowupBestEffort", () => {
+  const realFetch = globalThis.fetch;
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("retries once after a rejection and succeeds", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return { ok: calls > 1 } as unknown as Response;
+    }) as unknown as typeof fetch;
+    assert.equal(await sendFollowupBestEffort("app", "token", { content: "hi" }), true);
+    assert.equal(calls, 2);
+  });
+
+  it("returns false after two failures and never throws", async () => {
+    globalThis.fetch = (async () => {
+      throw new Error("down");
+    }) as unknown as typeof fetch;
+    assert.equal(await sendFollowupBestEffort("app", "token", { content: "hi" }), false);
+  });
+
+  it("returns false without fetching when the app or token is missing", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return { ok: true } as unknown as Response;
+    }) as unknown as typeof fetch;
+    assert.equal(await sendFollowupBestEffort("", "token", { content: "hi" }), false);
+    assert.equal(calls, 0);
+  });
+});
+
+describe("editOriginalBestEffort", () => {
+  const realFetch = globalThis.fetch;
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("retries once and edits the original message", async () => {
+    const urls: string[] = [];
+    let calls = 0;
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      calls += 1;
+      return { ok: calls > 1 } as unknown as Response;
+    }) as unknown as typeof fetch;
+    assert.equal(await editOriginalBestEffort("app", "token", { content: "hi" }), true);
+    assert.ok(urls.every((url) => url.includes("/messages/@original")));
+  });
+});
+
+describe("runWithDeadline", () => {
+  it("delivers the work's answer when it finishes in time", async () => {
+    const delivered: Record<string, unknown>[] = [];
+    const deliver = async (body: Record<string, unknown>) => {
+      delivered.push(body);
+      return true;
+    };
+    await runWithDeadline(
+      async (send) => {
+        await send({ content: "answer" });
+      },
+      deliver,
+      { content: "too slow" },
+      { content: "failed" },
+      100,
+    );
+    assert.deepEqual(delivered, [{ content: "answer" }]);
+  });
+
+  it("sends the timeout body when the work never finishes, and drops the late answer", async () => {
+    const delivered: Record<string, unknown>[] = [];
+    const deliver = async (body: Record<string, unknown>) => {
+      delivered.push(body);
+      return true;
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = runWithDeadline(
+      async (send) => {
+        await gate;
+        await send({ content: "late answer" });
+      },
+      deliver,
+      { content: "too slow" },
+      { content: "failed" },
+      50,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(delivered, [{ content: "too slow" }]);
+    release();
+    await run;
+    assert.deepEqual(delivered, [{ content: "too slow" }]);
+  });
+
+  it("sends the fallback body when the work throws", async () => {
+    const delivered: Record<string, unknown>[] = [];
+    const deliver = async (body: Record<string, unknown>) => {
+      delivered.push(body);
+      return true;
+    };
+    await runWithDeadline(
+      async () => {
+        throw new Error("boom");
+      },
+      deliver,
+      { content: "too slow" },
+      { content: "failed" },
+      100,
+    );
+    assert.deepEqual(delivered, [{ content: "failed" }]);
+  });
+
+  it("never throws when the delivery itself throws", async () => {
+    const deliver = async () => {
+      throw new Error("discord down");
+    };
+    await runWithDeadline(
+      async (send) => {
+        await send({ content: "answer" });
+      },
+      deliver,
+      { content: "too slow" },
+      { content: "failed" },
+      100,
+    );
   });
 });

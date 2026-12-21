@@ -3,7 +3,10 @@ import type {
   BotAskResult,
   BotCardDetail,
   BotCardResult,
+  BotGrader,
+  BotLastsoldResult,
   BotListingsResult,
+  BotPriceResult,
   CardMarketSummary,
   CardSoldSummary,
   CardSummary,
@@ -87,20 +90,55 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     description: "Ask Charsi's AI about a card",
     options: [{ name: "question", description: "Your question, e.g. what's Karen's Umbreon worth?", type: 3, required: true }],
   },
+  {
+    name: "lastsold",
+    description: "Latest real sold prices for a Pokémon card",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = raw sales)", type: 3, required: false },
+      {
+        name: "grader",
+        description: "Grader for the sales",
+        type: 3,
+        required: false,
+        choices: [
+          { name: "PSA", value: "PSA" },
+          { name: "BGS", value: "BGS" },
+          { name: "CGC", value: "CGC" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "price",
+    description: "Price estimate from recent sales and live listings",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = raw sales)", type: 3, required: false },
+    ],
+  },
 ];
 
-export function parseInteractionOptions(data: DiscordInteraction["data"]): { card: string; grade: string | undefined; sort: string | undefined; question: string } {
+export function parseInteractionOptions(data: DiscordInteraction["data"]): {
+  card: string;
+  grade: string | undefined;
+  sort: string | undefined;
+  question: string;
+  grader: string | undefined;
+} {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
   const card = get("card");
   const grade = get("grade");
   const sort = get("sort");
   const question = get("question");
+  const grader = get("grader");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
     sort: typeof sort === "string" ? sort : undefined,
     question: typeof question === "string" ? question : "",
+    grader: typeof grader === "string" ? grader : undefined,
   };
 }
 
@@ -219,6 +257,11 @@ export function buildCardEmbed(detail: Extract<BotCardDetail, { ok: true }>, ori
 export function buildAskEmbed(result: Extract<BotAskResult, { ok: true }>, origin: string): DiscordEmbed {
   const { card, detail, answer } = result;
   const { market, sold } = detail;
+  const footer = result.degraded
+    ? "The AI took too long — here's the data instead. Sold data by SoldComps.io — not a price guarantee."
+    : sold
+      ? "AI answer from Charsi's catalog, live listings, and recent sales. Sold data by SoldComps.io — not a price guarantee."
+      : "AI answer from Charsi's catalog, live listings, and recent sales — not a price guarantee.";
   return {
     title: card.name,
     url: `${origin}${card.url}`,
@@ -230,11 +273,7 @@ export function buildAskEmbed(result: Extract<BotAskResult, { ok: true }>, origi
       soldField(sold),
       { name: "More", value: `[View on Charsi](${origin}${card.url}) · [Search eBay](${card.ebayUrl})` },
     ],
-    footer: {
-      text: sold
-        ? "AI answer from Charsi's catalog, live listings, and recent sales. Sold data by SoldComps.io — not a price guarantee."
-        : "AI answer from Charsi's catalog, live listings, and recent sales — not a price guarantee.",
-    },
+    footer: { text: footer },
   };
 }
 
@@ -323,6 +362,100 @@ export function buildListingsEmbeds(result: Extract<BotListingsResult, { ok: tru
   ];
 }
 
+/** The filter a lastsold/price answer was scoped to, in words — never implied. No grade and no grader means the raw query, so it says raw. */
+function soldFilterLabel(grade: GradeAsk | "raw" | null, grader: BotGrader | null): string {
+  if (grade === "raw") return "raw sales";
+  if (grade) return `${grade.company} ${grade.grade}`;
+  if (grader) return `${grader} sales (any grade)`;
+  return "raw sales";
+}
+
+/**
+ * Embeds for a /lastsold answer: the newest real sales, most recent
+ * first — price, date, marketplace, link — plus the stats median
+ * across every matching sale. Empty is an honest "no recent sales",
+ * never a fabricated price.
+ */
+export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: true }>, origin: string): DiscordEmbed[] {
+  const { card } = result;
+  const filter = soldFilterLabel(result.grade, result.grader);
+  if (!result.configured) {
+    return [
+      {
+        title: `${card.name} — recent sales`,
+        description: "SoldComps isn't connected right now, so I can't check recent sales.",
+        color: CHARSI_GOLD,
+      },
+    ];
+  }
+  if (result.sales.length === 0) {
+    return [
+      {
+        title: `${card.name} — recent sales`,
+        description: `No recent sales found for ${card.name} (${filter}) on eBay.`,
+        color: CHARSI_GOLD,
+        fields: [{ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` }],
+      },
+    ];
+  }
+  const medianLine =
+    result.medianCents != null
+      ? `Median ${money(result.medianCents / 100, "USD")} across ${result.saleCount} sale${result.saleCount === 1 ? "" : "s"} · ${filter}`
+      : `Latest eBay sales · ${filter}`;
+  const fields = result.sales.map((sale) => {
+    const date = sale.soldAt ? quoteDate(sale.soldAt) : null;
+    const name = truncate(`${money(sale.priceCents / 100, "USD")}${date ? ` · ${date}` : ""} · ${sale.source}`, 256);
+    const value = sale.url ? `[${truncate(sale.title, 200)}](${sale.url})` : truncate(sale.title, 200) || "Sale";
+    return { name, value };
+  });
+  fields.push({ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` });
+  return [
+    {
+      title: `${card.name} — recent sales`,
+      description: medianLine,
+      color: CHARSI_GOLD,
+      image: card.image ? { url: card.image } : undefined,
+      fields,
+      footer: { text: "Sold data by SoldComps.io — past sales, not a guaranteed price." },
+    },
+  ];
+}
+
+/**
+ * One embed for a /price answer: the derived estimate leads, then the
+ * two inputs it came from — the sold median and the live listing
+ * range — so the basis is visible next to the number. Labelled an
+ * estimate throughout, never a price guarantee.
+ */
+export function buildPriceEmbed(result: Extract<BotPriceResult, { ok: true }>, origin: string): DiscordEmbed {
+  const { card, estimate, lastsold, market } = result;
+  const filter = soldFilterLabel(result.grade, null);
+  const estimateText =
+    estimate.kind === "range"
+      ? `${money(estimate.lowCents / 100, "USD")} – ${money(estimate.highCents / 100, "USD")}`
+      : estimate.kind === "single"
+        ? money(estimate.cents / 100, "USD")
+        : "No estimate — no recent sales or live listings on file.";
+  const salesValue = !lastsold.configured
+    ? "SoldComps isn't connected right now, so no recent sales in this estimate."
+    : lastsold.medianCents != null
+      ? `Median ${money(lastsold.medianCents / 100, "USD")} · ${lastsold.saleCount} sale${lastsold.saleCount === 1 ? "" : "s"} · ${filter}`
+      : `No recent sales found on eBay (${filter}).`;
+  return {
+    title: `${card.name} — price estimate`,
+    url: `${origin}${card.url}`,
+    description: `Estimated value: ${estimateText} — an estimate, not a price guarantee.`,
+    color: CHARSI_GOLD,
+    image: card.image ? { url: card.image } : undefined,
+    fields: [
+      { name: "Recent sales", value: salesValue },
+      marketField(market),
+      { name: "More", value: `[View on Charsi](${origin}${card.url}) · [Search eBay](${card.ebayUrl})` },
+    ],
+    footer: { text: "Estimate from recent eBay sales (SoldComps.io) and live listings — not a price guarantee." },
+  };
+}
+
 /**
  * Disambiguation buttons for an ambiguous or unmatched query: up to 3
  * candidates, each a button whose custom_id carries everything the
@@ -343,14 +476,74 @@ export function encodeDisambiguationId(
 }
 
 export type DecodedDisambiguationId = {
-  command: "listings" | "card" | "ask";
+  command: "listings" | "card" | "ask" | "lastsold" | "price";
   cardId: string;
   grade: GradeAsk | "raw" | null;
   sort: BotSort;
   finish: "normal" | "holo" | "reverse" | null;
   /** The original /ask question, carried on ask buttons only. */
   question?: string;
+  /** The grader filter, carried on lastsold buttons only. */
+  grader?: BotGrader | null;
 };
+
+function gradePartForId(grade: GradeAsk | "raw" | null): string {
+  return !grade ? "-" : grade === "raw" ? "raw" : `${grade.company}${grade.grade}`;
+}
+
+function graderPartForId(grader: BotGrader | null): string {
+  return !grader ? "-" : grader === "PSA" ? "P" : grader === "BGS" ? "B" : "C";
+}
+
+function finishPartForId(finish: "normal" | "holo" | "reverse" | null): string {
+  return finish === "holo" ? "h" : finish === "reverse" ? "r" : "-";
+}
+
+/**
+ * A /lastsold disambiguation button: `s:<cardId>:<grade>:<grader>:<finish>`.
+ * Discord caps custom_id at 100 characters; card ids are short, so it
+ * always fits.
+ */
+export function encodeLastsoldDisambiguationId(
+  cardId: string,
+  grade: GradeAsk | "raw" | null,
+  grader: BotGrader | null,
+  finish: "normal" | "holo" | "reverse" | null,
+): string {
+  return `s:${cardId}:${gradePartForId(grade)}:${graderPartForId(grader)}:${finishPartForId(finish)}`;
+}
+
+/** A /price disambiguation button: `p:<cardId>:<grade>:<finish>`. */
+export function encodePriceDisambiguationId(
+  cardId: string,
+  grade: GradeAsk | "raw" | null,
+  finish: "normal" | "holo" | "reverse" | null,
+): string {
+  return `p:${cardId}:${gradePartForId(grade)}:${finishPartForId(finish)}`;
+}
+
+function decodeGradePart(gradePart: string): GradeAsk | "raw" | null | "invalid" {
+  if (gradePart === "raw") return "raw";
+  if (gradePart === "-") return null;
+  const found = gradesInTitle(gradePart);
+  if (found.length !== 1) return "invalid";
+  return found[0] as GradeAsk;
+}
+
+function decodeGraderPart(graderPart: string): BotGrader | null | "invalid" {
+  if (graderPart === "P") return "PSA";
+  if (graderPart === "B") return "BGS";
+  if (graderPart === "C") return "CGC";
+  if (graderPart === "-") return null;
+  return "invalid";
+}
+
+function decodeFinishPart(finishPart: string): "normal" | "holo" | "reverse" | null | "invalid" {
+  if (finishPart === "h") return "holo";
+  if (finishPart === "r") return "reverse";
+  if (finishPart === "-") return null;
+  return "invalid";
+}
 
 export function decodeDisambiguationId(customId: string): DecodedDisambiguationId | null {
   if (!customId || customId.length > 100) return null;
@@ -389,6 +582,22 @@ export function decodeDisambiguationId(customId: string): DecodedDisambiguationI
     const finish = finishPart === "h" ? "holo" : finishPart === "r" ? "reverse" : finishPart === "-" ? null : "invalid";
     if (finish === "invalid") return null;
     return { command: "listings", cardId: parts[1], grade, sort, finish };
+  }
+  if (parts[0] === "s" && parts.length === 5 && parts[1]) {
+    const grade = decodeGradePart(parts[2] ?? "-");
+    if (grade === "invalid") return null;
+    const grader = decodeGraderPart(parts[3] ?? "-");
+    if (grader === "invalid") return null;
+    const finish = decodeFinishPart(parts[4] ?? "-");
+    if (finish === "invalid") return null;
+    return { command: "lastsold", cardId: parts[1], grade, sort: "newest", finish, grader };
+  }
+  if (parts[0] === "p" && parts.length === 4 && parts[1]) {
+    const grade = decodeGradePart(parts[2] ?? "-");
+    if (grade === "invalid") return null;
+    const finish = decodeFinishPart(parts[3] ?? "-");
+    if (finish === "invalid") return null;
+    return { command: "price", cardId: parts[1], grade, sort: "newest", finish, grader: null };
   }
   return null;
 }
@@ -460,13 +669,16 @@ export function buildNoMatchBody(
     | Extract<BotListingsResult, { ok: false }>
     | Extract<BotCardResult, { ok: false }>
     | Extract<BotCardDetail, { ok: false }>
-    | Extract<BotAskResult, { ok: false; reason: "ambiguous" | "unmatched" }>,
-  command: "listings" | "card" | "ask",
+    | Extract<BotAskResult, { ok: false; reason: "ambiguous" | "unmatched" }>
+    | Extract<BotLastsoldResult, { ok: false }>
+    | Extract<BotPriceResult, { ok: false }>,
+  command: "listings" | "card" | "ask" | "lastsold" | "price",
   grade: GradeAsk | "raw" | null = null,
   sort: BotSort = "newest",
   finish: "normal" | "holo" | "reverse" | null = null,
   origin = "",
   question = "",
+  grader: BotGrader | null = null,
 ): NoMatchBody {
   const quoted = `“${query}”`;
   if (result.alternatives.length === 0) {
@@ -508,12 +720,20 @@ export function buildNoMatchBody(
     components: [
       {
         type: 1,
-        components: result.alternatives.slice(0, 3).map((card) => ({
-          type: 2,
-          style: 1,
-          label: buildDisambiguationLabel(card, finish),
-          custom_id: encodeDisambiguationId(command, card.id, grade, sort, finish),
-        })),
+        components: result.alternatives.slice(0, 3).map((card) => {
+          const customId =
+            command === "lastsold"
+              ? encodeLastsoldDisambiguationId(card.id, grade, grader, finish)
+              : command === "price"
+                ? encodePriceDisambiguationId(card.id, grade, finish)
+                : encodeDisambiguationId(command, card.id, grade, sort, finish);
+          return {
+            type: 2,
+            style: 1,
+            label: buildDisambiguationLabel(card, finish),
+            custom_id: customId,
+          };
+        }),
       },
     ],
   };
@@ -552,5 +772,85 @@ export async function editOriginal(appId: string, token: string, body: Record<st
     return response.ok;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Best-effort follow-up: try sendFollowup twice (a transient Discord
+ * 5xx or network blip must not leave the user on "Thinking"), log
+ * when both attempts fail, and never throw — the caller is usually
+ * inside after(), where a throw would silently swallow the reply.
+ * Returns true when Discord accepted the message.
+ */
+export async function sendFollowupBestEffort(appId: string, token: string, body: Record<string, unknown>): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      if (await sendFollowup(appId, token, body)) return true;
+    } catch (error) {
+      console.error("[discord] follow-up attempt failed", { attempt, error });
+    }
+    console.error("[discord] follow-up attempt rejected", { attempt });
+  }
+  console.error("[discord] follow-up failed twice; user left on Thinking");
+  return false;
+}
+
+/** Best-effort editOriginal: same twice-and-log contract as sendFollowupBestEffort. */
+export async function editOriginalBestEffort(appId: string, token: string, body: Record<string, unknown>): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      if (await editOriginal(appId, token, body)) return true;
+    } catch (error) {
+      console.error("[discord] edit-original attempt failed", { attempt, error });
+    }
+    console.error("[discord] edit-original attempt rejected", { attempt });
+  }
+  console.error("[discord] edit-original failed twice; user left on Thinking");
+  return false;
+}
+
+/**
+ * Hard deadline for a deferred interaction's work. `work` receives a
+ * one-shot `send`: the first delivery wins, so a late answer can
+ * never double-post after the timeout message, and the timeout
+ * message can never double-post after a real answer. If `work`
+ * hasn't delivered within `timeoutMs`, the timeout body goes
+ * instead; if `work` throws, the fallback body goes. Never throws.
+ *
+ * This is the backstop for the 2026-12-21 /ask hang: stage
+ * deadlines inside the lookup functions bound the known slow calls,
+ * and this bounds everything else — the user always gets a reply
+ * within `timeoutMs`, never an endless "Thinking".
+ */
+export async function runWithDeadline(
+  work: (send: (body: Record<string, unknown>) => Promise<boolean>) => Promise<void>,
+  deliver: (body: Record<string, unknown>) => Promise<boolean>,
+  timeoutBody: Record<string, unknown>,
+  fallbackBody: Record<string, unknown>,
+  timeoutMs = 12_000,
+): Promise<void> {
+  let sent = false;
+  const send = async (body: Record<string, unknown>): Promise<boolean> => {
+    if (sent) return false;
+    sent = true;
+    return deliver(body);
+  };
+  let finished = false;
+  const timer = setTimeout(() => {
+    if (finished) return;
+    finished = true;
+    void send(timeoutBody);
+  }, timeoutMs);
+  try {
+    await work(send);
+  } catch (error) {
+    console.error("[discord] deferred work threw", error);
+    if (!finished) {
+      finished = true;
+      await send(fallbackBody);
+    }
+  } finally {
+    finished = true;
+    clearTimeout(timer);
   }
 }

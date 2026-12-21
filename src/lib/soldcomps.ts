@@ -70,6 +70,24 @@ export function buildSoldQuery(card: PublicCard, printSlug: string | null, grade
   return parts.filter(Boolean).join(" ");
 }
 
+/**
+ * Pure: a SoldComps query for one grader at any grade — the base terms
+ * plus the quoted company, no minus terms. Used when /lastsold names a
+ * grader but no grade. The company term is a title match, so a listing
+ * that names two graders could slip in; the grade is labelled "any
+ * grade" in the answer so the breadth is honest.
+ */
+export function buildGraderOnlySoldQuery(card: PublicCard, printSlug: string | null, company: string): string {
+  const parts: string[] = [searchCardName(card), card.setName];
+  parts.push(card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number);
+  const edition = editionTerm(printSlug);
+  if (edition) parts.push(edition);
+  const finish = finishTerm(printSlug);
+  if (finish) parts.push(finish);
+  parts.push(`"${company.trim().toUpperCase()}"`);
+  return parts.filter(Boolean).join(" ");
+}
+
 export type SoldSale = {
   itemId: string | null;
   title: string;
