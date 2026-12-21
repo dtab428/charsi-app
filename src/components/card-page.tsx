@@ -13,7 +13,7 @@ import { CharsiListings } from "@/components/charsi-listings";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { ChartSkeleton } from "@/components/skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PrintingPicker } from "@/components/printing-picker";
+import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
 import { DEFAULT_FILTERS, type Filters } from "@/lib/feed";
 import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, quoteDate, variantLabel } from "@/lib/format";
@@ -226,6 +226,10 @@ export function CardPage({
                 missing={null}
                 stamped={Boolean(reverseStamp(card.setId))}
                 worldChampionship={card.subtypes.includes("LEGEND")}
+                labelFor={printingLabelFor(
+                  variants,
+                  new Map([card, ...siblings].map((member) => [member.id, member.number])),
+                )}
                 captionFor={(entry) => {
                   if (siblings.length === 0) return "";
                   const owner = entry.cardId === card.id ? card : siblings.find((sibling) => sibling.id === entry.cardId);

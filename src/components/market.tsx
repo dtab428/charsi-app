@@ -168,15 +168,20 @@ export function RowView({ row }: { row: FeedRow }) {
   // Price is the hero: large, on one line, never truncated. The label gets
   // two lines and the sub wraps in full — the old layout truncated both to
   // one line inside a half-width lane, so seller names, titles and dates
-  // all chopped off mid-word.
+  // all chopped off mid-word. Narrow screens stack the price below the
+  // title instead of crushing the title into a sliver beside it: the
+  // title gets nearly the full row (badge aside), the price keeps its own
+  // right-aligned line. At sm+ the row is the same three-across layout.
   const body = (
     <>
-      <span className={`shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-medium tracking-[0.08em] whitespace-nowrap uppercase ${BADGE_STYLE[row.source]}`}>
-        {row.badge ?? BADGE[row.source]}
-      </span>
-      <span className="min-w-0 flex-1 text-left">
-        <span className="line-clamp-2 overflow-hidden text-sm leading-snug text-[#f3ecdf]">{row.label}</span>
-        {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
+      <span className="flex min-w-0 flex-1 items-start gap-3">
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-medium tracking-[0.08em] whitespace-nowrap uppercase ${BADGE_STYLE[row.source]}`}>
+          {row.badge ?? BADGE[row.source]}
+        </span>
+        <span className="min-w-0 flex-1 text-left">
+          <span className="line-clamp-2 overflow-hidden text-sm leading-snug text-[#f3ecdf]">{row.label}</span>
+          {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
+        </span>
       </span>
       <span className="shrink-0 text-right">
         {row.link ? (
@@ -188,7 +193,7 @@ export function RowView({ row }: { row: FeedRow }) {
       </span>
     </>
   );
-  const shell = "flex min-w-0 flex-1 items-start gap-3 rounded-xl px-3 py-2.5";
+  const shell = "flex min-w-0 flex-1 flex-col gap-1 rounded-xl px-3 py-2.5 sm:flex-row sm:items-start sm:gap-3";
   return (
     <div className="flex w-full min-w-0 items-stretch gap-1 rounded-xl bg-white/[0.06]">
       {photo ? (

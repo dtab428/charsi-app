@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrencyProvider } from "./currency";
-import { DeskThumb } from "./desk";
+import { DeskThumb, DeskNav } from "./desk";
 import { CardMarket, MarketStrip, RowView } from "./market";
 import { PrintingPicker } from "./printing-picker";
 import { DEFAULT_FILTERS, type FeedSummary } from "../lib/feed";
@@ -227,4 +227,65 @@ test("a LEGEND's non-holo printing is labelled the World Championship deck versi
   );
   assert.ok(plain.includes("Non-holo"), "other cards keep the plain label");
   assert.ok(!plain.includes("World Championship"), "other cards get no WC label");
+});
+
+test("the desk thumbnail strip sticks below the header at every width", () => {
+  // Round-2 live check (Dec 21): the strip scrolled away. Root cause was
+  // the offset, not the stickiness: below lg the site header wraps to two
+  // rows (~144px tall), so a top-16 bar slid underneath the taller header
+  // and vanished. The offset is responsive now — top-36 clears the
+  // wrapped header, top-16 clears the single-row header at lg+. The bar
+  // is also no longer a flex item, and its horizontal scroll lives on an
+  // inner wrapper, so the sticky element itself has visible overflow.
+  const rayquaza: PublicCard = { ...card, id: "dpp-DP47", name: "Rayquaza C LV.X", number: "DP47" };
+  const html = renderToStaticMarkup(<DeskNav items={[{ key: "a", card }, { key: "b", card: rayquaza }]} />);
+  const navAt = html.indexOf("<nav");
+  assert.ok(navAt > -1, "nav renders");
+  const navTag = html.slice(navAt, html.indexOf(">", navAt));
+  assert.ok(navTag.includes("sticky"), "nav is sticky");
+  assert.ok(navTag.includes("top-36"), "nav clears the wrapped header below lg");
+  assert.ok(navTag.includes("lg:top-16"), "nav clears the single-row header at lg+");
+  assert.ok(navTag.includes("z-20"), "nav sits above the cards");
+  assert.ok(!navTag.includes("overflow-x-auto"), "the sticky element itself has visible overflow");
+  assert.ok(html.includes("overflow-x-auto"), "the thumbnail row still scrolls horizontally, on an inner wrapper");
+  assert.ok(html.includes("Jump to Umbreon ex"), "first thumbnail jumps to its card");
+  assert.ok(html.includes("Jump to Rayquaza C LV.X"), "second thumbnail jumps to its card");
+});
+
+test("stat strip leaves no blank cell when a card has no 7-day sold average", () => {
+  // Rayquaza C LV.X DP47: TCGdex has no pricing for it at all, and the
+  // Pokemon TCG fallback carries no Cardmarket block, so there is
+  // genuinely no 7-day sold average — the strip omits the stat instead
+  // of reserving a blank cell for it. Never invent a number.
+  const dp47: FeedSummary = { label: "All", liveRange: "$1.25–$1,550", liveCount: 17, market: "$629", soldAvg7: null };
+  const html = renderToStaticMarkup(<MarketStrip summary={dp47} />);
+  assert.ok(html.includes("$629"), "market hero still shows");
+  assert.ok(html.includes("$1.25–$1,550"), "live range still shows");
+  assert.ok(html.includes(">17</div>"), "listing count still shows");
+  assert.ok(!html.includes("Sold avg"), "no sold-average stat and no blank cell for it");
+});
+
+test("a live row stacks the price below the title on narrow screens", () => {
+  // At ~500px the price column (with its long "28h left · Dec 22, 9:44
+  // PM ET" line) crushed the title to a few characters. The row is a
+  // column below sm — title nearly full width, price on its own
+  // right-aligned line — and the same three-across row at sm+.
+  const row = {
+    id: "auction-1",
+    source: "ebay" as const,
+    label: "2007 Pokemon Diamond & Pearl Black Star Promos Rayquaza C LV.X #DP47 Damage",
+    sub: "9 bids · +5.75 shipping · Ungraded",
+    value: "$16.50",
+    when: "28h left · Dec 22, 9:44 PM ET",
+    image: null,
+    href: "https://www.ebay.com/itm/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("flex-col"), "row stacks below sm");
+  assert.ok(html.includes("sm:flex-row"), "row is three-across at sm+");
+  assert.ok(html.includes("2007 Pokemon Diamond &amp; Pearl Black Star Promos"), "full title is in the DOM");
+  assert.ok(html.includes("$16.50"), "price is still in the DOM");
 });
