@@ -151,6 +151,105 @@ export async function setAlertsEnabled(userId: string, enabled: boolean): Promis
   );
 }
 
+/**
+ * Where alert messages go (Discord bot, slice 1; migration 010).
+ * 'email' is the historic behavior — one ReSend summary email per cron
+ * run. 'discord' sends one DM from the Charsi bot instead. 'both' sends
+ * both. The enabled flag stays the master on/off switch.
+ */
+export type AlertChannel = "email" | "discord" | "both";
+
+export function parseAlertChannel(value: unknown): AlertChannel | null {
+  if (value === "email" || value === "discord" || value === "both") return value;
+  return null;
+}
+
+export function channelSendsEmail(channel: AlertChannel): boolean {
+  return channel === "email" || channel === "both";
+}
+
+export function channelSendsDiscord(channel: AlertChannel): boolean {
+  return channel === "discord" || channel === "both";
+}
+
+/**
+ * After this many consecutive failed DM sends, the cron stops trying
+ * DMs for the user until they re-save their alert settings (which resets
+ * the count to 0). Email keeps working in the meantime.
+ */
+export const DISCORD_DM_MAX_FAILURES = 3;
+
+/**
+ * A user's alert channel. 'email' when nothing is saved, or when
+ * migration 010 has not been applied yet — the cron keeps working on
+ * email until the column exists.
+ */
+export async function getAlertChannel(userId: string): Promise<AlertChannel> {
+  try {
+    const row = await dbOne<{ channel: string | null }>("SELECT channel FROM user_alerts WHERE user_id = $1", [userId]);
+    return parseAlertChannel(row?.channel) ?? "email";
+  } catch {
+    return "email";
+  }
+}
+
+/**
+ * Channels + DM failure counts for these users. A missing migration 010
+ * column reads as every user on email with 0 failures, so the cron never
+ * fails for a column that is not there yet.
+ */
+export async function getAlertChannels(userIds: string[]): Promise<Map<string, { channel: AlertChannel; dmFailures: number }>> {
+  const out = new Map<string, { channel: AlertChannel; dmFailures: number }>();
+  if (userIds.length === 0) return out;
+  try {
+    const rows = await dbQuery<{ userId: string; channel: string | null; dmFailures: number }>(
+      `SELECT user_id AS "userId", channel, discord_dm_failures AS "dmFailures" FROM user_alerts WHERE user_id = ANY($1)`,
+      [userIds],
+    );
+    for (const row of rows) {
+      out.set(row.userId, { channel: parseAlertChannel(row.channel) ?? "email", dmFailures: Math.max(0, row.dmFailures ?? 0) });
+    }
+  } catch {
+    // Migration 010 not applied yet: every user stays email-only.
+  }
+  return out;
+}
+
+/**
+ * Save a user's alert channel and reset their DM failure count, so a
+ * re-save re-enables DMs. Returns false when nothing was saved — no
+ * user_alerts row yet, or migration 010 not applied.
+ */
+export async function setAlertChannel(userId: string, channel: AlertChannel): Promise<boolean> {
+  try {
+    const row = await dbOne<{ user_id: string }>(
+      "UPDATE user_alerts SET channel = $2, discord_dm_failures = 0, updated_at = now() WHERE user_id = $1 RETURNING user_id",
+      [userId, channel],
+    );
+    return row !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Best-effort: record one failed DM send. Swallows errors — a missing migration 010 column must not fail a cron run. */
+export async function recordDiscordDmFailure(userId: string): Promise<void> {
+  try {
+    await dbQuery("UPDATE user_alerts SET discord_dm_failures = discord_dm_failures + 1, last_dm_failure_at = now() WHERE user_id = $1", [userId]);
+  } catch {
+    // Best-effort.
+  }
+}
+
+/** Best-effort: reset the DM failure count after a successful DM. */
+export async function clearDiscordDmFailures(userId: string): Promise<void> {
+  try {
+    await dbQuery("UPDATE user_alerts SET discord_dm_failures = 0 WHERE user_id = $1", [userId]);
+  } catch {
+    // Best-effort.
+  }
+}
+
 /** Users who opted in to alert emails, oldest-updated first. Capped so one cron run stays bounded. */
 export async function listEnabledAlertUsers(limit = 50): Promise<{ userId: string; email: string }[]> {
   return dbQuery<{ userId: string; email: string }>(

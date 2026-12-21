@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   asFavoritePrintSlug,
+  channelSendsDiscord,
+  channelSendsEmail,
   favoritesFromEntries,
   matchNewListings,
+  parseAlertChannel,
   validateAlertEmail,
   type Favorite,
   type RecentListing,
@@ -124,4 +127,22 @@ test("matchNewListings leaves out favorites with no fresh listings", () => {
     matched.map((favorite) => favorite.cardId),
     ["fossil-4"],
   );
+});
+
+test("parseAlertChannel accepts the three channels and nothing else", () => {
+  assert.equal(parseAlertChannel("email"), "email");
+  assert.equal(parseAlertChannel("discord"), "discord");
+  assert.equal(parseAlertChannel("both"), "both");
+  assert.equal(parseAlertChannel("sms"), null);
+  assert.equal(parseAlertChannel(undefined), null);
+  assert.equal(parseAlertChannel(null), null);
+});
+
+test("channelSendsEmail/Discord split the three channels", () => {
+  assert.equal(channelSendsEmail("email"), true);
+  assert.equal(channelSendsEmail("discord"), false);
+  assert.equal(channelSendsEmail("both"), true);
+  assert.equal(channelSendsDiscord("email"), false);
+  assert.equal(channelSendsDiscord("discord"), true);
+  assert.equal(channelSendsDiscord("both"), true);
 });
