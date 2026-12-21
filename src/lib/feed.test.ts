@@ -6,7 +6,9 @@ import type { Listing, ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } 
 // The market summary is the answer first, the lanes the evidence below it:
 // it may only ever repeat numbers the feed already has (live listing
 // prices, the market price, the Cardmarket sold average) — never invent
-// one. A part with no data is left out; with no numbers there is no line.
+// one. A part with no data is left out; with no numbers there is no
+// summary. The summary is structured parts (label, live range + count,
+// market, sold average) so the UI can render it as a labelled stat strip.
 
 const card: PublicCard = {
   id: "ex10-112",
@@ -76,14 +78,14 @@ test("summary leads with the live range, count, and market price", () => {
     lane("live", [listing(3093)]),
     lane("live", [listing(300), listing(450)]),
   );
-  assert.equal(result.summary, "All · Live $300–$3,093 · 3 listings · Market $250");
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$3,093", liveCount: 3, market: "$250", soldAvg7: null });
 });
 
 test("summary leaves out parts with no data, and is null with no numbers at all", () => {
   const noData = feed(makeQuote([variant("normal", null)]), lane("empty", []), lane("empty", []));
   assert.equal(noData.summary, null);
   const marketOnly = feed(makeQuote([variant("holofoil", 250)]), lane("empty", []), lane("empty", []));
-  assert.equal(marketOnly.summary, "All · Market $250");
+  assert.deepEqual(marketOnly.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", soldAvg7: null });
 });
 
 test("summary includes the 7-day sold average when Cardmarket has one", () => {
@@ -102,7 +104,7 @@ test("summary includes the 7-day sold average when Cardmarket has one", () => {
     lane("empty", []),
     lane("empty", []),
   );
-  assert.equal(result.summary, "All · Market $250 · Sold avg (7d) €41.00");
+  assert.deepEqual(result.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", soldAvg7: "€41.00" });
 });
 
 test("graded view labels the summary with company and grade and uses the graded market", () => {
@@ -112,7 +114,7 @@ test("graded view labels the summary with company and grade and uses the graded 
     lane("live", [listing(4000)]),
     { source: "all", condition: "PSA", grade: "8", wear: "NM" },
   );
-  assert.equal(result.summary, "PSA 8 · Live $3,200–$4,000 · 2 listings · Market $3,093");
+  assert.deepEqual(result.summary, { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: "$3,093", soldAvg7: null });
 });
 
 test("mixed-currency live listings use the majority currency", () => {
@@ -121,5 +123,5 @@ test("mixed-currency live listings use the majority currency", () => {
     lane("live", [listing(300), listing(400)]),
     lane("live", [listing(500, "EUR")]),
   );
-  assert.equal(result.summary, "All · Live $300–$400 · 2 listings · Market $250");
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", soldAvg7: null });
 });

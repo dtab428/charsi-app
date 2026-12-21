@@ -4,15 +4,15 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrencyProvider } from "./currency";
 import { DeskThumb } from "./desk";
-import { CardMarket } from "./market";
+import { CardMarket, MarketStrip, RowView } from "./market";
 import { PrintingPicker } from "./printing-picker";
-import { DEFAULT_FILTERS } from "../lib/feed";
+import { DEFAULT_FILTERS, type FeedSummary } from "../lib/feed";
 import type { ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "../lib/types";
 
 // Desk + market cleanup (Dec 21, 2026): the market lanes stack with Live
 // now first (never two side-by-side lanes inside a half-width card), the
-// summary line leads with real numbers, and a dead thumbnail URL degrades
-// to the name tile instead of a broken icon.
+// summary is a stat strip with Market as the hero, and a dead thumbnail
+// URL degrades to the name tile instead of a broken icon.
 
 const card: PublicCard = {
   id: "ex10-112",
@@ -82,10 +82,106 @@ test("market lanes stack with Live now above Ended recently", () => {
   assert.ok(liveAt < endedAt, "Live now comes first in the DOM");
 });
 
-test("market summary leads with the real market number", () => {
+test("market summary is a stat strip with Market as the hero", () => {
+  // Dan's words (Dec 21): the old one-line string ("PSA 8 · Live
+  // $2,640–$15,000 · 14 listings · Market $690 · Sold avg (7d) $196.25")
+  // was not easy to parse. The strip keeps every number but labels them,
+  // with Market largest and in the accent color.
+  const full: FeedSummary = { label: "PSA 8", liveRange: "$2,640–$15,000", liveCount: 14, market: "$690", soldAvg7: "$196.25" };
+  const html = renderToStaticMarkup(<MarketStrip summary={full} />);
+  assert.ok(html.includes("Market summary"), "strip is labelled");
+  assert.ok(html.includes("text-3xl"), "hero value is the largest type in the strip");
+  assert.ok(html.includes("$690"), "hero shows the market price");
+  assert.ok(html.includes("PSA 8"), "grade label stays attached to the numbers");
+  assert.ok(html.includes("$2,640–$15,000"), "live range still appears");
+  assert.ok(html.includes(">14</div>"), "listing count still appears");
+  assert.ok(html.includes("$196.25"), "sold average still appears");
+  assert.ok(html.includes("Sold avg (7d)"), "sold average is labelled");
+});
+
+test("stat strip omits Market gracefully when the feeds have none", () => {
+  // Market is intermittently absent — the strip must handle it by
+  // omitting the hero, never inventing a number.
+  const noMarket: FeedSummary = { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: null, soldAvg7: null };
+  const html = renderToStaticMarkup(<MarketStrip summary={noMarket} />);
+  assert.ok(!html.includes("text-3xl"), "no hero without a market price");
+  assert.ok(html.includes("PSA 8"), "grade label still shows");
+  assert.ok(html.includes("$3,200–$4,000"), "live range still shows");
+  assert.ok(html.includes(">2</div>"), "listing count still shows");
+});
+
+test("market summary strip renders the market hero on the card", () => {
   const html = marketMarkup();
-  assert.ok(html.includes("Market summary"), "summary is labelled");
-  assert.ok(html.includes("Market $250"), "summary shows the market price");
+  assert.ok(html.includes("Market summary"), "strip is labelled");
+  assert.ok(html.includes("$250"), "strip shows the market price");
+  assert.ok(html.includes("text-3xl"), "market price is the hero");
+});
+
+test("no stat strip when the feed has no numbers at all", () => {
+  const noQuote: PriceQuote = { ...quote, variants: [{ key: "holofoil", label: "holofoil", market: null, low: null, mid: null, high: null, currency: "USD", productUrl: null }] };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={card}
+        modifiers={[]}
+        quote={noQuote}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ ...DEFAULT_FILTERS }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  assert.ok(!html.includes("Market summary"), "no strip with no numbers");
+});
+
+test("an empty auctions lane collapses to a single quiet line", () => {
+  // "Auctions · PSA 8 / No live listings right now. Open eBay to check."
+  // is a placeholder for absent listings, not a listing — it must not
+  // render as a full-height card with a badge and a price.
+  const row = {
+    id: "auction-link",
+    source: "ebay" as const,
+    label: "Auctions · PSA 8",
+    sub: "No live listings right now. Open eBay to check.",
+    value: "Open eBay",
+    when: null,
+    href: "https://www.ebay.com/sch/i.html",
+    link: true,
+    quiet: true,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("data-quiet"), "quiet row is marked");
+  assert.ok(html.includes("No live listings right now"), "the message still reads");
+  assert.ok(html.includes("Open eBay"), "the eBay link is still there");
+  assert.ok(!html.includes("bg-[#c9503f]/25"), "no source badge on a quiet row");
+});
+
+test("a listing title clamps to two lines", () => {
+  // Round 1 used hand-rolled -webkit-box properties alongside `block`,
+  // which left the clamp unapplied — Dan's screenshot showed 3-line
+  // titles. The built-in line-clamp utility owns the display value.
+  const row = {
+    id: "bin-1",
+    source: "ebay" as const,
+    label: "Pokémon Umbreon/Noval ex 112/115 – Unseen Forces 2005 – Holo PSA 8",
+    sub: "Free shipping · Graded",
+    value: "$3,093",
+    when: "Listed 46h ago",
+    image: null,
+    href: "https://www.ebay.com/itm/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("line-clamp-2"), "title uses the two-line clamp");
+  assert.ok(html.includes("Pokémon Umbreon/Noval ex 112/115"), "title text is still in the DOM");
 });
 
 test("thumbnail with an image renders the direct URL", () => {

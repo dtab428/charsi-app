@@ -72,7 +72,7 @@ export function PrintingPicker({
     const selected = entry.key === activeKey && (!activeCardId || !entry.cardId || entry.cardId === activeCardId);
     const base = large
       ? "flex min-w-[10.5rem] flex-1 flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left"
-      : "rounded-full border px-3 py-1.5 text-sm";
+      : "rounded-full border px-2.5 py-1 text-xs";
     const tone = selected ? "border-transparent bg-[#efe6d4] text-[#241c14]" : large ? "border-[#f0d7a4]/50 bg-[#14110e] hover:bg-white/10" : "border-white/15 hover:bg-white/10";
     const caption = captionFor?.(entry);
     const isWorldChampionshipNonHolo = worldChampionship && finishOf(entry.key) === "normal";
@@ -104,7 +104,7 @@ export function PrintingPicker({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div role="group" aria-label="Printing" className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="Printing" className="flex flex-wrap items-center gap-1">
         <span className="mr-1 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Printing</span>
         {ordered.map((entry) => option(entry, false))}
       </div>

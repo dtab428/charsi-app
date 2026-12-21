@@ -276,6 +276,23 @@ function CardDesk({
             </div>
           ) : null}
           {waiting && !asking ? <p className="mt-4 text-xs text-[#b3a694]">Checking the price.</p> : null}
+          {/* Market first, filters after: the numbers are what Dan reads,
+              the printings and grade are the controls that change them.
+              They stay fully functional below the market, just quieter. */}
+          {shown && !hold && auctions && buyNow ? (
+            <CardMarket
+              card={shown}
+              modifiers={item.modifiers}
+              quote={shownQuote ?? null}
+              loading={loadingQuotes}
+              auctions={auctions}
+              buyNow={buyNow}
+              pin={pin}
+              onPin={onPin}
+              filters={cardFilters}
+              variantKey={activeKey}
+            />
+          ) : null}
           {!unsettled && card && printings.length > 0 && !waiting ? (
             <div className="mt-4">
               <PrintingPicker
@@ -297,31 +314,15 @@ function CardDesk({
             </div>
           ) : null}
           {shown && !hold ? (
-            <div>
-              <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
-                <ConditionControls
-                  label="This card"
-                  condition={view.condition}
-                  grade={view.grade}
-                  wear={view.wear}
-                  onChange={(condition, grade) => onView(item.key, { condition, grade, wear: condition === "raw" ? view.wear : "any" })}
-                  onWear={(wear) => onView(item.key, { condition: "raw", grade: view.grade, wear })}
-                />
-              </div>
-              {auctions && buyNow ? (
-                <CardMarket
-                  card={shown}
-                  modifiers={item.modifiers}
-                  quote={shownQuote ?? null}
-                  loading={loadingQuotes}
-                  auctions={auctions}
-                  buyNow={buyNow}
-                  pin={pin}
-                  onPin={onPin}
-                  filters={cardFilters}
-                  variantKey={activeKey}
-                />
-              ) : null}
+            <div className="mt-3 flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/20 p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
+              <ConditionControls
+                label="This card"
+                condition={view.condition}
+                grade={view.grade}
+                wear={view.wear}
+                onChange={(condition, grade) => onView(item.key, { condition, grade, wear: condition === "raw" ? view.wear : "any" })}
+                onWear={(wear) => onView(item.key, { condition: "raw", grade: view.grade, wear })}
+              />
             </div>
           ) : null}
           <div inert={hold} className={dim}>
