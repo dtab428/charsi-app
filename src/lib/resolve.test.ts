@@ -50,6 +50,23 @@ test("matches the exact Rayquaza Deoxys reverse-holo #22", () => {
   assert.equal(item.status, "matched");
 });
 
+// December 21, 2026 — Dan typed "rayquaza deoxys reverse" and got the
+// Rayquaza & Deoxys LEGEND instead of Rayquaza ex #22. Two fixes: a
+// query word that is also a set's name ("deoxys" → EX Deoxys) is a set
+// hint in scoring, and a finish that cannot exist on a card (LEGENDs,
+// gold stars, ex cards never had a reverse holo) no longer lets that
+// card win a "reverse" ask.
+test("matches Rayquaza Deoxys reverse-holo #22 without the number", () => {
+  const item = one("rayquaza deoxys reverse");
+  assert.equal(item.card?.id, "ex8-22");
+  assert.equal(item.status, "matched");
+});
+
+test("a set-name word ranks the set's card above a name match", () => {
+  const item = one("rayquaza deoxys");
+  assert.equal(item.card?.id, "ex8-22");
+});
+
 test("matches the holo Dragonite Expedition #9 over the non-holo #43", () => {
   const item = one("dragonite expedition holo");
   assert.equal(item.card?.id, "ecard1-9");

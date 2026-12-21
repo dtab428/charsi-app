@@ -97,6 +97,35 @@ async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
+/**
+ * One desk-nav thumbnail, with the same resilience as the card panels.
+ * The old nav used a bare `<img src={card.small}>`: any direct load
+ * failure (a blocked hotlink, a hiccup on the image host) showed a broken
+ * icon in every slot, while the panels survived through CardPicture's
+ * fallback chain. This tries the direct URL, then the same-origin
+ * /api/image proxy (which works live — verified 200), then the large
+ * image and its proxy, and finally the name tile. A dead URL can never
+ * show a broken icon again.
+ */
+export function DeskThumb({ card }: { card: PublicCard }) {
+  const [step, setStep] = useState(0);
+  const chain: string[] = [];
+  for (const base of [card.small, card.large]) {
+    if (!base) continue;
+    if (!chain.includes(base)) chain.push(base);
+    const proxied = `/api/image?src=${encodeURIComponent(base)}`;
+    if (!chain.includes(proxied)) chain.push(proxied);
+  }
+  if (chain.length === 0 || step >= chain.length) {
+    return (
+      <span className="flex h-[50px] w-[36px] items-center justify-center bg-[#2a241d] px-1 text-center text-[9px] leading-tight text-[#b3a694]">
+        {card.name}
+      </span>
+    );
+  }
+  return <img src={chain[step]} alt="" width={36} height={50} loading="lazy" className="h-[50px] w-[36px] object-cover" onError={() => setStep((current) => current + 1)} />;
+}
+
 export function Desk() {
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
@@ -587,7 +616,10 @@ export function Desk() {
                 </Button>
               </div>
             </div>
-            <nav aria-label="Cards on the desk" className="sticky top-0 z-20 -mx-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur">
+            {/* Sticky below the site header (sticky top-0, ~61px tall), not
+                at top-0: at top-0 the bar slid underneath the header and
+                looked like it scrolled away. top-16 (64px) clears it. */}
+            <nav aria-label="Cards on the desk" className="sticky top-16 z-20 -mx-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur">
               <ul className="flex items-center gap-2">
                 {items.map((item) => {
                   const card = item.card;
@@ -601,11 +633,7 @@ export function Desk() {
                         onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
                         className="block overflow-hidden rounded-lg border border-white/15 transition hover:border-white/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4]"
                       >
-                        {card.small ? (
-                          <img src={card.small} alt="" width={36} height={50} loading="lazy" className="h-[50px] w-[36px] object-cover" />
-                        ) : (
-                          <span className="flex h-[50px] w-[36px] items-center justify-center bg-[#2a241d] px-1 text-center text-[9px] leading-tight text-[#b3a694]">{card.name}</span>
-                        )}
+                        <DeskThumb key={card.id} card={card} />
                       </button>
                     </li>
                   );

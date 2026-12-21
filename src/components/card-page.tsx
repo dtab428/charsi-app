@@ -174,7 +174,6 @@ export function CardPage({
                 <CardPicture src={shownPicture(variants, activeKey, finish, card.small, card.large, active.cardId)} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
               </Slab>
             )}
-            {finish === "reverse" && reverseStamp(card.setId) ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">Set logo placed on the holo photo.</p> : null}
             {coversEditionStamp(activeKey) ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">{editionOf(activeKey) === "shadowless" ? "Shadowless" : "Unlimited"} has no Edition 1 stamp, so it’s covered on this photo.</p> : null}
             <AddToCollection
               card={card}
@@ -226,6 +225,7 @@ export function CardPage({
                 needsPick={active.needsPick}
                 missing={null}
                 stamped={Boolean(reverseStamp(card.setId))}
+                worldChampionship={card.subtypes.includes("LEGEND")}
                 captionFor={(entry) => {
                   if (siblings.length === 0) return "";
                   const owner = entry.cardId === card.id ? card : siblings.find((sibling) => sibling.id === entry.cardId);
