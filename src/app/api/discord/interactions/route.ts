@@ -5,6 +5,8 @@ import {
   parseBotSort,
   parseGradeAsk,
   publicCardForSummary,
+  runAsk,
+  runAskForCard,
   runCardDetail,
   runCardDetailForCard,
   runListingsLookup,
@@ -12,6 +14,8 @@ import {
   type BotSort,
 } from "@/lib/discord-commands";
 import {
+  ASK_FAILED,
+  buildAskBody,
   buildCardEmbed,
   buildListingsEmbeds,
   buildNoMatchBody,
@@ -160,6 +164,34 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     after(() => run());
     return Response.json({ type: 5 });
   }
+  if (name === "ask") {
+    const { question } = parseInteractionOptions(interaction.data);
+    if (!question.trim()) {
+      return Response.json({ type: 4, data: { content: "Ask me about a card — /ask needs a question with a card in it." } });
+    }
+    const run = async () => {
+      try {
+        const result = await runAsk(question);
+        await sendFollowup(appId, token, buildAskBody(result, origin, question));
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one question — /ask takes a single question." : ASK_FAILED;
+        await sendFollowup(appId, token, { content });
+      }
+    };
+    // Without an interaction token there is no follow-up to send, so
+    // answer inline and accept the wait instead of answering nothing.
+    if (!token) {
+      try {
+        const result = await runAsk(question);
+        return Response.json({ type: 4, data: buildAskBody(result, origin, question) });
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one question — /ask takes a single question." : ASK_FAILED;
+        return Response.json({ type: 4, data: { content } });
+      }
+    }
+    after(() => run());
+    return Response.json({ type: 5 });
+  }
   return Response.json({ type: 4, data: { content: "I don't know that command yet." } });
 }
 
@@ -190,6 +222,30 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
         return Response.json({ type: 4, data: { embeds: [buildCardEmbed(detail, origin)] } });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    after(() => run());
+    return Response.json({ type: 6 });
+  }
+  if (decoded.command === "ask") {
+    // The button carries the original question, so picking a card
+    // completes the same ask — defer first, the Gemini call can exceed
+    // Discord's 3-second window, and edit the original in after().
+    const question = decoded.question ?? "";
+    const run = async () => {
+      try {
+        const result = await runAskForCard(pub, decoded.finish, question);
+        await editOriginal(appId, token, { ...buildAskBody(result, origin, question), components: [] });
+      } catch {
+        await editOriginal(appId, token, { content: ASK_FAILED, components: [] });
+      }
+    };
+    if (!token) {
+      try {
+        const result = await runAskForCard(pub, decoded.finish, question);
+        return Response.json({ type: 4, data: buildAskBody(result, origin, question) });
+      } catch {
+        return Response.json({ type: 4, data: { content: ASK_FAILED } });
       }
     }
     after(() => run());

@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
+  buildAskPrompt,
+  cardQueryFromQuestion,
+  detectPsaQuestion,
   parseBotSort,
   parseGradeAsk,
   resolveCardQuery,
+  runAsk,
   runCardDetail,
   runCardLookup,
   runListingsLookup,
   soldPrintSlug,
   sortListingsForBot,
+  type BotCardDetail,
 } from "./discord-commands";
+import type { GeminiResult } from "./gemini";
 import type { Print } from "./prints";
 import type { Listing } from "./types";
 
@@ -142,6 +148,181 @@ describe("soldPrintSlug", () => {
     assert.equal(soldPrintSlug(prints, null), "normal");
     assert.equal(soldPrintSlug(prints.filter((print) => print.finish !== "reverse"), "reverse"), "normal");
     assert.equal(soldPrintSlug([], "holo"), "normal");
+  });
+});
+
+describe("detectPsaQuestion", () => {
+  it("catches population questions", () => {
+    assert.equal(detectPsaQuestion("what is the popcount of Rayquaza ex 039"), "popcount");
+    assert.equal(detectPsaQuestion("what's the population of Charizard"), "popcount");
+    assert.equal(detectPsaQuestion("what's the pop of Karen's Umbreon"), "popcount");
+    assert.equal(detectPsaQuestion("how many PSA 10 Charizards are there"), "popcount");
+    assert.equal(detectPsaQuestion("how many Charizards are graded PSA 10"), "popcount");
+    assert.equal(detectPsaQuestion("how many PSA 8s are in the pop report"), "popcount");
+  });
+
+  it("catches cert and slab-photo questions", () => {
+    assert.equal(detectPsaQuestion("cert 24311536"), "cert");
+    assert.equal(detectPsaQuestion("look up certificate 12345678"), "cert");
+    assert.equal(detectPsaQuestion("show me the slab photo"), "cert");
+    assert.equal(detectPsaQuestion("what card is 180409820"), "cert");
+  });
+
+  it("leaves ordinary card questions alone", () => {
+    assert.equal(detectPsaQuestion("what's Karen's Umbreon worth"), null);
+    assert.equal(detectPsaQuestion("how much is Rayquaza ex 039"), null);
+    assert.equal(detectPsaQuestion("is Charizard holo a good buy"), null);
+    assert.equal(detectPsaQuestion("pop art Pikachu"), null);
+  });
+});
+
+describe("cardQueryFromQuestion", () => {
+  it("strips question scaffolding and keeps the card", () => {
+    assert.equal(cardQueryFromQuestion("how much is Karen's Umbreon PSA 8 worth?"), "karen's umbreon psa 8");
+    assert.equal(cardQueryFromQuestion("What's Rayquaza ex 039 reverse holo going for?"), "rayquaza ex 039 reverse holo");
+    assert.equal(cardQueryFromQuestion("Karen's Umbreon"), "karen's umbreon");
+  });
+
+  it("is empty when no card is left", () => {
+    assert.equal(cardQueryFromQuestion("what's it worth?"), "");
+    assert.equal(cardQueryFromQuestion("how much?"), "");
+  });
+});
+
+describe("buildAskPrompt", () => {
+  const detail = (overrides: Partial<Extract<BotCardDetail, { ok: true }>> = {}): Extract<BotCardDetail, { ok: true }> => ({
+    ok: true,
+    card: {
+      id: "ja-VS1-091",
+      name: "Karen's Umbreon",
+      setName: "Pokémon VS",
+      number: "091",
+      rarity: "Rare Holo",
+      image: "https://images.pokemon.com/umbreon.png",
+      url: "/card/ja-VS1-091",
+      ebayUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon",
+    },
+    finish: "reverse",
+    prints: [
+      { cardId: "ja-VS1-091", variantKey: "Normal", slug: "normal", label: "Normal", edition: null, finish: "normal" },
+      { cardId: "ja-VS1-091", variantKey: "Holofoil", slug: "holo", label: "Holo", edition: null, finish: "holo" },
+      { cardId: "ja-VS1-091", variantKey: "ReverseHolofoil", slug: "reverse-holo", label: "Reverse Holo", edition: null, finish: "reverse" },
+    ],
+    requestedPrint: { cardId: "ja-VS1-091", variantKey: "ReverseHolofoil", slug: "reverse-holo", label: "Reverse Holo", edition: null, finish: "reverse" },
+    market: { configured: true, count: 12, min: 45, max: 120.5, searchUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon" },
+    sold: { medianCents: 15250, saleCount: 6, day: "2026-12-20" },
+    ...overrides,
+  });
+
+  it("grounds the answer in Charsi data only — no PSA data anywhere", () => {
+    const prompt = buildAskPrompt("how much is Karen's Umbreon reverse holo worth?", detail());
+    assert.match(prompt, /Karen's Umbreon — Pokémon VS #091 · Rare Holo/);
+    assert.match(prompt, /Reverse Holo \(asked about\)/);
+    assert.match(prompt, /12 live listings, \$45\.00 – \$120\.50/);
+    assert.match(prompt, /median \$152\.50 across 6 sales, as of 2026-12-20/);
+    assert.match(prompt, /Question: how much is Karen's Umbreon reverse holo worth\?/);
+    assert.doesNotMatch(prompt, /population/i);
+    assert.doesNotMatch(prompt, /cert/i);
+    assert.doesNotMatch(prompt, /slab/i);
+  });
+
+  it("says so when the data is empty", () => {
+    const prompt = buildAskPrompt(
+      "how much is it worth?",
+      detail({ finish: null, requestedPrint: null, prints: [], market: { configured: false, count: 0, min: null, max: null, searchUrl: "" }, sold: null }),
+    );
+    assert.match(prompt, /eBay isn't connected/);
+    assert.match(prompt, /no recent sold data/);
+  });
+});
+
+describe("runAsk unconfigured", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.SCRYDEX_API_KEY;
+    delete process.env.SCRYDEX_TEAM_ID;
+    delete process.env.SOLDCOMPS_API_KEY;
+    globalThis.fetch = (async () => {
+      throw new Error("must not fetch when unconfigured");
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  function mockAsk(answer: string, seen: { prompt: string | null }): (prompt: string) => Promise<GeminiResult> {
+    return async (prompt: string) => {
+      seen.prompt = prompt;
+      return { ok: true, text: answer };
+    };
+  }
+
+  it("answers from Charsi data with a mocked model", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const result = await runAsk("how much is Karen's Umbreon PSA 8 worth?", { ask: mockAsk("About $150 based on recent sales.", seen) });
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.card.id, "ja-VS1-091");
+      assert.equal(result.answer, "About $150 based on recent sales.");
+      assert.match(seen.prompt ?? "", /Karen's Umbreon/);
+      assert.doesNotMatch(seen.prompt ?? "", /population/i);
+    }
+  });
+
+  it("carries the finish through to the detail", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const result = await runAsk("how much is Karen's Umbreon reverse holo worth?", { ask: mockAsk("About $150.", seen) });
+    assert.equal(result.ok, true);
+    if (result.ok) assert.equal(result.detail.finish, "reverse");
+  });
+
+  it("ambiguous never calls the model", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const result = await runAsk("Umbreon", { ask: mockAsk("About $150.", seen) });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.reason, "ambiguous");
+    assert.equal(seen.prompt, null);
+  });
+
+  it("unmatched and card-less questions never call the model", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const unmatched = await runAsk("zzzqqqx", { ask: mockAsk("About $150.", seen) });
+    assert.equal(unmatched.ok, false);
+    if (!unmatched.ok) assert.equal(unmatched.reason, "unmatched");
+    const cardless = await runAsk("what's it worth?", { ask: mockAsk("About $150.", seen) });
+    assert.equal(cardless.ok, false);
+    if (!cardless.ok) assert.equal(cardless.reason, "unmatched");
+    assert.equal(seen.prompt, null);
+  });
+
+  it("passes Gemini failures through without inventing an answer", async () => {
+    const missing = await runAsk("how much is Karen's Umbreon worth?", { ask: async () => ({ ok: false, reason: "missing-key" as const }) });
+    assert.equal(missing.ok, false);
+    if (!missing.ok) assert.equal(missing.reason, "missing-key");
+    const limited = await runAsk("how much is Karen's Umbreon worth?", { ask: async () => ({ ok: false, reason: "rate-limited" as const }) });
+    assert.equal(limited.ok, false);
+    if (!limited.ok) assert.equal(limited.reason, "rate-limited");
+  });
+
+  it("PSA questions bypass the model entirely", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const pop = await runAsk("what's the popcount of Rayquaza ex 039?", { ask: mockAsk("About $150.", seen) });
+    assert.equal(pop.ok, false);
+    if (!pop.ok) {
+      assert.equal(pop.reason, "psa");
+      if (pop.reason === "psa") assert.equal(pop.psaKind, "popcount");
+    }
+    const cert = await runAsk("cert 24311536", { ask: mockAsk("About $150.", seen) });
+    assert.equal(cert.ok, false);
+    if (!cert.ok) {
+      assert.equal(cert.reason, "psa");
+      if (cert.reason === "psa") assert.equal(cert.psaKind, "cert");
+    }
+    assert.equal(seen.prompt, null);
   });
 });
 

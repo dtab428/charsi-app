@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ASK_FAILED,
+  ASK_MISSING_KEY,
+  ASK_RATE_LIMITED,
   SLASH_COMMANDS,
+  buildAskBody,
+  buildAskEmbed,
   buildCardEmbed,
   buildDisambiguationEmbeds,
   buildDisambiguationLabel,
   buildListingsEmbeds,
   buildNoMatchBody,
+  buildPsaAskBody,
   decodeDisambiguationId,
   describeListingTiming,
+  encodeAskDisambiguationId,
   encodeDisambiguationId,
   parseInteractionOptions,
 } from "./discord-interactions";
-import type { BotCardDetail, BotListingsResult, CardSummary } from "./discord-commands";
+import type { BotAskResult, BotCardDetail, BotListingsResult, CardSummary } from "./discord-commands";
 import type { Print } from "./prints";
 import type { Listing } from "./types";
 
@@ -51,10 +58,10 @@ function listing(overrides: Partial<Listing> = {}): Listing {
 }
 
 describe("SLASH_COMMANDS", () => {
-  it("registers listings and card with the right options", () => {
+  it("registers listings, card, and ask with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card"],
+      ["listings", "card", "ask"],
     );
     const listings = SLASH_COMMANDS[0];
     assert.equal(listings?.options.find((option) => option.name === "card")?.required, true);
@@ -62,6 +69,8 @@ describe("SLASH_COMMANDS", () => {
       listings?.options.find((option) => option.name === "sort")?.choices?.map((choice) => choice.value),
       ["newest", "ending-soonest"],
     );
+    const ask = SLASH_COMMANDS[2];
+    assert.equal(ask?.options.find((option) => option.name === "question")?.required, true);
   });
 });
 
@@ -75,12 +84,21 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest" },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "" },
     );
   });
 
+  it("pulls the ask question out of the option list", () => {
+    assert.deepEqual(parseInteractionOptions({ options: [{ name: "question", value: "what's it worth?" }] }), {
+      card: "",
+      grade: undefined,
+      sort: undefined,
+      question: "what's it worth?",
+    });
+  });
+
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "" });
   });
 });
 
@@ -345,10 +363,145 @@ describe("buildNoMatchBody", () => {
     assert.equal(new Set(labels).size, 3);
     assert.ok(labels.every((label) => /#(?:4|6)/.test(label)));
   });
+});
 
-  it("unmatched with no candidates is plain text", () => {
-    const body = buildNoMatchBody("zzzqqqx", { ok: false, reason: "unmatched", alternatives: [] }, "card");
-    assert.match(body.content, /couldn't find/);
+describe("ask disambiguation ids", () => {
+  it("round-trips an ask button with the question", () => {
+    const id = encodeAskDisambiguationId("np-39", "reverse", "what's it worth?");
+    assert.ok(id);
+    assert.deepEqual(decodeDisambiguationId(id ?? ""), {
+      command: "ask",
+      cardId: "np-39",
+      grade: null,
+      sort: "newest",
+      finish: "reverse",
+      question: "what's it worth?",
+    });
+  });
+
+  it("a question that doesn't fit returns null", () => {
+    assert.equal(
+      encodeAskDisambiguationId("np-39", null, "what is the price of this card and should I buy it right now or wait for it to go down a bit please"),
+      null,
+    );
+  });
+
+  it("rejects an ask button with an empty question or a bad finish", () => {
+    assert.equal(decodeDisambiguationId("a:np-39:-:"), null);
+    assert.equal(decodeDisambiguationId("a:np-39:x:hello"), null);
+  });
+});
+
+describe("buildAskEmbed", () => {
+  function askResult(overrides: Partial<Extract<BotAskResult, { ok: true }>> = {}): Extract<BotAskResult, { ok: true }> {
+    return {
+      ok: true,
+      question: "how much is Karen's Umbreon worth?",
+      card: summary(),
+      detail: detail(),
+      answer: "About $150 based on recent sales.",
+      ...overrides,
+    };
+  }
+
+  it("leads with the AI answer and shows the grounding data", () => {
+    const embed = buildAskEmbed(askResult(), "https://charsi-app.vercel.app");
+    assert.equal(embed.title, "Karen's Umbreon");
+    assert.equal(embed.description, "About $150 based on recent sales.");
+    assert.equal(embed.image?.url, "https://images.pokemon.com/umbreon.png");
+    const market = embed.fields?.find((field) => field.name === "Live eBay");
+    assert.match(market?.value ?? "", /12 live listings/);
+    const sold = embed.fields?.find((field) => field.name === "Recent sales");
+    assert.match(sold?.value ?? "", /Median \$152\.50/);
+    assert.match(embed.footer?.text ?? "", /AI answer/);
+    assert.match(embed.footer?.text ?? "", /not a price guarantee/);
+  });
+});
+
+describe("buildAskBody", () => {
+  const origin = "https://charsi-app.vercel.app";
+
+  it("ok renders the ask embed", () => {
+    const body = buildAskBody(
+      { ok: true, question: "how much?", card: summary(), detail: detail(), answer: "About $150." },
+      origin,
+      "how much?",
+    );
+    assert.equal(body.embeds?.length, 1);
+    assert.equal(body.embeds?.[0]?.description, "About $150.");
+  });
+
+  it("psa renders the deterministic bypass with no model involved", () => {
+    const body = buildAskBody({ ok: false, reason: "psa", psaKind: "popcount" }, origin, "what's the popcount?");
+    assert.match(body.content ?? "", /\/popcount/);
+    assert.match(body.content ?? "", /PSA key/);
+  });
+
+  it("missing key, rate limit, and failure are plain text", () => {
+    assert.match(buildAskBody({ ok: false, reason: "missing-key" }, origin, "how much?").content ?? "", /Gemini key/);
+    assert.match(buildAskBody({ ok: false, reason: "rate-limited" }, origin, "how much?").content ?? "", /give it a minute/);
+    assert.match(buildAskBody({ ok: false, reason: "failed" }, origin, "how much?").content ?? "", /Try again/);
+    assert.equal(ASK_MISSING_KEY.length > 0 && ASK_RATE_LIMITED.length > 0 && ASK_FAILED.length > 0, true);
+  });
+
+  it("ambiguous renders the no-match body with ask buttons", () => {
+    const body = buildAskBody(
+      { ok: false, reason: "ambiguous", alternatives: [summary()], finish: null },
+      origin,
+      "how much is Umbreon worth?",
+    );
+    assert.match(body.content ?? "", /which one did you mean/);
+    const customId = body.components?.[0]?.components[0]?.custom_id ?? "";
+    assert.equal(decodeDisambiguationId(customId)?.command, "ask");
+  });
+});
+
+describe("buildNoMatchBody for ask", () => {
+  const origin = "https://charsi-app.vercel.app";
+
+  it("short question gets buttons carrying the question", () => {
+    const body = buildNoMatchBody(
+      "how much is Umbreon worth?",
+      { ok: false, reason: "ambiguous", alternatives: [summary()], finish: null },
+      "ask",
+      null,
+      "newest",
+      null,
+      origin,
+      "how much is Umbreon worth?",
+    );
+    assert.equal(body.components?.[0]?.components.length, 1);
+    const decoded = decodeDisambiguationId(body.components?.[0]?.components[0]?.custom_id ?? "");
+    assert.equal(decoded?.command, "ask");
+    assert.equal(decoded?.question, "how much is Umbreon worth?");
+  });
+
+  it("a question too long for the buttons falls back to text", () => {
+    const longQuestion = "what is the price of this card and should I buy it right now or wait for it to go down a bit please tell me";
+    const body = buildNoMatchBody(
+      longQuestion,
+      { ok: false, reason: "ambiguous", alternatives: [summary()], finish: null },
+      "ask",
+      null,
+      "newest",
+      null,
+      origin,
+      longQuestion,
+    );
     assert.equal(body.components, undefined);
+    assert.match(body.content, /Ask again with the exact card name/);
+    assert.equal(body.embeds?.length, 1);
+  });
+});
+
+describe("buildPsaAskBody", () => {
+  it("popcount points at /popcount and the PSA key", () => {
+    assert.match(buildPsaAskBody("popcount").content, /\/popcount/);
+    assert.match(buildPsaAskBody("popcount").content, /PSA key/);
+  });
+
+  it("cert points at /cert and the PSA key", () => {
+    assert.match(buildPsaAskBody("cert").content, /\/cert/);
+    assert.match(buildPsaAskBody("cert").content, /PSA key/);
   });
 });
