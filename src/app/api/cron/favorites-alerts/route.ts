@@ -1,5 +1,6 @@
 import { getCatalog } from "@/lib/catalog";
 import { listAllInBucket } from "@/lib/collection-store";
+import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM } from "@/lib/discord";
 import { ebayConfigured } from "@/lib/ebay";
 import {
   EBAY_ALERT_MAX_FAVORITES_PER_RUN,
@@ -13,11 +14,17 @@ import {
 import { buildAlertEmail, emailConfigured, sendEmail, type AlertListing } from "@/lib/email";
 import {
   MAX_FAVORITES_PER_RUN,
+  channelSendsDiscord,
+  channelSendsEmail,
+  clearDiscordDmFailures,
+  DISCORD_DM_MAX_FAILURES,
   favoritesFromEntries,
+  getAlertChannels,
   getSentListingIds,
   listEnabledAlertUsers,
   listRecentActiveListings,
   matchNewListings,
+  recordDiscordDmFailure,
   recordSentAlerts,
 } from "@/lib/favorites-store";
 import { cronGuard, dbErrorResponse } from "@/lib/market-guard";
@@ -28,16 +35,24 @@ import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-sto
 import { sweepStaleReservations } from "@/lib/order-store";
 
 /**
- * Vercel Cron: email users about new listings for their favorited cards.
+ * Vercel Cron: notify users about new listings for their favorited cards.
  * Called daily (or on whatever schedule is configured) with
  * `Authorization: Bearer <CRON_SECRET>`.
  *
- * One summary email per user, only for listings created in the last 25
- * hours that the user has not already been emailed about — Charsi
+ * One summary per user, only for listings created in the last 25
+ * hours that the user has not already been told about — Charsi
  * listings and new eBay listings for the same favorites, in the same
- * email. The eBay pass searches at most 10 favorites per run (max 2
- * per user), stalest first, and is email-only: it never marks
+ * message. The eBay pass searches at most 10 favorites per run (max 2
+ * per user), stalest first, and is best-effort: it never marks
  * favorites seen, so the wishlist blue dot stays Charsi-only.
+ *
+ * Delivery follows the user's channel choice (user_alerts.channel,
+ * migration 010): 'email' sends one ReSend summary email, 'discord'
+ * sends one DM from the Charsi bot, 'both' sends both. A DM that fails
+ * falls back to email for that run. Sent rows are recorded in the same
+ * dedupe tables whichever channel delivered them, so switching channels
+ * never re-sends old listings — and a user with no working channel is
+ * skipped without recording, so the next run retries them.
  *
  * The auction pass runs first: it closes expired Charsi auctions (the
  * daily sweep backstop for lazy close on read), releases stale
@@ -46,8 +61,8 @@ import { sweepStaleReservations } from "@/lib/order-store";
  * until migration 008 is applied.
  *
  * Bounded: at most 50 users and 200 listings per run. One bad user or
- * email never fails the whole run. Returns
- * { sent, users, skipped, unconfigured, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased }.
+ * send never fails the whole run. Returns
+ * { sent, users, skipped, unconfigured, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased, dmSent, dmFailed }.
  */
 export async function GET(request: Request) {
   const blocked = cronGuard(request);
@@ -77,7 +92,10 @@ export async function GET(request: Request) {
       auctionsSkipped = true;
     }
     const users = await listEnabledAlertUsers(50);
-    if (!emailConfigured()) {
+    // Delivery needs at least one channel: email (ReSend) or Discord DMs
+    // (bot token). With neither configured the scan is pointless, so the
+    // run stops here the same way it used to for email alone.
+    if (!emailConfigured() && !discordConfigured()) {
       return Response.json({
         sent: 0,
         users: users.length,
@@ -88,8 +106,11 @@ export async function GET(request: Request) {
         auctionReminders,
         auctionsSkipped,
         reservationsReleased,
+        dmSent: 0,
+        dmFailed: 0,
       });
     }
+    const channels = await getAlertChannels(users.map((user) => user.userId));
     const wishlists = await listAllInBucket("wishlists");
     const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
     const favoritesByUser = new Map(users.map((user) => [user.userId, favoritesFromEntries(byUser.get(user.userId) ?? []).slice(0, MAX_FAVORITES_PER_RUN)]));
@@ -121,6 +142,8 @@ export async function GET(request: Request) {
     let sent = 0;
     let skipped = 0;
     let ebayChecked = 0;
+    let dmSent = 0;
+    let dmFailed = 0;
     for (const user of users) {
       try {
         const favorites = favoritesByUser.get(user.userId) ?? [];
@@ -160,11 +183,38 @@ export async function GET(request: Request) {
           skipped += 1;
           continue;
         }
-        // The cron caller only knows the Discord id, not the user's name,
-        // so the greeting falls back to "Hi there".
-        const email = buildAlertEmail("", listings);
-        const result = await sendEmail({ to: user.email, ...email });
-        if (!result.ok) {
+        // Delivery follows the user's channel choice. A DM that fails
+        // falls back to email for this run; a user with no working
+        // channel is skipped without recording, so the next run retries
+        // them. One summary per user per run, whichever channel sends it.
+        const preference = channels.get(user.userId) ?? { channel: "email" as const, dmFailures: 0 };
+        const wantEmail = channelSendsEmail(preference.channel) && emailConfigured();
+        const wantDm =
+          channelSendsDiscord(preference.channel) && discordConfigured() && preference.dmFailures < DISCORD_DM_MAX_FAILURES;
+        if (!wantEmail && !wantDm) {
+          skipped += 1;
+          continue;
+        }
+        let delivered = false;
+        if (wantDm) {
+          const dm = await sendDiscordDM(user.userId, buildAlertDMEmbeds(listings));
+          if (dm.ok) {
+            delivered = true;
+            dmSent += 1;
+            await clearDiscordDmFailures(user.userId);
+          } else {
+            dmFailed += 1;
+            await recordDiscordDmFailure(user.userId);
+          }
+        }
+        if (wantEmail) {
+          // The cron caller only knows the Discord id, not the user's name,
+          // so the greeting falls back to "Hi there".
+          const email = buildAlertEmail("", listings);
+          const result = await sendEmail({ to: user.email, ...email });
+          if (result.ok) delivered = true;
+        }
+        if (!delivered) {
           skipped += 1;
           continue;
         }
@@ -179,7 +229,7 @@ export async function GET(request: Request) {
         skipped += 1;
       }
     }
-    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased });
+    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased, dmSent, dmFailed });
   } catch (error) {
     return dbErrorResponse(error);
   }

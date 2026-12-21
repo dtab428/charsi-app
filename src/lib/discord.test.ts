@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import type { AlertListing } from "./email";
+
+// Discord bot transport (slice 1: DM alerts; slice 2: interaction
+// verification). The DM sender is tested with a mocked fetch, the same
+// way ebay-alerts.test.ts mocks eBay; no bot token is ever needed.
+
+function listing(overrides: Partial<AlertListing> = {}): AlertListing {
+  return { cardName: "Karen's Umbreon", printLabel: "Holo", priceCents: 12345, url: "https://www.ebay.com/itm/1", ...overrides };
+}
+
+describe("discordConfigured", () => {
+  it("is false without a token and true with one", () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    assert.equal(discordConfigured(), false);
+    process.env.DISCORD_BOT_TOKEN = "x";
+    assert.equal(discordConfigured(), true);
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+});
+
+describe("verifyDiscordInteraction", () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const publicKeyHex = spki.subarray(spki.length - 32).toString("hex");
+  const timestamp = "1703000000";
+  const body = JSON.stringify({ type: 1 });
+  const signature = crypto.sign(null, Buffer.from(timestamp + body, "utf8"), privateKey).toString("hex");
+
+  it("accepts a real signature", () => {
+    assert.equal(verifyDiscordInteraction(publicKeyHex, signature, timestamp, body), true);
+  });
+
+  it("rejects a tampered body", () => {
+    assert.equal(verifyDiscordInteraction(publicKeyHex, signature, timestamp, `${body} `), false);
+  });
+
+  it("rejects a wrong signature", () => {
+    assert.equal(verifyDiscordInteraction(publicKeyHex, "00".repeat(64), timestamp, body), false);
+  });
+
+  it("rejects malformed keys", () => {
+    assert.equal(verifyDiscordInteraction("zz", signature, timestamp, body), false);
+    assert.equal(verifyDiscordInteraction("", signature, timestamp, body), false);
+  });
+});
+
+describe("buildAlertDMEmbeds", () => {
+  it("returns no embeds for no listings", () => {
+    assert.deepEqual(buildAlertDMEmbeds([]), []);
+  });
+
+  it("one listing becomes one embed with a link and price", () => {
+    const [embed] = buildAlertDMEmbeds([listing()]) as [DiscordEmbed];
+    assert.equal(embed.title, "1 new listing for your wishlist");
+    assert.match(embed.description ?? "", /Karen's Umbreon/);
+    assert.match(embed.description ?? "", /\$123\.45/);
+    assert.match(embed.description ?? "", /https:\/\/www\.ebay\.com\/itm\/1/);
+  });
+
+  it("a listing without a price says so instead of $0.00", () => {
+    const [embed] = buildAlertDMEmbeds([listing({ priceCents: 0 })]) as [DiscordEmbed];
+    assert.match(embed.description ?? "", /price not shown/);
+  });
+
+  it("long lists truncate under Discord's 4096-character cap", () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      listing({ cardName: `Test Card Number ${i} With A Fairly Long Name`, url: `https://www.ebay.com/itm/${i}` }),
+    );
+    const embeds = buildAlertDMEmbeds(many);
+    assert.equal(embeds.length, 1);
+    assert.ok((embeds[0]?.description?.length ?? 0) <= 4096);
+    assert.match(embeds[0]?.description ?? "", /more new listings/);
+  });
+});
+
+describe("sendDiscordDM", () => {
+  const realFetch = globalThis.fetch;
+  let openStatus = 200;
+  let calls: { url: string; body: string }[] = [];
+
+  before(() => {
+    globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+      calls.push({ url: String(url), body: init?.body ?? "" });
+      if (String(url).endsWith("/users/@me/channels")) {
+        if (openStatus !== 200) return { ok: false, status: openStatus, json: async () => ({}) } as unknown as Response;
+        return { ok: true, status: 200, json: async () => ({ id: "dm-123" }) } as unknown as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ id: "msg-1" }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("reports unconfigured without a token and never fetches", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    calls = [];
+    const result = await sendDiscordDM("123456789", buildAlertDMEmbeds([listing()]));
+    assert.deepEqual(result, { configured: false, ok: false });
+    assert.equal(calls.length, 0);
+  });
+
+  it("opens a DM channel then posts the embeds", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    openStatus = 200;
+    calls = [];
+    const result = await sendDiscordDM("123456789", buildAlertDMEmbeds([listing()]));
+    assert.deepEqual(result, { configured: true, ok: true });
+    assert.equal(calls.length, 2);
+    assert.match(calls[0]?.url ?? "", /\/users\/@me\/channels$/);
+    assert.match(calls[1]?.url ?? "", /\/channels\/dm-123\/messages$/);
+    assert.match(calls[1]?.body ?? "", /Karen's Umbreon/);
+  });
+
+  it("a 403 opening the DM explains DMs are closed", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    openStatus = 403;
+    calls = [];
+    const result = await sendDiscordDM("123456789", buildAlertDMEmbeds([listing()]));
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /DM/);
+    assert.equal(calls.length, 1);
+  });
+
+  it("rejects a bad user id without fetching", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    calls = [];
+    const result = await sendDiscordDM("not-an-id", buildAlertDMEmbeds([listing()]));
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 0);
+  });
+});

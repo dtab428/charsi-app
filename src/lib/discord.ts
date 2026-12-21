@@ -1,0 +1,148 @@
+import crypto from "node:crypto";
+import type { AlertListing } from "./email";
+
+/**
+ * Discord bot transport (slice 1: DM alerts; slice 2: interaction
+ * verification). Plain fetch — no SDK, no gateway, no discord.js.
+ *
+ * The bot token lives in DISCORD_BOT_TOKEN and the interaction public
+ * key in DISCORD_PUBLIC_KEY (Vercel env). No key value is ever written
+ * anywhere; only the env var names appear here. Both send functions
+ * return { configured: false } when their credential is unset and never
+ * throw, the same pattern as the Resend sender in email.ts — so one bad
+ * DM cannot fail a whole cron run.
+ */
+
+export type DiscordEmbedField = {
+  name: string;
+  value: string;
+  inline?: boolean;
+};
+
+export type DiscordEmbed = {
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: number;
+  image?: { url: string };
+  fields?: DiscordEmbedField[];
+  footer?: { text: string };
+};
+
+export type DiscordSendResult = {
+  configured: boolean;
+  ok: boolean;
+  error?: string;
+};
+
+const DISCORD_API = "https://discord.com/api/v10";
+
+/** The Charsi gold from the account page, as a Discord embed color. */
+export const CHARSI_GOLD = 0xd4a574;
+
+export function discordConfigured(): boolean {
+  return Boolean(process.env.DISCORD_BOT_TOKEN?.trim());
+}
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function alertLine(listing: AlertListing): string {
+  const label = listing.printLabel ? `${listing.cardName} · ${listing.printLabel}` : listing.cardName;
+  const price = listing.priceCents > 0 ? dollars(listing.priceCents) : "price not shown";
+  return `- [${label}](${listing.url}) — ${price}`;
+}
+
+/**
+ * Pure: one DM embed for a user's fresh listings. Discord caps an embed
+ * description at 4096 characters, so long lists are cut off with a
+ * "+N more" note instead of failing the send.
+ */
+export function buildAlertDMEmbeds(listings: AlertListing[]): DiscordEmbed[] {
+  if (listings.length === 0) return [];
+  const count = listings.length;
+  const title = count === 1 ? "1 new listing for your wishlist" : `${count} new listings for your wishlist`;
+  const lines: string[] = [];
+  let shown = 0;
+  for (const listing of listings) {
+    const line = alertLine(listing);
+    // Leave room for the "+N more" note and stay under Discord's 4096 cap.
+    if (lines.join("\n").length + line.length + 1 > 3900) break;
+    lines.push(line);
+    shown += 1;
+  }
+  if (shown < count) lines.push(`…and ${count - shown} more new listing${count - shown === 1 ? "" : "s"} — see them on Charsi.`);
+  return [
+    {
+      title,
+      description: lines.join("\n"),
+      color: CHARSI_GOLD,
+      footer: { text: "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page." },
+    },
+  ];
+}
+
+function discordError(status: number): string {
+  if (status === 403) return "Discord would not let the bot DM this user (DMs closed or the bot blocked).";
+  if (status === 404) return "Discord does not know this user.";
+  if (status === 429) return "Discord is rate-limiting DMs right now.";
+  return "Discord did not accept the DM.";
+}
+
+/**
+ * Send embeds as a DM to a Discord user id. Opens the DM channel first
+ * (POST /users/@me/channels), then posts the message. A bot can only DM
+ * users it shares a server with (or who DM'd it first) — a 403 here is
+ * the normal signal for that, and the caller falls back to email.
+ */
+export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[]): Promise<DiscordSendResult> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false };
+  if (!/^[0-9]{5,25}$/.test(userId)) return { configured: true, ok: false, error: "Not a Discord user id." };
+  if (embeds.length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  const headers = { authorization: `Bot ${token}`, "content-type": "application/json" };
+  try {
+    const open = await fetch(`${DISCORD_API}/users/@me/channels`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ recipient_id: userId }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!open.ok) return { configured: true, ok: false, error: discordError(open.status) };
+    const channel = (await open.json()) as { id?: unknown };
+    if (typeof channel.id !== "string") return { configured: true, ok: false, error: "Discord did not open a DM channel." };
+    const send = await fetch(`${DISCORD_API}/channels/${channel.id}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ embeds }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!send.ok) return { configured: true, ok: false, error: discordError(send.status) };
+    return { configured: true, ok: true };
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+}
+
+/**
+ * Pure: verify a Discord interaction request signature (Ed25519 over
+ * timestamp + raw body). Discord sends the signature and timestamp as
+ * x-signature-ed25519 / x-signature-timestamp headers. Node's crypto
+ * verifies Ed25519 natively; the public key arrives as 32 raw bytes,
+ * wrapped in the DER SPKI prefix Node expects. Any malformed input is
+ * a verification failure, never a throw.
+ */
+export function verifyDiscordInteraction(publicKeyHex: string, signatureHex: string, timestamp: string, body: string): boolean {
+  try {
+    const publicKeyBytes = Buffer.from(publicKeyHex.trim(), "hex");
+    const signatureBytes = Buffer.from(signatureHex.trim(), "hex");
+    if (publicKeyBytes.length !== 32 || signatureBytes.length !== 64) return false;
+    // DER-encoded SPKI wrapping of a raw Ed25519 public key.
+    const derPrefix = Buffer.from("302a300506032b6570032100", "hex");
+    const key = crypto.createPublicKey({ key: Buffer.concat([derPrefix, publicKeyBytes]), format: "der", type: "spki" });
+    return crypto.verify(null, Buffer.from(timestamp + body, "utf8"), key, signatureBytes);
+  } catch {
+    return false;
+  }
+}

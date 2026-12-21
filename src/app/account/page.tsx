@@ -8,7 +8,7 @@ import { PayoutsSection } from "@/components/payouts-section";
 import { Button } from "@/components/ui/button";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { getAlertSettings, setAlertsEnabled, upsertAlertSettings, validateAlertEmail } from "@/lib/favorites-store";
+import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
 import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
@@ -20,7 +20,8 @@ import { stripeStatus } from "@/lib/stripe";
 export const metadata: Metadata = { title: "Account · Charsi" };
 
 const ALERT_NOTICES: Record<string, string> = {
-  saved: "Alert email saved. You’ll get one email when a card on your wishlist gets a new listing.",
+  saved: "Alerts saved. You’ll get one message when a card on your wishlist gets a new listing.",
+  "saved-nochannel": "Alerts saved for email. The Discord channel choice needs the database update (migration 010) before it can be saved.",
   disabled: "Listing alerts turned off.",
   invalid: "Enter a valid email address.",
   error: "Alerts live in the database, which isn’t configured yet.",
@@ -56,14 +57,15 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
   );
 }
 
-/** Save the alert email from the account-page form, then reload with a one-line notice. */
+/** Save the alert email + channel from the account-page form, then reload with a one-line notice. */
 async function saveAlertEmail(formData: FormData) {
   "use server";
   const user = await currentUser();
   if (!user) redirect("/account?alerts=error");
   const enabled = formData.get("enabled") === "on";
   const email = validateAlertEmail(formData.get("email"));
-  let outcome: "saved" | "disabled" | "invalid" | "error";
+  const channel: AlertChannel | null = parseAlertChannel(formData.get("channel"));
+  let outcome: "saved" | "saved-nochannel" | "disabled" | "invalid" | "error";
   try {
     if (!email) {
       // No (valid) email typed: the only thing left to do is turn off a saved address.
@@ -72,6 +74,11 @@ async function saveAlertEmail(formData: FormData) {
     } else {
       await upsertAlertSettings(user.id, email, enabled);
       outcome = enabled ? "saved" : "disabled";
+    }
+    // Channel choice is separate (migration 010): a missing column never
+    // blocks the email save — the user just stays on email.
+    if (outcome === "saved" && channel) {
+      if (!(await setAlertChannel(user.id, channel))) outcome = "saved-nochannel";
     }
   } catch (error) {
     if (error instanceof DatabaseUnavailableError) outcome = "error";
@@ -99,6 +106,8 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
     if (error instanceof DatabaseUnavailableError) alertsUnconfigured = true;
     else throw error;
   }
+  // Channel choice reads as 'email' until migration 010 is applied.
+  const alertChannel = await getAlertChannel(userId);
   // Payouts (migration 009) and real orders: both read as "not set up"
   // when the tables aren't there yet, never an error page.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
@@ -148,7 +157,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
         ) : (
           <form action={saveAlertEmail} className="flex flex-col items-start gap-3">
             <p className="text-sm text-[#b3a694]">
-              Get one email when a card on your wishlist gets a new listing. Discord sign-in doesn’t share your email, so type the address to use.
+              Get one message when a card on your wishlist gets a new listing. Discord sign-in doesn’t share your email, so type the address to use — it stays the fallback when a Discord DM can’t be delivered.
             </p>
             <label className="flex w-full max-w-sm flex-col gap-1 text-sm text-[#f3ecdf]">
               Email for alerts
@@ -161,9 +170,25 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
                 className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]"
               />
             </label>
+            <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+              <legend className="text-[#f3ecdf]">Where to send alerts</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="channel" value="email" defaultChecked={alertChannel === "email"} />
+                Email
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="channel" value="discord" defaultChecked={alertChannel === "discord"} />
+                Discord DM from the Charsi bot
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="channel" value="both" defaultChecked={alertChannel === "both"} />
+                Both email and Discord DM
+              </label>
+              <p className="text-xs text-[#b3a694]">Discord DMs need you to share a server with the Charsi bot (LowPopping). If a DM can’t be delivered, the email goes out instead.</p>
+            </fieldset>
             <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
               <input type="checkbox" name="enabled" defaultChecked={alertSettings?.enabled ?? true} />
-              Email me about new listings
+              Send me alerts about new listings
             </label>
             {alertsNotice ? <p className="text-sm text-[#ecd0ab]">{alertsNotice}</p> : null}
             <Button type="submit">Save alerts</Button>
