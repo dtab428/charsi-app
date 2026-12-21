@@ -8,6 +8,28 @@ const RESERVED_CODES = new Set(["ex", "hp", "v"]);
 const NOISE = new Set(["pokemon", "card", "cards", "the", "a", "of", "and"]);
 const STAGES = new Set(["ex", "gx", "v", "vmax", "vstar", "break", "mega"]);
 
+// A reverse holo is a parallel of a card that also exists without foil —
+// it never exists for cards that are already a foil treatment of their
+// own (Bulbapedia: a reverse holo is usually available for every card
+// except Ultra Rare and Secret Rare cards and full-art cards). The
+// catalog carries the marker in the card's subtypes (ex, GX, V, LEGEND,
+// gold star, Prime...) or its rarity (Rare Ultra, Illustration Rare,
+// Secret Rare...). LEGENDs are the case Dan hit: Pokemon.com's own
+// HS—Undaunted checklist says cards 81–90 "come in one foil version",
+// and the only non-holo print of a LEGEND is the World Championship
+// deck version — a separate product, not a reverse holo. A card with
+// none of these markers is assumed to have a reverse holo in its set.
+const NO_REVERSE_SUBS = new Set(["ex", "gx", "v", "vmax", "vstar", "mega", "tag team", "break", "prime", "star", "prism star", "legend", "radiant", "v-union", "level-up", "ace spec", "eternamax"]);
+const NO_REVERSE_RARITY = ["ultra rare", "rare ultra", "secret", "rainbow", "illustration rare", "hyper rare", "double rare", "shiny", "amazing rare", "radiant", "prism star", "shining", "ace spec", "mega hyper"];
+
+function finishSupported(card: CatalogCard, finish: LineFinish | null): boolean {
+  if (finish !== "reverse") return true;
+  if (card.subs.some((sub) => NO_REVERSE_SUBS.has(sub.toLowerCase()))) return false;
+  const rarity = card.rarity.toLowerCase();
+  if (NO_REVERSE_RARITY.some((phrase) => rarity.includes(phrase))) return false;
+  return true;
+}
+
 // Dan's stated preference (Dec 8 2026): when he says "corocoro mew" he
 // means the 2001 Shining Mew (CoroCoro Comic May bonus card), not the
 // 1997 glossy Mew. The 1997 Mew's display name is an exact match for the
@@ -185,12 +207,52 @@ function tokenWeight(card: CatalogCard, token: string): number {
   return Math.max(0, ...tokens.map((printed) => nearWeight(token, printed)));
 }
 
-function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], number: string | null, modifiers: string[], finish: LineFinish | null): number {
+// A query word that is also a set's name (e.g. "deoxys" → the EX Deoxys
+// set) is a set hint when the remaining words name a card in that set.
+// findSet() won't consume the word in that case: the joint-name guard
+// keeps it as a card-name word because "rayquaza deoxys" jointly names
+// the Rayquaza & Deoxys LEGEND cards. The hint keeps the word as a name
+// token for cards outside the set (the LEGEND still matches it by name)
+// but lets the set's own cards rank on it — a candidate whose set
+// matches a query word ranks above one whose name merely contains it.
+function setHint(catalog: IndexedCatalog, tokens: string[], consumed: Set<number>, number: string | null): { setIds: string[]; words: string[] } {
+  let best: { setIds: string[]; words: string[] } | null = null;
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (consumed.has(index)) continue;
+    const token = tokens[index] ?? "";
+    if (token.length < 3 || RESERVED_CODES.has(token) || NOISE.has(token)) continue;
+    const alias = catalog.aliases.find((entry) => entry.words.length === 1 && entry.words[0] === token);
+    if (!alias) continue;
+    // The other words must point at the set: some card in the hinted set
+    // has to cover them. Stages are scored separately, so they don't
+    // count here — "rayquaza deoxys ex" still hints EX Deoxys.
+    const rest = tokens.filter((word, other) => other !== index && !consumed.has(other) && !NOISE.has(word) && !STAGES.has(word) && word !== number);
+    if (rest.length === 0) continue;
+    const covers = alias.sets.some((setId) =>
+      (catalog.setIndex.get(setId) ?? []).some((cardIndex) => {
+        const card = catalog.cards[cardIndex] as CatalogCard;
+        return rest.every((word) => tokenWeight(card, word) >= 0.86);
+      }),
+    );
+    if (!covers) continue;
+    const hit = { setIds: alias.sets, words: [token] };
+    if (!best || hit.setIds.length < best.setIds.length) best = hit;
+  }
+  return best ?? { setIds: [], words: [] };
+}
+
+function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], number: string | null, modifiers: string[], finish: LineFinish | null, setHintIds: string[] = [], hintWords: string[] = []): number {
   const tokens = cardTokens(card);
+  const inHintedSet = setHintIds.length > 0 && setHintIds.includes(card.set);
+  // Inside the hinted set the hint word is the set, not the name — score
+  // the card on the remaining words. "rayquaza" alone names Rayquaza #22
+  // exactly; scoring it on "rayquaza deoxys" would punish it for not
+  // being the LEGEND, whose name contains both words.
+  const effectiveTokens = inHintedSet ? nameTokens.filter((token) => !hintWords.includes(token)) : nameTokens;
   let nameScore = 0.42;
-  if (nameTokens.length > 0) {
+  if (effectiveTokens.length > 0) {
     let hit = 0;
-    for (const token of nameTokens) {
+    for (const token of effectiveTokens) {
       if (tokens.includes(token)) {
         hit += 1;
         continue;
@@ -198,8 +260,8 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
       const best = Math.max(0, ...tokens.map((printed) => nearWeight(token, printed)));
       hit += best;
     }
-    const recall = hit / nameTokens.length;
-    const joined = nameTokens.join(" ");
+    const recall = hit / effectiveTokens.length;
+    const joined = effectiveTokens.join(" ");
     // Similarity is judged against the display name only — search tokens
     // (romaji, species fallbacks) earn recall but must not drag the ratio
     // or the extra-token penalty down.
@@ -208,12 +270,13 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
     const distance = levenshtein(joined, printed, 12);
     const ratio = 1 - distance / Math.max(joined.length, printed.length, 1);
     const exact = joined === printed ? 0.12 : 0;
-    const extra = Math.max(0, display.length - nameTokens.length) * 0.035;
+    const extra = Math.max(0, display.length - effectiveTokens.length) * 0.035;
     nameScore = 0.64 * recall + 0.36 * Math.max(0, ratio) + exact - extra;
   }
 
   let score = nameScore * 0.62;
   if (setIds.length > 0) score += setIds.includes(card.set) ? 0.23 : -0.3;
+  if (inHintedSet) score += 0.15;
   if (number) score += numbersEqual(number, card.num) ? 0.32 : -0.38;
   // The finish only breaks near-ties between printings of the same card:
   // "dragonite expedition holo" names #9 (Rare Holo) and #43 (Rare)
@@ -226,7 +289,7 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
   // printings are separated by the desk's variant/stamp logic instead.
   if (finish === "holo") score += /holo/i.test(card.rarity) && !/reverse/i.test(card.rarity) ? 0.06 : -0.06;
 
-  for (const stage of nameTokens) {
+  for (const stage of effectiveTokens) {
     if (!STAGES.has(stage)) continue;
     score += hasStage(card, tokens, stage) ? 0.05 : -0.07;
   }
@@ -323,6 +386,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
     }
   }
   const effective = number ? { ...line, number } : line;
+  const hint = setHint(catalog, line.tokens, located.consumed, number);
   const nameTokens = nameTokensOf(effective, located.consumed);
   const base = {
     raw: line.raw,
@@ -342,7 +406,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
   const ranked: Scored[] = collect(catalog, nameTokens, located.setIds, number)
     .map((index) => ({
       index,
-      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, number, line.modifiers, line.finish),
+      score: scoreCard(catalog.cards[index] as CatalogCard, nameTokens, located.setIds, number, line.modifiers, line.finish, hint.setIds, hint.words),
       corrections: [],
     }))
     .sort((a, b) => b.score - a.score);
@@ -382,6 +446,23 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
         preferred = true;
       }
     }
+    best = ranked[0] as Scored;
+    second = ranked[1];
+  }
+
+  // A finish that cannot exist on a card is a mismatch signal, not a
+  // printing question (see finishSupported above). Stable partition:
+  // every candidate that can carry the finish ranks above every
+  // candidate that can't, keeping score order inside each group. A tie
+  // between a reverse-capable card and a gold star or an ex breaks toward
+  // the card the finish can describe ("rayquaza deoxys reverse":
+  // Rayquaza #22 over Rayquaza ★ #107 and Rayquaza ex #102, all in EX
+  // Deoxys). When nothing can carry the finish, the order doesn't
+  // change. Demoted cards keep their score and can still show as
+  // alternatives.
+  if (line.finish === "reverse") {
+    const supports = (entry: Scored) => finishSupported(catalog.cards[entry.index] as CatalogCard, line.finish);
+    ranked.sort((a, b) => Number(!supports(a)) - Number(!supports(b)));
     best = ranked[0] as Scored;
     second = ranked[1];
   }

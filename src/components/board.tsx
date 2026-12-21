@@ -195,13 +195,12 @@ function CardDesk({
   const buyNow = shown ? lanes?.buyNow ?? emptyLane(shown, "bin") : null;
 
   return (
-    <li id={`desk-card-${item.key}`} className="scroll-mt-24 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
+    <li id={`desk-card-${item.key}`} className="scroll-mt-36 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
       <div className="flex gap-3 sm:gap-5">
         <div inert={hold} className={`${dim} ${columns === 2 ? "w-24 shrink-0 self-start sm:w-32" : "w-24 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (
             <div>
               <Face card={shown} src={picture} finish={finish} badge={printings.length > 1} slab={view.condition === "raw" || view.condition === "all" ? null : { company: view.condition, grade: view.grade }} onZoom={onZoom} />
-              {finish === "reverse" && reverseStamp(shown.setId) ? <p className="mt-1 text-center text-[10px] leading-tight text-[#b3a694]">Set logo placed on the holo photo.</p> : null}
             </div>
           ) : (
             <div className="flex aspect-[63/88] items-end rounded-md border border-dashed border-white/15 p-2 text-xs text-[#b3a694]">{item.raw}</div>
@@ -286,6 +285,7 @@ function CardDesk({
                 needsPick={active.needsPick}
                 missing={active.missing}
                 stamped={Boolean(reverseStamp(card.setId))}
+                worldChampionship={shown?.subtypes.includes("LEGEND") ?? false}
                 captionFor={(entry) => {
                   if (family.length < 2) return "";
                   const owner = family.find((member) => member.id === entry.cardId);

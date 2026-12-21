@@ -47,6 +47,8 @@ export type Feed = {
   more: FeedRow[];
   notice: string | null;
   empty: string | null;
+  /** One-line answer first ("PSA 8 · Live $3,093–$15,000 · 10 listings · Market $2,585"). Only real numbers, never invented. */
+  summary: string | null;
 };
 
 const TOP = Number.MAX_SAFE_INTEGER;
@@ -135,6 +137,10 @@ export function buildFeed(input: {
   let notice: string | null = null;
   const keep = (source: FeedSource) => allowed(filters.source, source);
   const averages = filters.source === "cardmarket" ? ended : more;
+  // Summary inputs, filled by whichever branch runs: the market price for
+  // the active view and the 7-day Cardmarket sold average, if either exists.
+  let summaryMarket: { amount: number; currency: string } | null = null;
+  let summarySold7: number | null = null;
 
   if (filters.condition === "raw" || filters.condition === "all") {
     const wear: WearFilter = filters.condition === "all" ? "any" : filters.wear === "any" || isWear(filters.wear) ? filters.wear : "any";
@@ -146,6 +152,8 @@ export function buildFeed(input: {
     const nearMintHref = affiliateUrl(tcgplayerProductUrl(httpsHref(variant?.productUrl ?? quote?.productUrl, tcgplayerSearchUrl(card)), variant?.key, "NM"));
     const cardmarketHref = httpsHref(quote?.cardmarket?.url, cardmarketSearchUrl(card));
     const sales = saleAverages(quote, variant);
+    if (variant?.market != null) summaryMarket = { amount: variant.market, currency: variant.currency };
+    if (sales?.avg7 != null) summarySold7 = sales.avg7;
 
     if (keep("ebay")) {
       ended.push({
@@ -378,6 +386,9 @@ export function buildFeed(input: {
       });
     }
     const rawSales = saleAverages(quote, rawVariant);
+    if (hits.length > 0 && hits[0].market != null) summaryMarket = { amount: hits[0].market, currency: hits[0].currency };
+    else if (rawVariant?.market != null) summaryMarket = { amount: rawVariant.market, currency: rawVariant.currency };
+    if (rawSales?.avg7 != null) summarySold7 = rawSales.avg7;
     if (rawSales && keep("cardmarket")) {
       const cardmarketHref = httpsHref(quote?.cardmarket?.url, cardmarketSearchUrl(card));
       const periods: [number | null, string, number][] = [
@@ -410,5 +421,37 @@ export function buildFeed(input: {
   more.sort((a, b) => a.order - b.order);
 
   const empty = ended.length + live.length === 0 ? "Nothing from this source for this view. Try All sources." : null;
-  return { ended, live, more, notice, empty };
+  // The one-line answer: the active view, the live range over the priced
+  // listings (majority currency when a lane mixes them), the market price,
+  // and the 7-day sold average. Any part that has no data is left out;
+  // with no numbers at all there is no summary line.
+  const livePriced: { price: number; currency: string }[] = [];
+  for (const lane of [auctions, buyNow]) {
+    if (lane.status !== "live") continue;
+    for (const listing of lane.listings) {
+      if (listing.price != null) livePriced.push({ price: listing.price, currency: listing.currency });
+    }
+  }
+  const byCurrency = new Map<string, number[]>();
+  for (const entry of livePriced) {
+    const bucket = byCurrency.get(entry.currency);
+    if (bucket) bucket.push(entry.price);
+    else byCurrency.set(entry.currency, [entry.price]);
+  }
+  let liveGroup: { currency: string; prices: number[] } | null = null;
+  for (const [currency, prices] of byCurrency) {
+    if (!liveGroup || prices.length > liveGroup.prices.length) liveGroup = { currency, prices };
+  }
+  const viewLabel = filters.condition === "raw" ? "Raw" : filters.condition === "all" ? "All" : `${filters.condition} ${filters.grade}`;
+  const summaryParts: string[] = [viewLabel];
+  if (liveGroup) {
+    const low = Math.min(...liveGroup.prices);
+    const high = Math.max(...liveGroup.prices);
+    const range = low === high ? show(low, liveGroup.currency) : `${show(low, liveGroup.currency)}–${show(high, liveGroup.currency)}`;
+    summaryParts.push(`Live ${range} · ${liveGroup.prices.length} ${liveGroup.prices.length === 1 ? "listing" : "listings"}`);
+  }
+  if (summaryMarket) summaryParts.push(`Market ${show(summaryMarket.amount, summaryMarket.currency)}`);
+  if (summarySold7 != null) summaryParts.push(`Sold avg (7d) ${show(summarySold7, "EUR")}`);
+  const summary = summaryParts.length > 1 ? summaryParts.join(" · ") : null;
+  return { ended, live, more, notice, empty, summary };
 }

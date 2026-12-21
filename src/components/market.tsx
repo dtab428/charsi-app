@@ -143,26 +143,30 @@ function RowView({ row }: { row: FeedRow }) {
   const [open, setOpen] = useState(false);
   const [photoOk, setPhotoOk] = useState(true);
   const photo = row.image && photoOk ? row.image : null;
+  // Price is the hero: large, on one line, never truncated. The label gets
+  // two lines and the sub wraps in full — the old layout truncated both to
+  // one line inside a half-width lane, so seller names, titles and dates
+  // all chopped off mid-word.
   const body = (
     <>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-medium tracking-[0.08em] whitespace-nowrap uppercase ${BADGE_STYLE[row.source]}`}>
         {row.badge ?? BADGE[row.source]}
       </span>
       <span className="min-w-0 flex-1 text-left">
-        <span className="block truncate text-sm text-[#f3ecdf]">{row.label}</span>
-        {row.sub ? <span className="block truncate text-xs text-[#b3a694]">{row.sub}</span> : null}
+        <span className="block overflow-hidden text-sm leading-snug text-[#f3ecdf] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]">{row.label}</span>
+        {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
       </span>
-      <span className="max-w-[46%] shrink-0 text-right">
+      <span className="shrink-0 text-right">
         {row.link ? (
-          <span className="block text-sm text-[#d4a574]">{row.value} ↗</span>
+          <span className="block text-sm whitespace-nowrap text-[#d4a574]">{row.value} ↗</span>
         ) : (
-          <span className="block font-serif text-xl leading-none text-[#f3ecdf]">{row.value}</span>
+          <span className="block font-serif text-xl leading-none whitespace-nowrap text-[#f3ecdf]">{row.value}</span>
         )}
-        {row.when ? <span className="mt-1 block text-[11px] leading-tight text-[#b3a694]">{row.when}</span> : null}
+        {row.when ? <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">{row.when}</span> : null}
       </span>
     </>
   );
-  const shell = "flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5";
+  const shell = "flex min-w-0 flex-1 items-start gap-3 rounded-xl px-3 py-2.5";
   return (
     <div className="flex w-full min-w-0 items-stretch gap-1 rounded-xl bg-white/[0.06]">
       {photo ? (
@@ -360,9 +364,17 @@ export function CardMarket({
         </div>
       ) : null}
       {needsAsk && ask === undefined ? <FeedRowSkeleton label="Loading condition price" /> : null}
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
-        <Section title="Ended recently" rows={feed.ended} />
+      {feed.summary ? (
+        <p className="rounded-xl bg-white/[0.06] px-3 py-2.5 text-sm leading-snug text-[#f3ecdf]" aria-label="Market summary">
+          {feed.summary}
+        </p>
+      ) : null}
+      {/* One column, full card width, Live now first: the old two-column
+          lanes split a half-width card again, leaving each lane about a
+          quarter of the page and truncating every row. */}
+      <div className="flex min-w-0 flex-col gap-5">
         <Section title="Live now" rows={feed.live} />
+        <Section title="Ended recently" rows={feed.ended} />
       </div>
       {feed.empty ? <p className="rounded-xl bg-white/[0.06] px-3 py-3 text-sm text-[#b3a694]">{feed.empty}</p> : null}
       {feed.notice ? <p className="rounded-xl border border-dashed border-white/15 px-3 py-3 text-xs leading-relaxed text-[#b3a694]">{feed.notice}</p> : null}

@@ -4,7 +4,15 @@ import { Pressable } from "@/components/ui/ripple";
 import { editionOf, finishOf, printingRank, variantLabel, type Finish } from "@/lib/format";
 import type { VariantQuote } from "@/lib/types";
 
-function noteFor(key: string, stamped: boolean): string {
+// The World Championship deck version of a LEGEND card is the only
+// non-holo print in existence: the pack print is holo-only (Pokemon.com's
+// HS—Undaunted checklist: cards 81–90 "come in one foil version"), and
+// TCGplayer lists the non-holo as a separate "World Championship Decks"
+// product (2011 David Cohen). The variant feed still calls it "normal",
+// so a bare "Non-holo" reads like an ordinary printing — it isn't. It
+// has a different back and isn't tournament legal. There is no WC logo
+// asset in the catalog to show; the label and note carry the disclosure.
+function noteFor(key: string, stamped: boolean, worldChampionship: boolean): string {
   const finish = finishOf(key);
   const edition = editionOf(key);
   const shadowless = /shadowless/i.test(key);
@@ -26,7 +34,9 @@ function noteFor(key: string, stamped: boolean): string {
       : finish === "holo"
         ? "Foil on the artwork."
         : finish === "normal"
-          ? "No foil."
+          ? worldChampionship
+            ? "No foil — the World Championship deck print. Different back, not tournament legal."
+            : "No foil."
           : "";
   return [editionNote, finishNote].filter(Boolean).join(" ");
 }
@@ -38,6 +48,7 @@ export function PrintingPicker({
   needsPick,
   missing,
   stamped = false,
+  worldChampionship = false,
   onPick,
   hrefFor,
   captionFor,
@@ -48,6 +59,8 @@ export function PrintingPicker({
   needsPick: boolean;
   missing: Finish | null;
   stamped?: boolean;
+  /** This card's non-holo print is the World Championship deck version (LEGEND cards). */
+  worldChampionship?: boolean;
   onPick?: (cardId: string, key: string) => void;
   hrefFor?: (entry: VariantQuote) => string;
   captionFor?: (entry: VariantQuote) => string;
@@ -62,6 +75,8 @@ export function PrintingPicker({
       : "rounded-full border px-3 py-1.5 text-sm";
     const tone = selected ? "border-transparent bg-[#efe6d4] text-[#241c14]" : large ? "border-[#f0d7a4]/50 bg-[#14110e] hover:bg-white/10" : "border-white/15 hover:bg-white/10";
     const caption = captionFor?.(entry);
+    const isWorldChampionshipNonHolo = worldChampionship && finishOf(entry.key) === "normal";
+    const label = large && isWorldChampionshipNonHolo ? "Non-holo · World Championship deck" : variantLabel(entry.key);
     return (
       <Pressable
         key={`${entry.cardId ?? ""}:${entry.key}`}
@@ -70,9 +85,9 @@ export function PrintingPicker({
         onClick={onPick ? () => onPick(entry.cardId ?? "", entry.key) : undefined}
         className={`${base} ${tone}`}
       >
-        <span className={large ? "text-base font-medium" : ""}>{variantLabel(entry.key)}</span>
+        <span className={large ? "text-base font-medium" : ""}>{label}</span>
         {large && caption ? <span className={`text-[11px] ${selected ? "text-[#241c14]/70" : "text-[#d4a574]"}`}>{caption}</span> : null}
-        {large ? <span className={`text-xs leading-snug ${selected ? "text-[#241c14]/75" : "text-[#b3a694]"}`}>{noteFor(entry.key, stamped)}</span> : null}
+        {large ? <span className={`text-xs leading-snug ${selected ? "text-[#241c14]/75" : "text-[#b3a694]"}`}>{noteFor(entry.key, stamped, worldChampionship)}</span> : null}
       </Pressable>
     );
   };

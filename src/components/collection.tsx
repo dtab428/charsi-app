@@ -163,7 +163,6 @@ function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable,
         <p className="mt-0.5 text-xs text-[#b3a694]">
           {[entry.card.setName, releaseYear(entry.card.releaseDate), entry.card.printedTotal ? `${entry.card.number}/${entry.card.printedTotal}` : entry.card.number, entry.printing ? printingName(entry.printing) : ""].filter(Boolean).join(" · ")}
         </p>
-        {finish === "reverse" && reverseStamp(entry.card.setId) ? <p className="text-[10px] text-[#b3a694]">Set logo placed on the holo photo.</p> : null}
         <p className="mt-2">
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${entry.kind === "graded" ? "bg-[#d4a574]/25 text-[#ecd0ab]" : "bg-white/10 text-[#f3ecdf]"}`}>
             {entry.kind === "graded" ? `${entry.company} ${entry.grade}` : isWear(entry.wear) ? WEAR_LABEL[entry.wear] : "Raw"}
