@@ -184,3 +184,81 @@ describe("marketFor gold-star cards", () => {
     );
   });
 });
+
+// Karen's Umbreon (ja-VS1-091): every live listing is titled "2001
+// POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8". The
+// old language filter dropped any title saying "Japanese" without
+// "English", so both lanes came back empty on the live site while the
+// scanner kept finding the PSA 8 copies. Japanese cards only exist in
+// Japanese, so "Japanese" in the title is the card itself — but the
+// filter still has to drop foreign prints of English cards.
+describe("marketFor Japanese cards", () => {
+  const realFetch = globalThis.fetch;
+
+  function item(title: string, price: number, bids?: number): Record<string, unknown> {
+    return {
+      itemId: `v1|${Math.random().toString(36).slice(2)}|0`,
+      title,
+      itemWebUrl: "https://www.ebay.com/itm/117576024458",
+      price: { value: String(price), currency: "USD" },
+      ...(bids === undefined ? {} : { currentBidPrice: { value: String(price), currency: "USD" }, bidCount: bids }),
+      condition: "Used",
+      thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+      image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+      itemCreationDate: "2026-11-20T00:00:00.000Z",
+      itemEndDate: "2026-12-06T18:15:00.000Z",
+    };
+  }
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      const q = new URL(url).searchParams.get("q") ?? "";
+      const isAuction = url.includes("buyingOptions%3A%7BAUCTION%7D") || url.includes("buyingOptions:{AUCTION}");
+      const titles = q.includes("Karen")
+        ? isAuction
+          ? [item("2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8", 3000, 1)]
+          : [item("2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8", 3499)]
+        : [item("Umbreon ex 112/115 Japanese Holo PSA 8", 3000)];
+      return { ok: true, status: 200, json: async () => ({ itemSummaries: titles }) };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  });
+
+  it("keeps Japanese-titled listings for a Japanese card, in both lanes and under PSA 8", async () => {
+    const catalog = getCatalog();
+    const karen = toPublic(catalog, catalog.cards.find((card) => card.id === "ja-VS1-091")!);
+    assert.equal(karen.language, "ja");
+    const out = await marketFor([
+      { card: karen, printing: null, grade: null },
+      { card: karen, printing: null, grade: { company: "PSA", grade: "8" } },
+    ]);
+    for (const result of out.results) {
+      assert.equal(result.auctions.status, "live");
+      assert.equal(result.buyNow.status, "live");
+      assert.deepEqual(
+        result.buyNow.listings.map((listing) => listing.title),
+        ["2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8"],
+      );
+    }
+  });
+
+  it("still drops a Japanese-titled listing for an English card", async () => {
+    const catalog = getCatalog();
+    const umbreon = toPublic(catalog, catalog.cards.find((card) => card.id === "ex10-112")!);
+    assert.equal(umbreon.language, "en");
+    const out = await marketFor([{ card: umbreon, printing: null, grade: null }]);
+    assert.equal(out.results[0]!.auctions.status, "empty");
+    assert.equal(out.results[0]!.buyNow.status, "empty");
+  });
+});

@@ -208,7 +208,10 @@ async function holoSibling(cardId: string): Promise<VariantQuote | null> {
   const wanted = collectorKey(card.num, set.printed);
   if (!wanted) return null;
   const payload = await fetchJson(
-    `https://mp-search-api.tcgplayer.com/v1/search/request?q=${encodeURIComponent(`${card.name} ${card.num}/${set.printed}`)}&isList=false`,
+    // Name plus set only — never the "9/165" fraction: TCGplayer's search
+    // returns zero rows for a query containing it (verified live for
+    // "Dragonite 9/165"). The number is checked client-side below.
+    `https://mp-search-api.tcgplayer.com/v1/search/request?q=${encodeURIComponent(`${card.name} ${set.name}`)}&isList=false`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -257,6 +260,149 @@ async function holoSibling(cardId: string): Promise<VariantQuote | null> {
     };
   }
   return null;
+}
+
+const TCGPLAYER_SEARCH_URL = "https://mp-search-api.tcgplayer.com/v1/search/request";
+
+// TCGplayer's own printing names, as the search API returns them in
+// listing.printing, mapped to the variant keys the feed and the printing
+// picker already use.
+const TCGPLAYER_PRINTING_KEY: Record<string, string> = {
+  Normal: "normal",
+  Holofoil: "holofoil",
+  "Reverse Holofoil": "reverseHolofoil",
+  "1st Edition": "1stEdition",
+  "1st Edition Holofoil": "1stEditionHolofoil",
+  Unlimited: "unlimited",
+  "Unlimited Holofoil": "unlimitedHolofoil",
+};
+
+async function tcgplayerSearchRows(query: string, productLine: string): Promise<Record<string, unknown>[]> {
+  const payload = await fetchJson(`${TCGPLAYER_SEARCH_URL}?q=${encodeURIComponent(query)}&isList=false`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      algorithm: "sales_synonym_v2",
+      from: 0,
+      size: 12,
+      filters: { term: { productLineName: [productLine] }, match: {} },
+      listingSearch: { filters: { term: {}, range: {}, match: {} } },
+      context: { cart: {}, shippingCountry: "US" },
+      settings: { useFuzzySearch: true },
+      // Relevance order: the exact product ranks first, and the number
+      // match below is the precision layer. Sorting by price instead
+      // buries expensive products past the first page.
+      sort: {},
+    }),
+  });
+  const results = record(payload)?.results;
+  const rows = Array.isArray(results) && record(results[0]) && Array.isArray(record(results[0])?.results) ? (record(results[0])?.results as unknown[]) : [];
+  return rows.map((row) => record(row)).filter((row): row is Record<string, unknown> => Boolean(row));
+}
+
+// A TCGplayer product for this card: the English name must match and the
+// collector number must match when both sides know it. The number is the
+// precision layer — the same name in another set, or a different number in
+// this set, is a different product.
+function tcgplayerProductRow(name: string, wanted: string | null, rows: Record<string, unknown>[]): Record<string, unknown> | null {
+  const lower = name.toLowerCase();
+  for (const row of rows) {
+    const productName = text(row.productName)?.toLowerCase() ?? "";
+    if (!productName.includes(lower)) continue;
+    const number = productNumberKey(text(record(row.customAttributes)?.number) ?? undefined);
+    if (wanted && number !== wanted) continue;
+    return row;
+  }
+  return null;
+}
+
+// Last resort for cards the price feeds never priced: TCGplayer's own
+// search has the product and its live listings, even when no market price
+// exists for it (Karen's Umbreon: 2 listings from $2,000, market price
+// unavailable). The quote carries the lowest listing per printing, labelled
+// as a lowest listing — never as a market price. A product found with no
+// listing detail still returns a quote with no variants, so the feed links
+// to the product page instead of a search.
+async function tcgplayerListingsFor(cardId: string): Promise<PriceQuote | null> {
+  const catalog = getCatalog();
+  const card = catalog.cards.find((entry) => entry.id === cardId);
+  const set = card ? catalog.sets.get(card.set) : undefined;
+  if (!card || !set) return null;
+  const name = card.alias ?? card.name;
+  const wanted = collectorKey(card.num, set.printed);
+  // Name plus set only — never the "091/141" fraction: TCGplayer's search
+  // returns zero rows for a query containing it (verified live for both
+  // "Karen's Umbreon 091/141" and "Dragonite 9/165"). The number is
+  // checked client-side against the product instead.
+  const query = `${name} ${set.alias ?? set.name}`.replace(/\s+/g, " ").trim();
+  // Japanese cards live in TCGplayer's "Pokemon Japan" line, not
+  // "pokemon": the pokemon line returns zero rows for them. Try the
+  // card's own line first, then the other line.
+  const lines = card.lang === "ja" ? ["pokemon-japan", "pokemon"] : ["pokemon", "pokemon-japan"];
+  let product: Record<string, unknown> | null = null;
+  for (const line of lines) {
+    const rows = await tcgplayerSearchRows(query, line);
+    product = tcgplayerProductRow(name, wanted, rows);
+    if (product) break;
+  }
+  if (!product) return null;
+  const productId = typeof product.productId === "number" ? product.productId : null;
+  if (!productId) return null;
+  const productUrl = `https://www.tcgplayer.com/product/${productId}`;
+  const totalListings = amount(product.totalListings);
+  const listings = (Array.isArray(product.listings) ? product.listings : [])
+    .map((entry) => record(entry))
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+  const byPrinting = new Map<string, { price: number; condition: string | null }[]>();
+  for (const entry of listings) {
+    const price = amount(entry.price);
+    if (price == null) continue;
+    const key = TCGPLAYER_PRINTING_KEY[text(entry.printing) ?? ""] ?? "normal";
+    const group = byPrinting.get(key) ?? [];
+    group.push({ price, condition: text(entry.condition) });
+    byPrinting.set(key, group);
+  }
+  const variants: VariantQuote[] = [];
+  for (const [key, group] of byPrinting) {
+    const cheapest = group.reduce((best, next) => (next.price < best.price ? next : best));
+    variants.push({
+      key,
+      label: variantLabel(key),
+      market: null,
+      low: cheapest.price,
+      mid: null,
+      high: null,
+      currency: "USD",
+      productUrl,
+      // The product total when this is the only printing (the number
+      // TCGplayer itself shows); per-printing counts otherwise.
+      listings: totalListings != null && byPrinting.size === 1 ? totalListings : group.length,
+      lowCondition: cheapest.condition,
+    });
+  }
+  return {
+    source: "tcgplayer",
+    updatedAt: null,
+    productUrl,
+    variants,
+    cardmarket: null,
+    graded: [],
+    trends: [],
+  };
+}
+
+async function fromTcgplayerListings(ids: string[]): Promise<Map<string, PriceQuote | null>> {
+  const found = new Map<string, PriceQuote | null>();
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        found.set(id, await tcgplayerListingsFor(id));
+      } catch {
+        found.set(id, null);
+      }
+    }),
+  );
+  return found;
 }
 
 function catalogHolo(cardId: string): { id: string; image: string } | null {
@@ -659,6 +805,13 @@ function hasMarket(quote: PriceQuote | null | undefined): boolean {
   return Boolean(quote?.variants.some((variant) => variant.market != null));
 }
 
+// A quote with a real price of any kind — a market price or a lowest
+// listing — is priced data, not a miss: it caches for the full TTL instead
+// of re-fetching every 20 seconds like a quote with nothing at all.
+function hasPrice(quote: PriceQuote | null | undefined): boolean {
+  return Boolean(quote?.variants.some((variant) => variant.market != null || variant.low != null));
+}
+
 export function preferPricedVariants(existing: PriceQuote | null, incoming: PriceQuote | null): PriceQuote | null {
   if (!incoming || !hasMarket(incoming)) return existing;
   if (!existing || !hasMarket(existing)) {
@@ -674,7 +827,7 @@ export async function quotesFor(ids: string[]): Promise<Record<string, PriceQuot
   const result: Record<string, PriceQuote | null> = {};
   for (const id of ids) {
     const hit = cache.get(id);
-    const freshFor = hasMarket(hit?.quote) ? TTL_MS : MISS_TTL_MS;
+    const freshFor = hasPrice(hit?.quote) ? TTL_MS : MISS_TTL_MS;
     if (hit && now - hit.at < freshFor) result[id] = hit.quote;
     else missing.push(id);
   }
@@ -694,6 +847,22 @@ export async function quotesFor(ids: string[]): Promise<Record<string, PriceQuot
       }
     }
   }
+  // Last resort for cards the price feeds never priced at all (Japanese
+  // cards TCGdex and pokemontcg.io don't carry): TCGplayer's own search
+  // has the product and its live listings. No market price comes back
+  // with it — the feed shows the lowest listing as a lowest listing,
+  // never as a market price.
+  const unpriced = missing.filter((id) => {
+    const quote = source.get(id) ?? null;
+    return !quote || !quote.variants.some((variant) => variant.market != null || variant.low != null);
+  });
+  if (unpriced.length > 0) {
+    const listed = await fromTcgplayerListings(unpriced);
+    for (const id of unpriced) {
+      const quote = listed.get(id);
+      if (quote) source.set(id, quote);
+    }
+  }
   await attachHoloSiblings(missing, source);
   await assignFinishImages(missing, source);
   await attachBaseEditions(missing, source);
@@ -708,7 +877,7 @@ export async function quotesFor(ids: string[]): Promise<Record<string, PriceQuot
   return result;
 }
 
-export function priceSource(quotes: Record<string, PriceQuote | null>): "scrydex" | "pokemon-tcg" | "tcgdex" | "none" {
+export function priceSource(quotes: Record<string, PriceQuote | null>): "scrydex" | "pokemon-tcg" | "tcgdex" | "tcgplayer" | "none" {
   for (const quote of Object.values(quotes)) {
     if (quote) return quote.source;
   }

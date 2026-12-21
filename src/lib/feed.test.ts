@@ -125,3 +125,85 @@ test("mixed-currency live listings use the majority currency", () => {
   );
   assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", soldAvg7: null });
 });
+
+// Karen's Umbreon: no market price anywhere, but TCGplayer has live
+// listings (2 from $2,000, the cheapest Lightly Played). The feed must
+// show the lowest listing as a lowest listing — never as a market price —
+// and link the product page on the cheapest copy's condition.
+test("no market price but live TCGplayer listings shows the lowest listing, never a market price", () => {
+  const quote = makeQuote([
+    {
+      key: "holofoil",
+      label: "Holofoil",
+      market: null,
+      low: 2000,
+      mid: null,
+      high: null,
+      currency: "USD",
+      productUrl: "https://www.tcgplayer.com/product/631878",
+      listings: 2,
+      lowCondition: "Lightly Played",
+    },
+  ]);
+  quote.source = "tcgplayer";
+  const result = feed(quote, lane("empty", []), lane("empty", []));
+  const row = result.ended.find((entry) => entry.id === "lowest-listing");
+  assert.ok(row);
+  assert.equal(row.label, "Lowest listing");
+  assert.equal(row.value, "$2,000");
+  assert.match(row.sub ?? "", /Lightly Played/);
+  assert.match(row.sub ?? "", /2 listings/);
+  assert.ok(row.href?.includes("/product/631878"));
+  assert.ok(row.href?.includes("Condition=Lightly+Played"));
+  assert.equal(result.ended.some((entry) => entry.id === "market"), false);
+  assert.equal(result.ended.some((entry) => entry.sub === "No quote came back for this card"), false);
+  // No market hero is invented from the listing low: no numbers at all
+  // for the strip, so there is no summary.
+  assert.equal(result.summary, null);
+});
+
+test("a known printing with no market and no listing price links the product page", () => {
+  const quote = makeQuote([
+    {
+      key: "holofoil",
+      label: "Holofoil",
+      market: null,
+      low: null,
+      mid: null,
+      high: null,
+      currency: "USD",
+      productUrl: "https://www.tcgplayer.com/product/631878",
+    },
+  ]);
+  const result = feed(quote, lane("empty", []), lane("empty", []));
+  const row = result.ended.find((entry) => entry.id === "market-missing");
+  assert.ok(row);
+  assert.equal(row.sub, "Open the live page");
+  assert.ok(row.href?.includes("/product/631878"));
+  assert.equal(result.ended.some((entry) => entry.id === "market"), false);
+});
+
+test("graded view shows the raw lowest listing beside the grade", () => {
+  const quote = makeQuote([
+    {
+      key: "holofoil",
+      label: "Holofoil",
+      market: null,
+      low: 2000,
+      mid: null,
+      high: null,
+      currency: "USD",
+      productUrl: "https://www.tcgplayer.com/product/631878",
+      listings: 2,
+      lowCondition: "Lightly Played",
+    },
+  ]);
+  const result = feed(quote, lane("empty", []), lane("empty", []), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  const row = result.ended.find((entry) => entry.id === "raw-lowest-listing");
+  assert.ok(row);
+  assert.equal(row.value, "$2,000");
+  assert.match(row.sub ?? "", /Lightly Played/);
+  assert.match(row.sub ?? "", /ungraded, not PSA 8/);
+  assert.ok(row.href?.includes("/product/631878"));
+  assert.equal(result.summary, null);
+});

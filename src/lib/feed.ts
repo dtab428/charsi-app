@@ -1,7 +1,7 @@
 import { pickVariant, saleAverages } from "./facts";
 import { editionOf, endsLabel, listedLabel, money, quoteDate, type Edition } from "./format";
 import { affiliateUrl, altSearchUrl, cardmarketSearchUrl, fanaticsSearchUrl, ebaySearchUrl, facebookSearchUrl, finishTerm, goldinSearchUrl, httpsHref, tcgplayerProductUrl, tcgplayerSearchUrl, type Grading } from "./links";
-import type { Listing, ListingLane, Pin, PriceQuote, PublicCard } from "./types";
+import type { Listing, ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "./types";
 import { isWear, WEAR_LABEL, type Wear } from "./wear";
 
 export type MoneyFormat = (amount: number | null | undefined, currency: string) => string;
@@ -139,6 +139,40 @@ function marketSub(variant: { label: string; low: number | null; high: number | 
   return `${variant.label} · Near Mint sales market.${range}`;
 }
 
+// The lowest listing, labelled as what it is: the printing, the condition
+// the cheapest copy is in (often not Near Mint), and how many listings
+// TCGplayer has. Never a market price.
+function lowestSub(variant: VariantQuote): string {
+  const parts = [variant.label];
+  if (variant.lowCondition) parts.push(variant.lowCondition);
+  parts.push(
+    variant.listings != null
+      ? `${variant.listings} ${variant.listings === 1 ? "listing" : "listings"} on TCGplayer`
+      : "lowest listing on TCGplayer",
+  );
+  return parts.join(" · ");
+}
+
+// The wear of a TCGplayer condition label, for opening the product page on
+// the condition the lowest listing was quoted in. Null when the label
+// isn't a known wear — the caller links the bare product page then.
+function wearForLabel(label: string | null | undefined): Wear | null {
+  if (!label) return null;
+  const hit = (Object.keys(WEAR_LABEL) as Wear[]).find((wear) => WEAR_LABEL[wear].toLowerCase() === label.toLowerCase());
+  return hit ?? null;
+}
+
+// The product page for the lowest listing, opened on the cheapest copy's
+// condition so the page shows the listing quoted — not the Near Mint one.
+// Falls back to the bare product page (or the search, when no product id
+// is known at all).
+function lowestHref(card: PublicCard, quote: PriceQuote | null | undefined, variant: VariantQuote): string {
+  const product = httpsHref(variant.productUrl ?? quote?.productUrl, tcgplayerSearchUrl(card));
+  const wear = wearForLabel(variant.lowCondition);
+  if (!wear) return affiliateUrl(product);
+  return affiliateUrl(tcgplayerProductUrl(product, variant.key, wear));
+}
+
 export function buildFeed(input: {
   card: PublicCard;
   modifiers: string[];
@@ -197,30 +231,63 @@ export function buildFeed(input: {
 
     if (variant && keep(marketSource) && (openWear || wear === "NM")) {
       const stamped = quoteDate(quote?.updatedAt);
-      ended.push({
-        id: "market",
-        source: marketSource,
-        label: "Market price",
-        sub: marketSub(variant, show),
-        value: show(variant.market, variant.currency),
-        when: stamped ? `Refreshed ${stamped}` : null,
-        href: marketHref,
-        link: false,
-        at: stamp(quote?.updatedAt),
-        order: 0,
-      });
-      if (variant.low != null || variant.mid != null || variant.high != null) {
-        more.push({
-          id: "range",
+      if (variant.market != null) {
+        ended.push({
+          id: "market",
           source: marketSource,
-          label: "Price range",
-          sub: `${variant.label} · Mid ${show(variant.mid, variant.currency)}`,
-          value: `${show(variant.low, variant.currency)} – ${show(variant.high, variant.currency)}`,
-          when: null,
+          label: "Market price",
+          sub: marketSub(variant, show),
+          value: show(variant.market, variant.currency),
+          when: stamped ? `Refreshed ${stamped}` : null,
           href: marketHref,
+          link: false,
+          at: stamp(quote?.updatedAt),
+          order: 0,
+        });
+        if (variant.low != null || variant.mid != null || variant.high != null) {
+          more.push({
+            id: "range",
+            source: marketSource,
+            label: "Price range",
+            sub: `${variant.label} · Mid ${show(variant.mid, variant.currency)}`,
+            value: `${show(variant.low, variant.currency)} – ${show(variant.high, variant.currency)}`,
+            when: null,
+            href: marketHref,
+            link: false,
+            at: 0,
+            order: 0,
+          });
+        }
+      } else if (variant.low != null) {
+        // No market price, but TCGplayer has live listings: show the
+        // lowest listing as a lowest listing — never as a market price.
+        ended.push({
+          id: "lowest-listing",
+          source: marketSource,
+          label: "Lowest listing",
+          sub: lowestSub(variant),
+          value: show(variant.low, variant.currency),
+          when: null,
+          href: lowestHref(card, quote, variant),
           link: false,
           at: 0,
           order: 0,
+        });
+      } else {
+        // The printing is known but TCGplayer has no market price and no
+        // live listing price for it: link to the product page instead of
+        // a dead "Market price —" row.
+        ended.push({
+          id: "market-missing",
+          source: "tcgplayer",
+          label: "TCGplayer",
+          sub: "Open the live page",
+          value: "Open",
+          when: null,
+          href: marketHref,
+          link: true,
+          at: 0,
+          order: 9,
         });
       }
     } else if (keep(marketSource) && !openWear && wear !== "NM") {
@@ -408,6 +475,21 @@ export function buildFeed(input: {
         value: show(rawVariant.market, rawVariant.currency),
         when: stamped ? `Refreshed ${stamped}` : null,
         href: affiliateUrl(tcgplayerProductUrl(httpsHref(rawVariant.productUrl ?? quote?.productUrl, tcgplayerSearchUrl(card)), rawVariant.key)),
+        link: false,
+        at: stamp(quote?.updatedAt),
+        order: 2,
+      });
+    } else if (rawVariant && rawVariant.low != null && keep(marketSource)) {
+      // No raw market price beside this grade, but TCGplayer has live
+      // listings: the lowest listing, labelled as one.
+      ended.push({
+        id: "raw-lowest-listing",
+        source: marketSource,
+        label: "Raw lowest listing",
+        sub: `${lowestSub(rawVariant)} · ungraded, not ${grading.company} ${grading.grade}`,
+        value: show(rawVariant.low, rawVariant.currency),
+        when: null,
+        href: lowestHref(card, quote, rawVariant),
         link: false,
         at: stamp(quote?.updatedAt),
         order: 2,

@@ -163,7 +163,16 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, m
     const picture = item.image && typeof item.image === "object" ? (item.image as { imageUrl?: unknown }).imageUrl : thumb?.imageUrl;
     const image = typeof picture === "string" && /^https:\/\/i\.ebayimg\.com\//.test(picture) ? picture : null;
     if (/\b(lot|bundle|collection|bulk)\b/i.test(title)) continue;
-    if (/\b(japanese|japan|italian|german|french|korean|chinese|spanish)\b/i.test(title) && !/\benglish\b/i.test(title)) continue;
+    // A listing naming a language other than the card's own is a foreign
+    // print (a German Rayquaza when the card is English). Japanese cards
+    // only exist in Japanese, so "Japanese" in the title is the card
+    // itself — dropping it emptied every lane for Karen's Umbreon, whose
+    // live listings are all titled "2001 POKEMON JAPANESE VS ...".
+    const otherLanguage =
+      card.language === "ja"
+        ? /\b(italian|german|french|korean|chinese|spanish)\b/i
+        : /\b(japanese|japan|italian|german|french|korean|chinese|spanish)\b/i;
+    if (otherLanguage.test(title) && !/\benglish\b/i.test(title)) continue;
     if (!listingMatchesNumber(title, card.number, card.printedTotal)) continue;
     if (!listingMatchesStar(title, isStarCard(card))) continue;
     if (!listingMatchesPrinting(title, scope.printing)) continue;

@@ -101,6 +101,14 @@ export type VariantQuote = {
   productUrl?: string | null;
   image?: string | null;
   cardId?: string;
+  /** Live TCGplayer listings for this printing, when the fallback found
+      them (the product's total when one printing, that printing's count
+      otherwise). Null/undefined when unknown — never guessed. */
+  listings?: number | null;
+  /** Condition of the cheapest live TCGplayer listing, e.g. "Near Mint".
+      The lowest listing is often not Near Mint, so the label travels with
+      the price instead of implying a condition. */
+  lowCondition?: string | null;
 };
 
 export type TrendPoint = {
@@ -134,7 +142,7 @@ export type CardmarketQuote = EuroSales & {
 };
 
 export type PriceQuote = {
-  source: "scrydex" | "pokemon-tcg" | "tcgdex";
+  source: "scrydex" | "pokemon-tcg" | "tcgdex" | "tcgplayer";
   updatedAt: string | null;
   productUrl: string | null;
   variants: VariantQuote[];
