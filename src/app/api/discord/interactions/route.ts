@@ -5,7 +5,8 @@ import {
   parseBotSort,
   parseGradeAsk,
   publicCardForSummary,
-  runCardLookup,
+  runCardDetail,
+  runCardDetailForCard,
   runListingsLookup,
   searchListingsForCard,
   type BotSort,
@@ -24,13 +25,17 @@ import type { GradeAsk } from "@/lib/listing-match";
 import { appOrigin } from "@/lib/session";
 
 /**
- * Discord interactions endpoint (slice 2: /listings + /card). Discord
- * POSTs every slash command and button click here; the endpoint
- * verifies the Ed25519 signature before doing any work, answers PINGs,
- * and dispatches. /card is fast (catalog only) and answers inline.
- * /listings calls eBay, which can take longer than Discord's 3-second
- * ack window, so it acks with a deferred response (type 5) and answers
- * by follow-up in after() — the work runs after the ack is sent.
+ * Discord interactions endpoint (slice 2: /listings + /card, hardened
+ * after Dan's Dec 21 live test). Discord POSTs every slash command
+ * and button click here; the endpoint verifies the Ed25519 signature
+ * before doing any work, answers PINGs, and dispatches. Every command
+ * and button that does a lookup acks deferred first (type 5 for
+ * commands, type 6 for components) and answers by follow-up in
+ * after() — on a Vercel cold start even the catalog load can exceed
+ * Discord's 3-second ack window, which is what timed Dan's first
+ * /card out. The only inline (type 4) answers are instant static
+ * rejections — empty input, bad grade/sort, unknown command, expired
+ * button — which do no lookup at all.
  *
  * No bot token is needed here: follow-ups use the interaction token.
  * DISCORD_PUBLIC_KEY must be set in Vercel or every call 503s.
@@ -86,14 +91,34 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     if (!card.trim()) {
       return Response.json({ type: 4, data: { content: "Tell me which card — /card needs a card name." } });
     }
-    try {
-      const result = runCardLookup(card);
-      if (!result.ok) return Response.json({ type: 4, data: buildNoMatchBody(card, result, "card") });
-      return Response.json({ type: 4, data: { embeds: [buildCardEmbed(result.card, origin)] } });
-    } catch (error) {
-      const content = error instanceof RangeError ? "Keep it to one card — /card takes a single card name." : LOOKUP_FAILED;
-      return Response.json({ type: 4, data: { content } });
+    const run = async () => {
+      try {
+        const result = await runCardDetail(card);
+        const body = result.ok
+          ? { embeds: [buildCardEmbed(result, origin)] }
+          : buildNoMatchBody(card, result, "card", null, "newest", result.finish, origin);
+        await sendFollowup(appId, token, body);
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one card — /card takes a single card name." : LOOKUP_FAILED;
+        await sendFollowup(appId, token, { content });
+      }
+    };
+    // Without an interaction token there is no follow-up to send, so
+    // answer inline and accept the wait instead of answering nothing.
+    if (!token) {
+      try {
+        const result = await runCardDetail(card);
+        const data = result.ok
+          ? { embeds: [buildCardEmbed(result, origin)] }
+          : buildNoMatchBody(card, result, "card", null, "newest", result.finish, origin);
+        return Response.json({ type: 4, data });
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one card — /card takes a single card name." : LOOKUP_FAILED;
+        return Response.json({ type: 4, data: { content } });
+      }
     }
+    after(() => run());
+    return Response.json({ type: 5 });
   }
   if (name === "listings") {
     const options = parseInteractionOptions(interaction.data);
@@ -111,7 +136,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
         const result = await runListingsLookup(options.card, grade, sort);
         const body = result.ok
           ? { embeds: buildListingsEmbeds(result, origin) }
-          : buildNoMatchBody(options.card, result, "listings", grade, sort, result.finish);
+          : buildNoMatchBody(options.card, result, "listings", grade, sort, result.finish, origin);
         await sendFollowup(appId, token, body);
       } catch (error) {
         const content = error instanceof RangeError ? "Keep it to one card — /listings takes a single card name." : LOOKUP_FAILED;
@@ -125,7 +150,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
         const result = await runListingsLookup(options.card, grade, sort);
         const data = result.ok
           ? { embeds: buildListingsEmbeds(result, origin) }
-          : buildNoMatchBody(options.card, result, "listings", grade, sort, result.finish);
+          : buildNoMatchBody(options.card, result, "listings", grade, sort, result.finish, origin);
         return Response.json({ type: 4, data });
       } catch (error) {
         const content = error instanceof RangeError ? "Keep it to one card — /listings takes a single card name." : LOOKUP_FAILED;
@@ -148,8 +173,27 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     return Response.json({ type: 4, data: { content: "That card is gone from the catalog — run the command again." } });
   }
   if (decoded.command === "card") {
-    // A button click answers by updating the "which one?" message.
-    return Response.json({ type: 7, data: { embeds: [buildCardEmbed(cardSummary(pub), origin)], components: [] } });
+    // A button click updates the "which one?" message — but the full
+    // card detail (prints, market, solds) can exceed Discord's
+    // 3-second window, so defer first and edit the original in after().
+    const run = async () => {
+      try {
+        const detail = await runCardDetailForCard(pub, decoded.finish);
+        await editOriginal(appId, token, { embeds: [buildCardEmbed(detail, origin)], components: [] });
+      } catch {
+        await editOriginal(appId, token, { content: LOOKUP_FAILED, components: [] });
+      }
+    };
+    if (!token) {
+      try {
+        const detail = await runCardDetailForCard(pub, decoded.finish);
+        return Response.json({ type: 4, data: { embeds: [buildCardEmbed(detail, origin)] } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    after(() => run());
+    return Response.json({ type: 6 });
   }
   const grade = decoded.grade;
   const sort = decoded.sort;
