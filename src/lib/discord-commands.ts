@@ -2,6 +2,9 @@ import { getCatalog, toPublic } from "./catalog";
 import { marketFor } from "./ebay";
 import { ebaySearchUrl } from "./links";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
+import { getLatestSold } from "./price-history";
+import { quotesFor } from "./prices";
+import { printKey, printsForCard, type Print } from "./prints";
 import { cardHref } from "./printing";
 import { resolveText } from "./resolve";
 import type { Listing, PublicCard } from "./types";
@@ -128,6 +131,16 @@ export function sortListingsForBot(listings: Listing[], sort: BotSort): Listing[
  * layer, never assumed from the query. Returns configured: false when
  * eBay is not set up.
  */
+export function dedupeListings(listings: Listing[]): Listing[] {
+  const seen = new Set<string>();
+  return listings.filter((listing) => {
+    const key = listing.itemId ?? listing.url;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function searchListingsForCard(
   card: PublicCard,
   grade: GradeAsk | "raw" | null,
@@ -139,13 +152,7 @@ export async function searchListingsForCard(
   if (!market.configured) return { listings: [], searchUrl: "", configured: false };
   const lane = market.results[0];
   if (!lane) return { listings: [], searchUrl: "", configured: true };
-  const seen = new Set<string>();
-  const deduped = [...lane.auctions.listings, ...lane.buyNow.listings].filter((listing) => {
-    const key = listing.itemId ?? listing.url;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const deduped = dedupeListings([...lane.auctions.listings, ...lane.buyNow.listings]);
   const searchUrl = sort === "ending-soonest" ? lane.auctions.searchUrl : lane.buyNow.searchUrl;
   return { listings: sortListingsForBot(deduped, sort).slice(0, 5), searchUrl, configured: true };
 }
@@ -196,6 +203,125 @@ export function runCardLookup(query: string): BotCardResult {
     };
   }
   return { ok: true, card: cardSummary(resolved.card) };
+}
+
+/** Live eBay for one card, as a count + price range — never individual listings. */
+export type CardMarketSummary = {
+  configured: boolean;
+  count: number;
+  min: number | null;
+  max: number | null;
+  searchUrl: string;
+};
+
+/** The latest cached SoldComps median for one print, from price_history. */
+export type CardSoldSummary = {
+  medianCents: number;
+  saleCount: number;
+  day: string;
+};
+
+/**
+ * The full /card answer: the catalog card, the finish the query asked
+ * for (if any), the prints the price feed reports, the eBay market
+ * summary, and the cached sold median. The finish travels with the
+ * result so the answer is about the print the user asked for — a
+ * reverse-holo ask never lands on the normal print.
+ */
+export type BotCardDetail =
+  | {
+      ok: true;
+      card: CardSummary;
+      finish: "normal" | "holo" | "reverse" | null;
+      prints: Print[];
+      /** The print the requested finish maps to, when the feed reports it. */
+      requestedPrint: Print | null;
+      market: CardMarketSummary;
+      sold: CardSoldSummary | null;
+    }
+  | {
+      ok: false;
+      reason: "ambiguous" | "unmatched";
+      alternatives: CardSummary[];
+      finish: "normal" | "holo" | "reverse" | null;
+    };
+
+/**
+ * Pure: which print's sold data the /card answer should show. Prefer a
+ * print with the requested finish and no edition (the plain holo, not
+ * the 1st-edition holo); fall back to any print with that finish, then
+ * to the card's default "normal" print — the same default the card
+ * page uses.
+ */
+export function soldPrintSlug(prints: Print[], finish: "normal" | "holo" | "reverse" | null): string {
+  const wanted = finish ?? "normal";
+  const matching = prints.filter((print) => print.finish === wanted);
+  const plain = matching.find((print) => print.edition == null);
+  if (plain) return plain.slug;
+  if (matching[0]) return matching[0].slug;
+  return "normal";
+}
+
+/** The prints the price feed reports for one card. A feed failure degrades to no prints — never fails a /card answer. */
+async function printsForBotCard(card: PublicCard): Promise<Print[]> {
+  try {
+    const quotes = await quotesFor([card.id]);
+    const quote = quotes[card.id];
+    return quote ? printsForCard(card.id, quote.variants) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Count + price range across both eBay lanes, scoped to the requested finish. Prices are USD; unpriced rows don't move the range. */
+async function summarizeMarketForCard(card: PublicCard, finish: "normal" | "holo" | "reverse" | null): Promise<CardMarketSummary> {
+  const printing = finish === "holo" || finish === "reverse" ? finish : null;
+  const market = await marketFor([{ card, printing }]);
+  if (!market.configured) return { configured: false, count: 0, min: null, max: null, searchUrl: "" };
+  const lane = market.results[0];
+  if (!lane) return { configured: true, count: 0, min: null, max: null, searchUrl: "" };
+  const listings = dedupeListings([...lane.auctions.listings, ...lane.buyNow.listings]);
+  const priced = listings.map((listing) => listing.price).filter((price): price is number => typeof price === "number" && Number.isFinite(price));
+  return {
+    configured: true,
+    count: listings.length,
+    min: priced.length > 0 ? Math.min(...priced) : null,
+    max: priced.length > 0 ? Math.max(...priced) : null,
+    searchUrl: lane.buyNow.searchUrl,
+  };
+}
+
+/** The cached sold median for the print the query's finish maps to. Reads price_history only — never calls SoldComps live, so a /card answer costs no sold credits. */
+async function soldSummaryForCard(card: PublicCard, prints: Print[], finish: "normal" | "holo" | "reverse" | null): Promise<CardSoldSummary | null> {
+  const slug = soldPrintSlug(prints, finish);
+  const row = await getLatestSold(printKey(card.id, slug));
+  if (!row) return null;
+  return { medianCents: row.medianCents, saleCount: row.saleCount, day: row.day };
+}
+
+/** Full /card detail for an already-resolved card. Market + sold lookups run in parallel; either failing degrades to an empty summary, never to a failed answer. */
+export async function runCardDetailForCard(card: PublicCard, finish: "normal" | "holo" | "reverse" | null): Promise<Extract<BotCardDetail, { ok: true }>> {
+  const prints = await printsForBotCard(card);
+  const requestedPrint = finish ? (prints.find((print) => print.finish === finish && print.edition == null) ?? prints.find((print) => print.finish === finish) ?? null) : null;
+  const [market, sold] = await Promise.all([
+    summarizeMarketForCard(card, finish).catch((): CardMarketSummary => ({ configured: false, count: 0, min: null, max: null, searchUrl: "" })),
+    soldSummaryForCard(card, prints, finish).catch((): CardSoldSummary | null => null),
+  ]);
+  return { ok: true, card: cardSummary(card), finish, prints, requestedPrint, market, sold };
+}
+
+/** Full /card detail for a query string: resolve first, then the detail. The failure branch carries the finish so disambiguation can show it. */
+export async function runCardDetail(query: string): Promise<BotCardDetail> {
+  const resolved = resolveCardQuery(query);
+  if (!resolved.card) {
+    return {
+      ok: false,
+      reason: resolved.status === "ambiguous" ? "ambiguous" : "unmatched",
+      alternatives: resolved.alternatives.map(cardSummary),
+      finish: resolved.finish,
+    };
+  }
+  return runCardDetailForCard(resolved.card, resolved.finish);
 }
 
 /** The catalog card behind a summary, for the interaction handler's follow-ups. */

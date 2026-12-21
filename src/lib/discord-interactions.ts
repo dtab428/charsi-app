@@ -1,6 +1,6 @@
 import { CHARSI_GOLD, type DiscordEmbed } from "./discord";
-import type { BotCardResult, BotListingsResult, CardSummary } from "./discord-commands";
-import { money } from "./format";
+import type { BotCardDetail, BotCardResult, BotListingsResult, CardSummary } from "./discord-commands";
+import { money, quoteDate } from "./format";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
 import type { BotSort } from "./discord-commands";
 import type { Listing } from "./types";
@@ -125,15 +125,62 @@ function gradeLabel(grade: GradeAsk | "raw" | null): string {
   return ` · ${grade.company} ${grade.grade}`;
 }
 
-/** One embed for a catalog card: details, image when there is one, links to the Charsi page and an eBay search. */
-export function buildCardEmbed(card: CardSummary, origin: string): DiscordEmbed {
+function finishLabel(finish: "normal" | "holo" | "reverse" | null): string {
+  if (finish === "reverse") return "Reverse Holo";
+  if (finish === "holo") return "Holo";
+  if (finish === "normal") return "Normal";
+  return "";
+}
+
+/**
+ * One embed for a catalog card, leading with the card itself: large
+ * image, set, number, rarity, and the prints the feed reports. The
+ * market line is a structured summary — live eBay count + price range,
+ * cached sold median when there is one — never a single listing. The
+ * requested finish (when the query named one) is shown on the card
+ * and marks its print in the list.
+ */
+export function buildCardEmbed(detail: Extract<BotCardDetail, { ok: true }>, origin: string): DiscordEmbed {
+  const { card, finish, prints, requestedPrint, market, sold } = detail;
+  const finishText = finishLabel(finish);
+  const description = `${card.setName} · #${card.number}${card.rarity ? ` · ${card.rarity}` : ""}${finishText ? ` · ${finishText}` : ""}`;
+  const fields: { name: string; value: string }[] = [];
+  if (prints.length > 0) {
+    const shown = prints.slice(0, 8);
+    const labels = shown.map((print) => (requestedPrint && print.slug === requestedPrint.slug ? `**${print.label}**` : print.label));
+    const more = prints.length > shown.length ? ` +${prints.length - shown.length} more` : "";
+    fields.push({ name: "Prints", value: `${labels.join(", ")}${more}` });
+  }
+  if (!market.configured) {
+    fields.push({ name: "Live eBay", value: "eBay isn't connected right now, so I can't check live listings." });
+  } else if (market.count === 0) {
+    fields.push({ name: "Live eBay", value: "No live listings right now." });
+  } else if (market.min != null && market.max != null) {
+    const range = market.min === market.max ? money(market.min, "USD") : `${money(market.min, "USD")} – ${money(market.max, "USD")}`;
+    fields.push({ name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · ${range}` });
+  } else {
+    fields.push({ name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · prices not shown` });
+  }
+  if (sold) {
+    fields.push({
+      name: "Recent sales",
+      value: `Median ${money(sold.medianCents / 100, "USD")} · ${sold.saleCount} sale${sold.saleCount === 1 ? "" : "s"} · as of ${quoteDate(sold.day) ?? sold.day}`,
+    });
+  } else {
+    fields.push({ name: "Recent sales", value: "No recent sold data on file — favorite this print on Charsi to start tracking it." });
+  }
+  fields.push({
+    name: "More",
+    value: `[View on Charsi](${origin}${card.url}) · [Search eBay](${card.ebayUrl})`,
+  });
   return {
     title: card.name,
     url: `${origin}${card.url}`,
-    description: `${card.setName} · #${card.number}${card.rarity ? ` · ${card.rarity}` : ""}`,
+    description,
     color: CHARSI_GOLD,
     image: card.image ? { url: card.image } : undefined,
-    fields: [{ name: "eBay", value: `[Search eBay](${card.ebayUrl})` }],
+    fields,
+    footer: sold ? { text: "Sold data by SoldComps.io — past sales, not a guaranteed price." } : undefined,
   };
 }
 
@@ -195,9 +242,9 @@ export function encodeDisambiguationId(
   sort: BotSort,
   finish: "normal" | "holo" | "reverse" | null = null,
 ): string {
-  if (command === "card") return `c:${cardId}`;
-  const gradePart = !grade ? "-" : grade === "raw" ? "raw" : `${grade.company}${grade.grade}`;
   const finishPart = finish === "holo" ? "h" : finish === "reverse" ? "r" : "-";
+  if (command === "card") return `c:${cardId}:${finishPart}`;
+  const gradePart = !grade ? "-" : grade === "raw" ? "raw" : `${grade.company}${grade.grade}`;
   return `l:${cardId}:${gradePart}:${sort === "ending-soonest" ? "e" : "n"}:${finishPart}`;
 }
 
@@ -206,8 +253,11 @@ export function decodeDisambiguationId(
 ): { command: "listings" | "card"; cardId: string; grade: GradeAsk | "raw" | null; sort: BotSort; finish: "normal" | "holo" | "reverse" | null } | null {
   if (!customId || customId.length > 100) return null;
   const parts = customId.split(":");
-  if (parts[0] === "c" && parts.length === 2 && parts[1]) {
-    return { command: "card", cardId: parts[1], grade: null, sort: "newest", finish: null };
+  if (parts[0] === "c" && (parts.length === 2 || parts.length === 3) && parts[1]) {
+    const finishPart = parts[2] ?? "-";
+    const finish = finishPart === "h" ? "holo" : finishPart === "r" ? "reverse" : finishPart === "-" ? null : "invalid";
+    if (finish === "invalid") return null;
+    return { command: "card", cardId: parts[1], grade: null, sort: "newest", finish };
   }
   if (parts[0] === "l" && parts.length === 5 && parts[1]) {
     const gradePart = parts[2] ?? "-";
@@ -228,37 +278,78 @@ export function decodeDisambiguationId(
   return null;
 }
 
+/**
+ * Pure: a disambiguation button label a human can tell apart — name,
+ * set, and number, plus rarity when it fits, plus the requested finish
+ * when it adds information (a reverse-holo ask; a holo ask is already
+ * in most holo rarities). Discord caps labels at 80 characters.
+ */
+export function buildDisambiguationLabel(card: CardSummary, finish: "normal" | "holo" | "reverse" | null = null): string {
+  const rarityPart = card.rarity ? ` · ${card.rarity}` : "";
+  const finishPart = finish === "reverse" && !/reverse/i.test(card.rarity) ? " · Reverse Holo" : "";
+  const tail = ` #${card.number}${rarityPart}${finishPart}`;
+  let label = `${card.name} · ${card.setName}${tail}`;
+  if (label.length > 80) {
+    // Shorten the set name first — the number is the distinguishing
+    // part, so it must survive even when the set name is very long.
+    const budget = 80 - card.name.length - 3 - tail.length;
+    const setName = budget > 3 ? `${card.setName.slice(0, budget - 1)}…` : card.setName;
+    label = `${card.name} · ${setName}${tail}`;
+  }
+  return truncate(label, 80);
+}
+
+/** One embed per disambiguation candidate: card image, set + number, rarity and the requested finish. Buttons stay the picker. */
+export function buildDisambiguationEmbeds(
+  alternatives: CardSummary[],
+  finish: "normal" | "holo" | "reverse" | null,
+  origin: string,
+): DiscordEmbed[] {
+  const finishText = finishLabel(finish);
+  return alternatives.slice(0, 3).map((card) => ({
+    title: `${card.name} · ${card.setName} #${card.number}`,
+    url: origin ? `${origin}${card.url}` : undefined,
+    description: `${card.rarity}${finishText ? ` · ${finishText}` : ""}`,
+    color: CHARSI_GOLD,
+    image: card.image ? { url: card.image } : undefined,
+  }));
+}
+
 export type NoMatchBody = {
   content: string;
+  embeds?: DiscordEmbed[];
   components?: { type: number; components: { type: number; style: number; label: string; custom_id: string }[] }[];
 };
 
-/** The reply for an ambiguous or unmatched card query, with disambiguation buttons when the resolver found candidates. */
+/** The reply for an ambiguous or unmatched card query: per-candidate preview embeds plus disambiguation buttons when the resolver found candidates. */
 export function buildNoMatchBody(
   query: string,
-  result: Extract<BotListingsResult, { ok: false }> | Extract<BotCardResult, { ok: false }>,
+  result: Extract<BotListingsResult, { ok: false }> | Extract<BotCardResult, { ok: false }> | Extract<BotCardDetail, { ok: false }>,
   command: "listings" | "card",
   grade: GradeAsk | "raw" | null = null,
   sort: BotSort = "newest",
   finish: "normal" | "holo" | "reverse" | null = null,
+  origin = "",
 ): NoMatchBody {
   const quoted = `“${query}”`;
   if (result.alternatives.length === 0) {
     return { content: `I couldn't find a card matching ${quoted}. Try the full card name, e.g. “Karen's Umbreon”.` };
   }
+  const finishText = finishLabel(finish);
   const content =
     result.reason === "ambiguous"
-      ? `I found a few cards matching ${quoted} — which one did you mean?`
+      ? `I found a few cards matching ${quoted}${finishText ? ` (${finishText})` : ""} — which one did you mean?`
       : `I couldn't find a card matching ${quoted} — did you mean one of these?`;
   return {
     content,
+    embeds: buildDisambiguationEmbeds(result.alternatives, finish, origin),
     components: [
       {
         type: 1,
         components: result.alternatives.slice(0, 3).map((card) => ({
           type: 2,
           style: 1,
-          label: truncate(card.name, 75),
+          label: buildDisambiguationLabel(card, finish),
           custom_id: encodeDisambiguationId(command, card.id, grade, sort, finish),
         })),
       },

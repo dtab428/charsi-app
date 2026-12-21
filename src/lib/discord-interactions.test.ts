@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   SLASH_COMMANDS,
   buildCardEmbed,
+  buildDisambiguationEmbeds,
+  buildDisambiguationLabel,
   buildListingsEmbeds,
   buildNoMatchBody,
   decodeDisambiguationId,
@@ -10,7 +12,8 @@ import {
   encodeDisambiguationId,
   parseInteractionOptions,
 } from "./discord-interactions";
-import type { BotListingsResult, CardSummary } from "./discord-commands";
+import type { BotCardDetail, BotListingsResult, CardSummary } from "./discord-commands";
+import type { Print } from "./prints";
 import type { Listing } from "./types";
 
 // Discord interaction layer (slice 2: /listings + /card). Pure
@@ -81,6 +84,24 @@ describe("parseInteractionOptions", () => {
   });
 });
 
+function detail(overrides: Partial<Extract<BotCardDetail, { ok: true }>> = {}): Extract<BotCardDetail, { ok: true }> {
+  const prints: Print[] = [
+    { cardId: "ja-VS1-091", variantKey: "Normal", slug: "normal", label: "Normal", edition: null, finish: "normal" },
+    { cardId: "ja-VS1-091", variantKey: "Holofoil", slug: "holo", label: "Holo", edition: null, finish: "holo" },
+    { cardId: "ja-VS1-091", variantKey: "ReverseHolofoil", slug: "reverse-holo", label: "Reverse Holo", edition: null, finish: "reverse" },
+  ];
+  return {
+    ok: true,
+    card: summary(),
+    finish: null,
+    prints,
+    requestedPrint: null,
+    market: { configured: true, count: 12, min: 45, max: 120.5, searchUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon" },
+    sold: { medianCents: 15250, saleCount: 6, day: "2026-12-20" },
+    ...overrides,
+  };
+}
+
 describe("disambiguation ids", () => {
   it("round-trips a listings button with grade, sort, and finish", () => {
     const id = encodeDisambiguationId("listings", "np-39", { company: "PSA", grade: "8" }, "ending-soonest", "reverse");
@@ -103,9 +124,37 @@ describe("disambiguation ids", () => {
     });
   });
 
+  it("round-trips a card button with a finish", () => {
+    assert.deepEqual(decodeDisambiguationId(encodeDisambiguationId("card", "np-39", null, "newest", "reverse")), {
+      command: "card",
+      cardId: "np-39",
+      grade: null,
+      sort: "newest",
+      finish: "reverse",
+    });
+    assert.deepEqual(decodeDisambiguationId(encodeDisambiguationId("card", "np-39", null, "newest", "holo")), {
+      command: "card",
+      cardId: "np-39",
+      grade: null,
+      sort: "newest",
+      finish: "holo",
+    });
+  });
+
+  it("still decodes a legacy card button without a finish part", () => {
+    assert.deepEqual(decodeDisambiguationId("c:np-39"), {
+      command: "card",
+      cardId: "np-39",
+      grade: null,
+      sort: "newest",
+      finish: null,
+    });
+  });
+
   it("rejects garbage", () => {
     assert.equal(decodeDisambiguationId("garbage"), null);
     assert.equal(decodeDisambiguationId("l:np-39:XX:n:-"), null);
+    assert.equal(decodeDisambiguationId("c:np-39:x"), null);
     assert.equal(decodeDisambiguationId(""), null);
   });
 });
@@ -126,17 +175,108 @@ describe("describeListingTiming", () => {
   });
 });
 
+describe("buildDisambiguationLabel", () => {
+  const charizards = [
+    summary({ id: "base1-4", name: "Charizard", setName: "Base Set", number: "4", rarity: "Rare Holo" }),
+    summary({ id: "base2-4", name: "Charizard", setName: "Jungle", number: "4", rarity: "Rare Holo" }),
+    summary({ id: "ecard-6", name: "Charizard", setName: "Expedition Base Set", number: "6", rarity: "Rare Holo" }),
+  ];
+
+  it("gives same-name candidates distinct labels with set and number", () => {
+    const labels = charizards.map((card) => buildDisambiguationLabel(card));
+    assert.equal(new Set(labels).size, 3);
+    assert.deepEqual(labels, [
+      "Charizard · Base Set #4 · Rare Holo",
+      "Charizard · Jungle #4 · Rare Holo",
+      "Charizard · Expedition Base Set #6 · Rare Holo",
+    ]);
+  });
+
+  it("adds the requested reverse-holo finish when it adds information", () => {
+    assert.equal(
+      buildDisambiguationLabel(charizards[0] as CardSummary, "reverse"),
+      "Charizard · Base Set #4 · Rare Holo · Reverse Holo",
+    );
+    // A holo ask is already in the rarity — don't repeat it.
+    assert.equal(buildDisambiguationLabel(charizards[0] as CardSummary, "holo"), "Charizard · Base Set #4 · Rare Holo");
+  });
+
+  it("never exceeds Discord's 80-character label limit", () => {
+    const label = buildDisambiguationLabel(
+      summary({ name: "Charizard", setName: "Pokémon Trading Card Game Classic Collection Extra Long Set Name", number: "151", rarity: "Rare Holo" }),
+    );
+    assert.ok(label.length <= 80);
+    assert.match(label, /Charizard/);
+    assert.match(label, /#151/);
+  });
+});
+
+describe("buildDisambiguationEmbeds", () => {
+  it("one embed per candidate with its own image, set, and number", () => {
+    const cards = [
+      summary({ id: "base1-4", name: "Charizard", setName: "Base Set", number: "4", image: "https://images.pokemon.com/zard-base.png" }),
+      summary({ id: "base2-4", name: "Charizard", setName: "Jungle", number: "4", image: "https://images.pokemon.com/zard-jungle.png" }),
+    ];
+    const embeds = buildDisambiguationEmbeds(cards, null, "https://charsi-app.vercel.app");
+    assert.equal(embeds.length, 2);
+    assert.equal(embeds[0]?.title, "Charizard · Base Set #4");
+    assert.equal(embeds[0]?.image?.url, "https://images.pokemon.com/zard-base.png");
+    assert.equal(embeds[1]?.title, "Charizard · Jungle #4");
+    assert.equal(embeds[1]?.image?.url, "https://images.pokemon.com/zard-jungle.png");
+  });
+
+  it("shows the requested finish on each candidate", () => {
+    const [embed] = buildDisambiguationEmbeds([summary()], "reverse", "https://charsi-app.vercel.app");
+    assert.match(embed?.description ?? "", /Reverse Holo/);
+  });
+});
+
 describe("buildCardEmbed", () => {
-  it("links the title to the Charsi page and shows the image", () => {
-    const embed = buildCardEmbed(summary(), "https://charsi-app.vercel.app");
+  it("leads with the card: image, set, number, rarity", () => {
+    const embed = buildCardEmbed(detail(), "https://charsi-app.vercel.app");
     assert.equal(embed.title, "Karen's Umbreon");
     assert.equal(embed.url, "https://charsi-app.vercel.app/card/ja-VS1-091");
     assert.equal(embed.image?.url, "https://images.pokemon.com/umbreon.png");
-    assert.match(embed.description ?? "", /Pokémon VS/);
+    assert.match(embed.description ?? "", /Pokémon VS · #091 · Rare Holo/);
+  });
+
+  it("lists the prints and marks the requested one", () => {
+    const holo = detail({ finish: "holo", requestedPrint: detail().prints[1] ?? null });
+    const embed = buildCardEmbed(holo, "https://charsi-app.vercel.app");
+    const prints = embed.fields?.find((field) => field.name === "Prints");
+    assert.match(prints?.value ?? "", /Normal, \*\*Holo\*\*, Reverse Holo/);
+    assert.match(embed.description ?? "", /Holo$/);
+  });
+
+  it("summarizes the market as a count and a range, not a listing", () => {
+    const embed = buildCardEmbed(detail(), "https://charsi-app.vercel.app");
+    const market = embed.fields?.find((field) => field.name === "Live eBay");
+    assert.match(market?.value ?? "", /12 live listings · \$45\.00 – \$120\.50/);
+    const joined = (embed.fields ?? []).map((field) => `${field.name} ${field.value}`).join("\n");
+    assert.doesNotMatch(joined, /ebay\.com\/itm/);
+  });
+
+  it("shows the cached sold median with attribution", () => {
+    const embed = buildCardEmbed(detail(), "https://charsi-app.vercel.app");
+    const sold = embed.fields?.find((field) => field.name === "Recent sales");
+    assert.match(sold?.value ?? "", /Median \$152\.50 · 6 sales · as of Dec 20, 2026/);
+    assert.match(embed.footer?.text ?? "", /SoldComps/);
+  });
+
+  it("degrades cleanly with no market, prints, or solds", () => {
+    const embed = buildCardEmbed(
+      detail({ prints: [], requestedPrint: null, market: { configured: false, count: 0, min: null, max: null, searchUrl: "" }, sold: null }),
+      "https://charsi-app.vercel.app",
+    );
+    const market = embed.fields?.find((field) => field.name === "Live eBay");
+    assert.match(market?.value ?? "", /isn't connected/);
+    const sold = embed.fields?.find((field) => field.name === "Recent sales");
+    assert.match(sold?.value ?? "", /No recent sold data/);
+    assert.equal(embed.fields?.find((field) => field.name === "Prints"), undefined);
   });
 
   it("omits the image when the card has none", () => {
-    const embed = buildCardEmbed(summary({ image: null }), "https://charsi-app.vercel.app");
+    const embed = buildCardEmbed(detail({ card: summary({ image: null }) }), "https://charsi-app.vercel.app");
     assert.equal(embed.image, undefined);
   });
 });
@@ -189,6 +329,21 @@ describe("buildNoMatchBody", () => {
     assert.equal(body.components?.[0]?.components.length, 2);
     const customId = body.components?.[0]?.components[0]?.custom_id ?? "";
     assert.equal(decodeDisambiguationId(customId)?.cardId, "ja-VS1-091");
+  });
+
+  it("ambiguous shows a preview embed per candidate and distinct labels", () => {
+    const candidates = [
+      summary({ id: "base1-4", name: "Charizard", setName: "Base Set", number: "4", rarity: "Rare Holo", image: "https://images.pokemon.com/zard-base.png" }),
+      summary({ id: "base2-4", name: "Charizard", setName: "Jungle", number: "4", rarity: "Rare Holo", image: "https://images.pokemon.com/zard-jungle.png" }),
+      summary({ id: "ecard-6", name: "Charizard", setName: "Expedition Base Set", number: "6", rarity: "Rare Holo", image: "https://images.pokemon.com/zard-exp.png" }),
+    ];
+    const body = buildNoMatchBody("Charizard", { ok: false, reason: "ambiguous", alternatives: candidates, finish: null }, "card");
+    assert.equal(body.embeds?.length, 3);
+    assert.equal(body.embeds?.[0]?.image?.url, "https://images.pokemon.com/zard-base.png");
+    assert.equal(body.embeds?.[1]?.title, "Charizard · Jungle #4");
+    const labels = body.components?.[0]?.components.map((button) => button.label) ?? [];
+    assert.equal(new Set(labels).size, 3);
+    assert.ok(labels.every((label) => /#(?:4|6)/.test(label)));
   });
 
   it("unmatched with no candidates is plain text", () => {

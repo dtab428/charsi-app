@@ -4,10 +4,13 @@ import {
   parseBotSort,
   parseGradeAsk,
   resolveCardQuery,
+  runCardDetail,
   runCardLookup,
   runListingsLookup,
+  soldPrintSlug,
   sortListingsForBot,
 } from "./discord-commands";
+import type { Print } from "./prints";
 import type { Listing } from "./types";
 
 // Discord bot command logic (slice 2: /listings + /card). The resolver
@@ -109,11 +112,36 @@ describe("resolveCardQuery", () => {
     assert.equal(resolved.finish, "reverse");
   });
 
+  it("reads holo and reverse holo off a bare species", () => {
+    assert.equal(resolveCardQuery("Charizard reverse holo").finish, "reverse");
+    assert.equal(resolveCardQuery("Charizard holo").finish, "holo");
+  });
+
   it("is unmatched for gibberish", () => {
     const resolved = resolveCardQuery("zzzqqqx");
     assert.equal(resolved.status, "unmatched");
     assert.equal(resolved.card, null);
     assert.deepEqual(resolved.alternatives, []);
+  });
+});
+
+describe("soldPrintSlug", () => {
+  const prints: Print[] = [
+    { cardId: "base1-4", variantKey: "Normal", slug: "normal", label: "Normal", edition: null, finish: "normal" },
+    { cardId: "base1-4", variantKey: "1stEditionHolofoil", slug: "1st-edition-holo", label: "1st Edition Holo", edition: "first", finish: "holo" },
+    { cardId: "base1-4", variantKey: "Holofoil", slug: "holo", label: "Holo", edition: null, finish: "holo" },
+    { cardId: "base1-4", variantKey: "ReverseHolofoil", slug: "reverse-holo", label: "Reverse Holo", edition: null, finish: "reverse" },
+  ];
+
+  it("prefers the plain print with the requested finish", () => {
+    assert.equal(soldPrintSlug(prints, "holo"), "holo");
+    assert.equal(soldPrintSlug(prints, "reverse"), "reverse-holo");
+  });
+
+  it("falls back to the default normal print with no finish and no match", () => {
+    assert.equal(soldPrintSlug(prints, null), "normal");
+    assert.equal(soldPrintSlug(prints.filter((print) => print.finish !== "reverse"), "reverse"), "normal");
+    assert.equal(soldPrintSlug([], "holo"), "normal");
   });
 });
 
@@ -157,5 +185,53 @@ describe("runListingsLookup unconfigured", () => {
       assert.equal(result.configured, false);
       assert.deepEqual(result.listings, []);
     }
+  });
+});
+
+describe("runCardDetail unconfigured", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.SCRYDEX_API_KEY;
+    delete process.env.SCRYDEX_TEAM_ID;
+    delete process.env.SOLDCOMPS_API_KEY;
+    globalThis.fetch = (async () => {
+      throw new Error("must not fetch when unconfigured");
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("returns the card with empty market, prints, and solds — never a failed answer", async () => {
+    const result = await runCardDetail("Rayquaza ex 039");
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.card.id, "np-39");
+      assert.equal(result.finish, null);
+      assert.deepEqual(result.prints, []);
+      assert.equal(result.requestedPrint, null);
+      assert.equal(result.market.configured, false);
+      assert.equal(result.market.count, 0);
+      assert.equal(result.sold, null);
+    }
+  });
+
+  it("carries the finish through to the detail", async () => {
+    const result = await runCardDetail("Karen's Umbreon reverse holo");
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.card.id, "ja-VS1-091");
+      assert.equal(result.finish, "reverse");
+    }
+  });
+
+  it("carries the finish on the ambiguous failure branch", async () => {
+    const result = await runCardDetail("Umbreon reverse holo");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.finish, "reverse");
   });
 });
