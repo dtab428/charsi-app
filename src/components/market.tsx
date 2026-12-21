@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/ripple";
 import { FeedRowSkeleton } from "@/components/skeletons";
 import { useCurrency } from "@/components/currency";
-import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
+import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
 import { cardHref, printingSlug } from "@/lib/printing";
 import type { ListingLane, Pin, PriceQuote, PublicCard } from "@/lib/types";
@@ -38,7 +38,7 @@ const BADGE_STYLE: Record<FeedSource, string> = {
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <Button type="button" size="sm" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className="rounded-full">
+    <Button type="button" size="xs" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className="rounded-full">
       {children}
     </Button>
   );
@@ -46,7 +46,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1">
       <span className="mr-1 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">{label}</span>
       {children}
     </div>
@@ -139,10 +139,32 @@ export function MarketFilters({ filters, onChange, conditionLabel = "All cards" 
   );
 }
 
-function RowView({ row }: { row: FeedRow }) {
+export function RowView({ row }: { row: FeedRow }) {
   const [open, setOpen] = useState(false);
   const [photoOk, setPhotoOk] = useState(true);
   const photo = row.image && photoOk ? row.image : null;
+  // A link row standing in for absent listings collapses to one quiet
+  // line — it is not a listing, so it must not look like a card.
+  if (row.quiet) {
+    const inner = (
+      <span className="flex min-w-0 flex-1 items-baseline gap-2 px-1 py-1 text-xs">
+        <span className="shrink-0 font-medium text-[#d4a574]">{row.label}</span>
+        {row.sub ? <span className="min-w-0 truncate text-[#b3a694]">{row.sub}</span> : null}
+        <span className="ml-auto shrink-0 whitespace-nowrap text-[#d4a574]">{row.value} ↗</span>
+      </span>
+    );
+    return (
+      <div className="flex w-full min-w-0 items-center" data-quiet>
+        {row.href ? (
+          <Pressable href={row.href} className="flex min-w-0 flex-1 rounded-lg hover:bg-white/[0.06]">
+            {inner}
+          </Pressable>
+        ) : (
+          inner
+        )}
+      </div>
+    );
+  }
   // Price is the hero: large, on one line, never truncated. The label gets
   // two lines and the sub wraps in full — the old layout truncated both to
   // one line inside a half-width lane, so seller names, titles and dates
@@ -153,7 +175,7 @@ function RowView({ row }: { row: FeedRow }) {
         {row.badge ?? BADGE[row.source]}
       </span>
       <span className="min-w-0 flex-1 text-left">
-        <span className="block overflow-hidden text-sm leading-snug text-[#f3ecdf] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]">{row.label}</span>
+        <span className="line-clamp-2 overflow-hidden text-sm leading-snug text-[#f3ecdf]">{row.label}</span>
         {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
       </span>
       <span className="shrink-0 text-right">
@@ -221,6 +243,41 @@ function Section({ title, rows }: { title: string; rows: FeedRow[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * The market answer as a stat strip, not one joined sentence. Market is
+ * the hero — the number Dan looks for — largest and in the accent color,
+ * labelled, with the grade it is for as a small chip. The rest are small
+ * labelled stats beside it. Every number the old string carried still
+ * appears; a part with no data is omitted, never invented.
+ */
+export function MarketStrip({ summary }: { summary: FeedSummary }) {
+  const stats: { label: string; value: string }[] = [];
+  if (summary.liveRange) stats.push({ label: "Live", value: summary.liveRange });
+  if (summary.liveCount != null) stats.push({ label: "Listings", value: String(summary.liveCount) });
+  if (summary.soldAvg7) stats.push({ label: "Sold avg (7d)", value: summary.soldAvg7 });
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3" aria-label="Market summary">
+      {summary.market ? (
+        <div className="min-w-0 shrink-0 sm:border-r sm:border-white/10 sm:pr-6">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Market</span>
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
+          </div>
+          <div className="mt-1 font-serif text-3xl leading-none text-[#d4a574]">{summary.market}</div>
+        </div>
+      ) : (
+        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
+      )}
+      {stats.map((stat) => (
+        <div key={stat.label} className="min-w-0">
+          <div className="text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">{stat.label}</div>
+          <div className="mt-0.5 text-base font-medium whitespace-nowrap text-[#f3ecdf]">{stat.value}</div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -356,19 +413,8 @@ export function CardMarket({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
-      {!hideDetailsLink ? (
-        <div>
-          <Pressable sameTab href={cardHref(card.id, variantKey ? printingSlug(variantKey) : null)} className="inline-flex items-center rounded-full border border-white/15 px-3 py-1.5 text-xs text-[#f3ecdf] hover:bg-white/10">
-            Open card page
-          </Pressable>
-        </div>
-      ) : null}
       {needsAsk && ask === undefined ? <FeedRowSkeleton label="Loading condition price" /> : null}
-      {feed.summary ? (
-        <p className="rounded-xl bg-white/[0.06] px-3 py-2.5 text-sm leading-snug text-[#f3ecdf]" aria-label="Market summary">
-          {feed.summary}
-        </p>
-      ) : null}
+      {feed.summary ? <MarketStrip summary={feed.summary} /> : null}
       {/* One column, full card width, Live now first: the old two-column
           lanes split a half-width card again, leaving each lane about a
           quarter of the page and truncating every row. */}
@@ -376,6 +422,13 @@ export function CardMarket({
         <Section title="Live now" rows={feed.live} />
         <Section title="Ended recently" rows={feed.ended} />
       </div>
+      {!hideDetailsLink ? (
+        <div>
+          <Pressable sameTab href={cardHref(card.id, variantKey ? printingSlug(variantKey) : null)} className="inline-flex items-center rounded-full border border-white/15 px-3 py-1.5 text-xs text-[#f3ecdf] hover:bg-white/10">
+            Open card page
+          </Pressable>
+        </div>
+      ) : null}
       {feed.empty ? <p className="rounded-xl bg-white/[0.06] px-3 py-3 text-sm text-[#b3a694]">{feed.empty}</p> : null}
       {feed.notice ? <p className="rounded-xl border border-dashed border-white/15 px-3 py-3 text-xs leading-relaxed text-[#b3a694]">{feed.notice}</p> : null}
       {feed.more.length > 0 ? (

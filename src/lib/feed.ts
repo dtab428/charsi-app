@@ -37,8 +37,27 @@ export type FeedRow = {
   image?: string | null;
   href: string | null;
   link: boolean;
+  /** A link row standing in for absent listings (e.g. "No live listings
+      right now") — rendered as a single quiet line, not a full card. */
+  quiet?: boolean;
   at: number;
   order: number;
+};
+
+/** The market answer, as labelled parts — not one joined sentence, so the
+    UI can render it as a stat strip with Market as the hero. Only real
+    numbers, never invented; a part with no data is null and is omitted. */
+export type FeedSummary = {
+  /** The view the numbers are for, e.g. "PSA 8", "Raw", "All". */
+  label: string;
+  /** Live listing price range, e.g. "$2,640–$15,000". Null with no live listings. */
+  liveRange: string | null;
+  /** Number of priced live listings. Null with none. */
+  liveCount: number | null;
+  /** Market price, e.g. "$690". Null when the feeds have none. */
+  market: string | null;
+  /** 7-day sold average, e.g. "$196.25". Null when none. */
+  soldAvg7: string | null;
 };
 
 export type Feed = {
@@ -47,8 +66,9 @@ export type Feed = {
   more: FeedRow[];
   notice: string | null;
   empty: string | null;
-  /** One-line answer first ("PSA 8 · Live $3,093–$15,000 · 10 listings · Market $2,585"). Only real numbers, never invented. */
-  summary: string | null;
+  /** The market answer first, the lanes the evidence below it. Null when
+      no part has a number at all. */
+  summary: FeedSummary | null;
 };
 
 const TOP = Number.MAX_SAFE_INTEGER;
@@ -107,6 +127,8 @@ function laneLinkRow(card: PublicCard, lane: ListingLane, kind: "auction" | "bin
     when: null,
     href: grading || finish || wear || edition ? ebaySearchUrl(card, kind, grading, finish, wear, edition) : lane.searchUrl || ebaySearchUrl(card, kind),
     link: true,
+    // This row stands in for absent listings — a quiet line, not a card.
+    quiet: true,
     at: 0,
     order,
   };
@@ -165,6 +187,9 @@ export function buildFeed(input: {
         when: null,
         href: ebaySearchUrl(card, "sold", null, finishTerm(variant?.key), openWear ? null : wear, editionOf(variant?.key)),
         link: true,
+        // No sold rows live in the feed — this is a link out, not a
+        // listing, so it renders as a quiet line, not a full card.
+        quiet: true,
         at: TOP,
         order: 0,
       });
@@ -359,6 +384,9 @@ export function buildFeed(input: {
         when: null,
         href: ebaySearchUrl(card, "sold", grading, asked, null, editionOf(printing?.key)),
         link: true,
+        // No sold rows live in the feed — this is a link out, not a
+        // listing, so it renders as a quiet line, not a full card.
+        quiet: true,
         at: TOP,
         order: 0,
       });
@@ -421,10 +449,11 @@ export function buildFeed(input: {
   more.sort((a, b) => a.order - b.order);
 
   const empty = ended.length + live.length === 0 ? "Nothing from this source for this view. Try All sources." : null;
-  // The one-line answer: the active view, the live range over the priced
-  // listings (majority currency when a lane mixes them), the market price,
-  // and the 7-day sold average. Any part that has no data is left out;
-  // with no numbers at all there is no summary line.
+  // The market answer, as labelled parts for the stat strip: the active
+  // view, the live range over the priced listings (majority currency when
+  // a lane mixes them), the market price, and the 7-day sold average. Any
+  // part that has no data is left out; with no numbers at all there is no
+  // summary.
   const livePriced: { price: number; currency: string }[] = [];
   for (const lane of [auctions, buyNow]) {
     if (lane.status !== "live") continue;
@@ -443,15 +472,22 @@ export function buildFeed(input: {
     if (!liveGroup || prices.length > liveGroup.prices.length) liveGroup = { currency, prices };
   }
   const viewLabel = filters.condition === "raw" ? "Raw" : filters.condition === "all" ? "All" : `${filters.condition} ${filters.grade}`;
-  const summaryParts: string[] = [viewLabel];
-  if (liveGroup) {
-    const low = Math.min(...liveGroup.prices);
-    const high = Math.max(...liveGroup.prices);
-    const range = low === high ? show(low, liveGroup.currency) : `${show(low, liveGroup.currency)}–${show(high, liveGroup.currency)}`;
-    summaryParts.push(`Live ${range} · ${liveGroup.prices.length} ${liveGroup.prices.length === 1 ? "listing" : "listings"}`);
-  }
-  if (summaryMarket) summaryParts.push(`Market ${show(summaryMarket.amount, summaryMarket.currency)}`);
-  if (summarySold7 != null) summaryParts.push(`Sold avg (7d) ${show(summarySold7, "EUR")}`);
-  const summary = summaryParts.length > 1 ? summaryParts.join(" · ") : null;
+  const liveRange = liveGroup
+    ? (() => {
+        const low = Math.min(...liveGroup.prices);
+        const high = Math.max(...liveGroup.prices);
+        return low === high ? show(low, liveGroup.currency) : `${show(low, liveGroup.currency)}–${show(high, liveGroup.currency)}`;
+      })()
+    : null;
+  const summary: FeedSummary | null =
+    liveGroup || summaryMarket || summarySold7 != null
+      ? {
+          label: viewLabel,
+          liveRange,
+          liveCount: liveGroup ? liveGroup.prices.length : null,
+          market: summaryMarket ? show(summaryMarket.amount, summaryMarket.currency) : null,
+          soldAvg7: summarySold7 != null ? show(summarySold7, "EUR") : null,
+        }
+      : null;
   return { ended, live, more, notice, empty, summary };
 }
