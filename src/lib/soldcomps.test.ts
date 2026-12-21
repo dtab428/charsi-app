@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
-import { buildSoldQuery, fetchSoldComps, parseSoldCompsResponse, soldCompsConfigured } from "./soldcomps";
+import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, parseSoldCompsResponse, soldCompsConfigured } from "./soldcomps";
 import type { PublicCard } from "./types";
 
 function dragonite(): PublicCard {
@@ -189,4 +189,14 @@ test("fetch failures answer with empty stats instead of throwing", async () => {
     if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
     else process.env.SOLDCOMPS_API_KEY = savedKey;
   }
+});
+
+test("grader-only query names the company with no grade and no minus terms", () => {
+  const query = buildGraderOnlySoldQuery(dragonite(), "1st-edition-holo", "BGS");
+  assert.equal(query, 'Dragonite Fossil 4/62 "1st edition" holo "BGS"');
+  assert.doesNotMatch(query, /-psa|-cgc|-bgs|-lot/);
+});
+
+test("grader-only query keeps the finish term and lowercases nothing it shouldn't", () => {
+  assert.equal(buildGraderOnlySoldQuery(dragonite(), "normal", "cgc"), "Dragonite Fossil 4/62 non-holo \"CGC\"");
 });

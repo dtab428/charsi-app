@@ -4,18 +4,29 @@ import {
   buildAskPrompt,
   cardQueryFromQuestion,
   detectPsaQuestion,
+  effectiveSoldGrade,
+  estimatePriceRange,
+  fallbackAskAnswer,
+  parseBotGrader,
   parseBotSort,
   parseGradeAsk,
   resolveCardQuery,
   runAsk,
   runCardDetail,
+  runCardDetailForCard,
   runCardLookup,
+  runLastsoldLookup,
   runListingsLookup,
+  runPriceLookup,
   soldPrintSlug,
+  soldQueryForLastsold,
   sortListingsForBot,
   type BotCardDetail,
+  type LastsoldDeps,
 } from "./discord-commands";
+import { getCatalog, toPublic } from "./catalog";
 import type { GeminiResult } from "./gemini";
+import type { SoldCompsResult } from "./soldcomps";
 import type { Print } from "./prints";
 import type { Listing } from "./types";
 
@@ -308,6 +319,21 @@ describe("runAsk unconfigured", () => {
     if (!limited.ok) assert.equal(limited.reason, "rate-limited");
   });
 
+  it("a Gemini call that never returns degrades to the data summary instead of hanging", async () => {
+    const started = Date.now();
+    const result = await runAsk("how much is Karen's Umbreon PSA 8 worth?", { ask: () => new Promise<GeminiResult>(() => {}) });
+    const elapsed = Date.now() - started;
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.degraded, true);
+      assert.match(result.answer, /Karen's Umbreon/);
+      assert.match(result.answer, /eBay isn't connected right now/);
+      assert.match(result.answer, /No recent sold data on file/);
+    }
+    assert.ok(elapsed >= 4000, `returned suspiciously fast at ${elapsed}ms — the deadline may not have been exercised`);
+    assert.ok(elapsed < 9000, `took ${elapsed}ms — the deadline did not bound the call`);
+  });
+
   it("PSA questions bypass the model entirely", async () => {
     const seen: { prompt: string | null } = { prompt: null };
     const pop = await runAsk("what's the popcount of Rayquaza ex 039?", { ask: mockAsk("About $150.", seen) });
@@ -323,6 +349,93 @@ describe("runAsk unconfigured", () => {
       if (cert.reason === "psa") assert.equal(cert.psaKind, "cert");
     }
     assert.equal(seen.prompt, null);
+  });
+});
+
+describe("fallbackAskAnswer", () => {
+  function detailFixture(overrides: Partial<Extract<BotCardDetail, { ok: true }>> = {}): Extract<BotCardDetail, { ok: true }> {
+    return {
+      ok: true,
+      card: {
+        id: "ja-VS1-091",
+        name: "Karen's Umbreon",
+        setName: "Pokémon VS",
+        number: "091",
+        rarity: "Rare Holo",
+        image: null,
+        url: "/card/ja-VS1-091",
+        ebayUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon",
+      },
+      finish: null,
+      prints: [],
+      requestedPrint: null,
+      market: { configured: false, count: 0, min: null, max: null, searchUrl: "" },
+      sold: null,
+      ...overrides,
+    };
+  }
+
+  it("summarizes the live range and sold median without the model", () => {
+    const answer = fallbackAskAnswer(
+      detailFixture({
+        market: { configured: true, count: 12, min: 120.5, max: 140, searchUrl: "https://www.ebay.com/sch/183454/i.html?_nkw=umbreon" },
+        sold: { medianCents: 150000, saleCount: 6, day: "2026-12-20" },
+      }),
+    );
+    assert.match(answer, /Karen's Umbreon — Pokémon VS #091 · Rare Holo\./);
+    assert.match(answer, /Live eBay: 12 listings, \$120\.50 – \$140\.00\./);
+    assert.match(answer, /Recent sales: median \$1,500 across 6 sales\./);
+  });
+
+  it("says plainly when there is nothing to summarize", () => {
+    const answer = fallbackAskAnswer(detailFixture());
+    assert.match(answer, /eBay isn't connected right now/);
+    assert.match(answer, /No recent sold data on file/);
+  });
+});
+
+describe("runCardDetail deadline", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.SCRYDEX_API_KEY;
+    delete process.env.SCRYDEX_TEAM_ID;
+    delete process.env.SOLDCOMPS_API_KEY;
+    // The first fetch hangs 6s (past the 5s stage deadline); later
+    // ones answer immediately so the background feed drains instead
+    // of stalling the test process.
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 6000));
+      return { ok: true, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("a hanging price feed degrades to empty prints instead of stalling /card", async () => {
+    // A card no other detail test touches, so quotesFor can't answer
+    // from the 20s miss cache — the hanging fetch must be exercised.
+    const catalog = getCatalog();
+    const raw = catalog.cards.find((card) => card.id !== "np-39" && card.id !== "ja-VS1-091");
+    assert.ok(raw, "expected a third card in the catalog");
+    const card = toPublic(catalog, raw);
+    const started = Date.now();
+    const result = await runCardDetailForCard(card, null);
+    const elapsed = Date.now() - started;
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.prints, []);
+      assert.equal(result.market.configured, false);
+      assert.equal(result.sold, null);
+    }
+    assert.ok(elapsed >= 4000, `returned suspiciously fast at ${elapsed}ms — the deadline may not have been exercised`);
+    assert.ok(elapsed < 9000, `took ${elapsed}ms — the deadline did not bound the call`);
   });
 });
 
@@ -414,5 +527,257 @@ describe("runCardDetail unconfigured", () => {
     const result = await runCardDetail("Umbreon reverse holo");
     assert.equal(result.ok, false);
     if (!result.ok) assert.equal(result.finish, "reverse");
+  });
+});
+
+describe("parseBotGrader", () => {
+  it("accepts PSA, BGS, CGC case-insensitively", () => {
+    assert.equal(parseBotGrader("PSA"), "PSA");
+    assert.equal(parseBotGrader("bgs"), "BGS");
+    assert.equal(parseBotGrader(" Cgc "), "CGC");
+  });
+
+  it("rejects anything else", () => {
+    assert.equal(parseBotGrader("TAG"), null);
+    assert.equal(parseBotGrader(""), null);
+    assert.equal(parseBotGrader(undefined), null);
+    assert.equal(parseBotGrader(8), null);
+  });
+});
+
+describe("effectiveSoldGrade", () => {
+  it("a grader overrides the grade's company", () => {
+    assert.deepEqual(effectiveSoldGrade({ company: "PSA", grade: "8" }, "BGS"), { company: "BGS", grade: "8" });
+  });
+
+  it("no grader keeps the grade", () => {
+    assert.deepEqual(effectiveSoldGrade({ company: "PSA", grade: "8" }, null), { company: "PSA", grade: "8" });
+  });
+
+  it("raw and null pass through untouched", () => {
+    assert.equal(effectiveSoldGrade("raw", "BGS"), "raw");
+    assert.equal(effectiveSoldGrade(null, "BGS"), null);
+  });
+});
+
+describe("soldQueryForLastsold", () => {
+  const resolved = resolveCardQuery("Karen's Umbreon");
+  if (!resolved.card) throw new Error("Karen's Umbreon is missing from the catalog");
+  const card = resolved.card;
+
+  it("a graded ask queries the company + grade", () => {
+    assert.match(soldQueryForLastsold(card, "normal", { company: "PSA", grade: "8" }, null), /"PSA 8"/);
+  });
+
+  it("a grader overrides the company in the query", () => {
+    const query = soldQueryForLastsold(card, "normal", { company: "PSA", grade: "8" }, "BGS");
+    assert.match(query, /"BGS 8"/);
+    assert.doesNotMatch(query, /"PSA 8"/);
+  });
+
+  it("a bare grader queries the company only", () => {
+    const query = soldQueryForLastsold(card, "normal", null, "CGC");
+    assert.match(query, /"CGC"/);
+    assert.doesNotMatch(query, /"CGC \d/);
+  });
+
+  it("no grade and no grader is the raw query", () => {
+    assert.match(soldQueryForLastsold(card, "normal", null, null), /-psa -cgc -bgs -lot/);
+  });
+
+  it("raw wins over a grader — never a graded query for an ungraded ask", () => {
+    const query = soldQueryForLastsold(card, "normal", "raw", "BGS");
+    assert.match(query, /-psa -cgc -bgs -lot/);
+    assert.doesNotMatch(query, /"BGS"/);
+  });
+});
+
+describe("estimatePriceRange", () => {
+  it("both inputs bound the range", () => {
+    assert.deepEqual(estimatePriceRange(150000, 120.5, 140), { kind: "range", lowCents: 12050, highCents: 150000 });
+  });
+
+  it("a sold median below the live range still bounds it", () => {
+    assert.deepEqual(estimatePriceRange(90000, 120.5, 140), { kind: "range", lowCents: 12050, highCents: 90000 });
+  });
+
+  it("sold-only is a single value", () => {
+    assert.deepEqual(estimatePriceRange(150000, null, null), { kind: "single", cents: 150000 });
+  });
+
+  it("live-only is the live range", () => {
+    assert.deepEqual(estimatePriceRange(null, 120.5, 140), { kind: "range", lowCents: 12050, highCents: 14000 });
+  });
+
+  it("neither is no estimate", () => {
+    assert.deepEqual(estimatePriceRange(null, null, null), { kind: "none" });
+  });
+
+  it("a one-sided live range is no estimate", () => {
+    assert.deepEqual(estimatePriceRange(null, 120.5, null), { kind: "none" });
+  });
+});
+
+function soldResult(overrides: Partial<Extract<SoldCompsResult, { configured: true }>> = {}): Extract<SoldCompsResult, { configured: true }> {
+  return {
+    configured: true,
+    medianCents: 150000,
+    p25Cents: 120000,
+    p75Cents: 180000,
+    count: 6,
+    items: [
+      { itemId: "1", title: "Karen's Umbreon PSA 8", priceCents: 160000, soldAt: "2026-12-20T10:00:00.000Z", url: "https://www.ebay.com/itm/1", flags: [], bestOfferAccepted: false },
+      { itemId: "2", title: "Karen's Umbreon PSA 8", priceCents: 150000, soldAt: "2026-12-18T10:00:00.000Z", url: "https://www.ebay.com/itm/2", flags: [], bestOfferAccepted: false },
+      { itemId: "3", title: "Karen's Umbreon PSA 8 lot of 2", priceCents: 90000, soldAt: "2026-12-17T10:00:00.000Z", url: "https://www.ebay.com/itm/3", flags: ["lot"], bestOfferAccepted: false },
+      { itemId: "4", title: "Karen's Umbreon PSA 8", priceCents: null, soldAt: "2026-12-16T10:00:00.000Z", url: "https://www.ebay.com/itm/4", flags: [], bestOfferAccepted: false },
+    ],
+    ...overrides,
+  };
+}
+
+function soldMock(result: SoldCompsResult): { deps: LastsoldDeps; calls: { query: string; limit: number }[] } {
+  const calls: { query: string; limit: number }[] = [];
+  return {
+    calls,
+    deps: {
+      fetchSold: async (query: string, limit: number) => {
+        calls.push({ query, limit });
+        return result;
+      },
+    },
+  };
+}
+
+describe("runLastsoldLookup", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.SCRYDEX_API_KEY;
+    delete process.env.SCRYDEX_TEAM_ID;
+    delete process.env.SOLDCOMPS_API_KEY;
+    globalThis.fetch = (async () => {
+      throw new Error("must not fetch when unconfigured");
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("returns the newest real sales with the stats median, one lookup", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runLastsoldLookup("Karen's Umbreon", { company: "PSA", grade: "8" }, null, deps);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.limit, 5);
+    assert.match(calls[0]?.query ?? "", /"PSA 8"/);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.configured, true);
+      assert.equal(result.medianCents, 150000);
+      assert.equal(result.saleCount, 6);
+      assert.equal(result.sales.length, 2);
+      assert.equal(result.sales[0]?.priceCents, 160000);
+      assert.equal(result.sales[0]?.source, "eBay");
+      assert.equal(result.sales[1]?.priceCents, 150000);
+    }
+  });
+
+  it("a grader overrides the grade's company in the query", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    await runLastsoldLookup("Karen's Umbreon", { company: "PSA", grade: "8" }, "BGS", deps);
+    assert.match(calls[0]?.query ?? "", /"BGS 8"/);
+    assert.doesNotMatch(calls[0]?.query ?? "", /"PSA 8"/);
+  });
+
+  it("a bare grader queries that grader at any grade", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runLastsoldLookup("Karen's Umbreon", null, "CGC", deps);
+    assert.match(calls[0]?.query ?? "", /"CGC"/);
+    assert.doesNotMatch(calls[0]?.query ?? "", /"CGC \d/);
+    assert.equal(result.ok, true);
+  });
+
+  it("empty solds is an honest empty answer, never a fabricated price", async () => {
+    const { deps } = soldMock({ configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] });
+    const result = await runLastsoldLookup("Karen's Umbreon", null, null, deps);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.sales, []);
+      assert.equal(result.medianCents, null);
+      assert.equal(result.saleCount, 0);
+    }
+  });
+
+  it("unconfigured SoldComps degrades to configured:false", async () => {
+    const { deps } = soldMock({ configured: false });
+    const result = await runLastsoldLookup("Karen's Umbreon", null, null, deps);
+    assert.equal(result.ok, true);
+    if (result.ok) assert.equal(result.configured, false);
+  });
+
+  it("an ambiguous card never calls SoldComps", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runLastsoldLookup("Charizard", null, null, deps);
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.reason, "ambiguous");
+      assert.ok(result.alternatives.length > 0);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("an unmatched card never calls SoldComps", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runLastsoldLookup("zzzqqqx", null, null, deps);
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe("runPriceLookup", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.SCRYDEX_API_KEY;
+    delete process.env.SCRYDEX_TEAM_ID;
+    delete process.env.SOLDCOMPS_API_KEY;
+    globalThis.fetch = (async () => {
+      throw new Error("must not fetch when unconfigured");
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("estimates from the sold median when listings are unconfigured, one sold lookup", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runPriceLookup("Karen's Umbreon", { company: "PSA", grade: "8" }, deps);
+    assert.equal(calls.length, 1);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.estimate, { kind: "single", cents: 150000 });
+      assert.equal(result.lastsold.medianCents, 150000);
+      assert.equal(result.lastsold.saleCount, 6);
+      assert.equal(result.market.configured, false);
+    }
+  });
+
+  it("no solds and no listings means no estimate", async () => {
+    const { deps } = soldMock({ configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] });
+    const result = await runPriceLookup("Karen's Umbreon", null, deps);
+    assert.equal(result.ok, true);
+    if (result.ok) assert.deepEqual(result.estimate, { kind: "none" });
+  });
+
+  it("an ambiguous card never looks anything up", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runPriceLookup("Charizard", null, deps);
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 0);
   });
 });

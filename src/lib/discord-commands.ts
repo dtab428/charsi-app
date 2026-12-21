@@ -8,6 +8,9 @@ import { quotesFor } from "./prices";
 import { printKey, printsForCard, type Print } from "./prints";
 import { cardHref } from "./printing";
 import { resolveText } from "./resolve";
+import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, type SoldCompsResult } from "./soldcomps";
+import { money } from "./format";
+import { withTimeout, TimeoutError } from "./timeout";
 import type { Listing, PublicCard } from "./types";
 
 /**
@@ -17,7 +20,22 @@ import type { Listing, PublicCard } from "./types";
  * type appears here. eBay work goes through marketFor, the same lanes
  * the card page uses, so the 8-minute lane cache is the bot's cache
  * (spec §3: 5–15 min).
+ *
+ * Deadlines: every external call in the deferred commands is bounded
+ * by BOT_STAGE_TIMEOUT_MS (5s). The three stages of an ask — detail
+ * (5s) + Gemini (5s) — fit inside the route's 12s overall deadline
+ * with room to spare, so a slow eBay/Neon/Gemini call degrades the
+ * answer instead of leaving the user on "Thinking" (2026-12-21 /ask
+ * hang: the Neon DB query in getLatestSold had no timeout at all).
  */
+
+/** Per-stage deadline for the prints / market / solds / Gemini steps. */
+export const BOT_STAGE_TIMEOUT_MS = 5_000;
+
+/** One terse log line per step, so the next hang is diagnosable from Vercel logs: which step, which card, how long. */
+function logStep(step: string, cardId: string, started: number): void {
+  console.log(`[discord-bot] ${step} card=${cardId} elapsedMs=${Date.now() - started}`);
+}
 
 export type CardSummary = {
   id: string;
@@ -274,10 +292,14 @@ async function printsForBotCard(card: PublicCard): Promise<Print[]> {
   }
 }
 
-/** Count + price range across both eBay lanes, scoped to the requested finish. Prices are USD; unpriced rows don't move the range. */
-async function summarizeMarketForCard(card: PublicCard, finish: "normal" | "holo" | "reverse" | null): Promise<CardMarketSummary> {
+/** Count + price range across both eBay lanes, scoped to the requested finish (and grade, when given). Prices are USD; unpriced rows don't move the range. */
+async function summarizeMarketForCard(
+  card: PublicCard,
+  finish: "normal" | "holo" | "reverse" | null,
+  grade: GradeAsk | "raw" | null = null,
+): Promise<CardMarketSummary> {
   const printing = finish === "holo" || finish === "reverse" ? finish : null;
-  const market = await marketFor([{ card, printing }]);
+  const market = await marketFor([{ card, printing, grade }]);
   if (!market.configured) return { configured: false, count: 0, min: null, max: null, searchUrl: "" };
   const lane = market.results[0];
   if (!lane) return { configured: true, count: 0, min: null, max: null, searchUrl: "" };
@@ -300,14 +322,20 @@ async function soldSummaryForCard(card: PublicCard, prints: Print[], finish: "no
   return { medianCents: row.medianCents, saleCount: row.saleCount, day: row.day };
 }
 
-/** Full /card detail for an already-resolved card. Market + sold lookups run in parallel; either failing degrades to an empty summary, never to a failed answer. */
+/** Full /card detail for an already-resolved card. Market + sold lookups run in parallel; either failing degrades to an empty summary, never to a failed answer. Each stage is deadline-bounded — a slow Scrydex/eBay/Neon call degrades its own piece instead of hanging the whole answer (2026-12-21 /ask hang: the Neon query in getLatestSold had no timeout). */
 export async function runCardDetailForCard(card: PublicCard, finish: "normal" | "holo" | "reverse" | null): Promise<Extract<BotCardDetail, { ok: true }>> {
-  const prints = await printsForBotCard(card);
+  const started = Date.now();
+  const prints = await withTimeout(printsForBotCard(card), BOT_STAGE_TIMEOUT_MS, "prints").catch((error: unknown) => {
+    console.error("[discord-bot] prints degraded", { card: card.id, error: error instanceof Error ? error.message : String(error) });
+    return [];
+  });
+  logStep("prints done", card.id, started);
   const requestedPrint = finish ? (prints.find((print) => print.finish === finish && print.edition == null) ?? prints.find((print) => print.finish === finish) ?? null) : null;
   const [market, sold] = await Promise.all([
-    summarizeMarketForCard(card, finish).catch((): CardMarketSummary => ({ configured: false, count: 0, min: null, max: null, searchUrl: "" })),
-    soldSummaryForCard(card, prints, finish).catch((): CardSoldSummary | null => null),
+    withTimeout(summarizeMarketForCard(card, finish), BOT_STAGE_TIMEOUT_MS, "ebay market").catch((): CardMarketSummary => ({ configured: false, count: 0, min: null, max: null, searchUrl: "" })),
+    withTimeout(soldSummaryForCard(card, prints, finish), BOT_STAGE_TIMEOUT_MS, "sold summary").catch((): CardSoldSummary | null => null),
   ]);
+  logStep("market+solds done", card.id, started);
   return { ok: true, card: cardSummary(card), finish, prints, requestedPrint, market, sold };
 }
 
@@ -323,6 +351,233 @@ export async function runCardDetail(query: string): Promise<BotCardDetail> {
     };
   }
   return runCardDetailForCard(resolved.card, resolved.finish);
+}
+
+/**
+ * The grader /lastsold filters by. PSA is the default when a bare
+ * grade is given (parseGradeAsk); this option only switches it.
+ */
+export type BotGrader = "PSA" | "BGS" | "CGC";
+
+export function parseBotGrader(value: unknown): BotGrader | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  if (upper === "PSA" || upper === "BGS" || upper === "CGC") return upper;
+  return null;
+}
+
+/**
+ * Pure: the grade a lastsold lookup actually queries. A grader option
+ * overrides the company of a given grade ("8" + BGS → BGS 8); a bare
+ * grader with no grade stays null so the caller uses the grader-only
+ * query instead. Raw stays raw — a grader needs a grade, and the
+ * route rejects that combination before it gets here.
+ */
+export function effectiveSoldGrade(grade: GradeAsk | "raw" | null, grader: BotGrader | null): GradeAsk | "raw" | null {
+  if (grade === "raw" || grade === null) return grade;
+  if (!grader) return grade;
+  return { company: grader, grade: grade.grade };
+}
+
+/** One recent sale for the bot: price, date, marketplace, grade — source-tagged so house/Alt rows can merge in later. */
+export type BotSoldRow = {
+  priceCents: number;
+  /** ISO date/time the sale happened, or null. */
+  soldAt: string | null;
+  title: string;
+  url: string | null;
+  source: "eBay" | "Fanatics" | "Goldin" | "Alt";
+  /** The grade the row was matched on, when the lookup was graded. */
+  grade: GradeAsk | null;
+};
+
+export type BotLastsoldResult =
+  | {
+      ok: true;
+      card: CardSummary;
+      grade: GradeAsk | "raw" | null;
+      grader: BotGrader | null;
+      finish: "normal" | "holo" | "reverse" | null;
+      /** Newest first, at most 5 — the newest real sales. */
+      sales: BotSoldRow[];
+      /** Stats median across every matching sale (not just the shown rows), or null. */
+      medianCents: number | null;
+      /** Clean sales behind the stats. */
+      saleCount: number;
+      configured: boolean;
+    }
+  | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null };
+
+export type LastsoldDeps = {
+  /** Override for tests — defaults to the SoldComps client. */
+  fetchSold?: (query: string, limit: number) => Promise<SoldCompsResult>;
+};
+
+/** Newest rows shown per /lastsold answer: 20 + 5 = 25 SoldComps credits per lookup. */
+const LASTSOLD_LIMIT = 5;
+
+/**
+ * Pure: the SoldComps query for a lastsold lookup. A graded ask uses
+ * the company + grade terms; a bare grader uses the grader-only
+ * query; anything else is the raw query. The caller rejects raw +
+ * grader before this runs.
+ */
+export function soldQueryForLastsold(
+  card: PublicCard,
+  printSlug: string,
+  grade: GradeAsk | "raw" | null,
+  grader: BotGrader | null,
+): string {
+  // Raw always wins: an ungraded ask must never fall through to the
+  // grader-only query, even if a caller passes a grader alongside it
+  // (the route rejects raw + grader, but this helper must be safe for
+  // direct callers too).
+  if (grade === "raw") return buildSoldQuery(card, printSlug, null);
+  const effective = effectiveSoldGrade(grade, grader);
+  if (effective && effective !== "raw") return buildSoldQuery(card, printSlug, effective);
+  if (grader) return buildGraderOnlySoldQuery(card, printSlug, grader);
+  return buildSoldQuery(card, printSlug, null);
+}
+
+/**
+ * /lastsold for an already-resolved card: one SoldComps lookup for
+ * this card + grade — never a fan-out per print, and the stats median
+ * covers every matching sale while the shown rows are the newest 5.
+ * A failed call degrades to empty sales, never to a failed answer.
+ */
+export async function runLastsoldForCard(
+  card: PublicCard,
+  finish: "normal" | "holo" | "reverse" | null,
+  grade: GradeAsk | "raw" | null,
+  grader: BotGrader | null,
+  deps: LastsoldDeps = {},
+): Promise<Extract<BotLastsoldResult, { ok: true }>> {
+  const prints = await withTimeout(printsForBotCard(card), BOT_STAGE_TIMEOUT_MS, "prints").catch((): Print[] => []);
+  const slug = soldPrintSlug(prints, finish);
+  const query = soldQueryForLastsold(card, slug, grade, grader);
+  const fetchSold = deps.fetchSold ?? fetchSoldComps;
+  let result: SoldCompsResult;
+  try {
+    result = await withTimeout(fetchSold(query, LASTSOLD_LIMIT), BOT_STAGE_TIMEOUT_MS, "soldcomps");
+  } catch {
+    result = { configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] };
+  }
+  const base = {
+    ok: true as const,
+    card: cardSummary(card),
+    grade,
+    grader,
+    finish,
+    sales: [] as BotSoldRow[],
+    medianCents: null as number | null,
+    saleCount: 0,
+    configured: true,
+  };
+  if (!result.configured) return { ...base, configured: false };
+  const effective = effectiveSoldGrade(grade, grader);
+  const rowGrade = effective && effective !== "raw" ? effective : null;
+  const seen = new Set<string>();
+  const sales = result.items
+    .filter((item) => {
+      if (item.flags.length > 0 || item.priceCents == null) return false;
+      const key = item.itemId ?? item.url ?? item.title;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((item): BotSoldRow => ({ priceCents: item.priceCents as number, soldAt: item.soldAt, title: item.title, url: item.url, source: "eBay", grade: rowGrade }))
+    .sort((a, b) => timeOr(b.soldAt, Number.NEGATIVE_INFINITY) - timeOr(a.soldAt, Number.NEGATIVE_INFINITY))
+    .slice(0, LASTSOLD_LIMIT);
+  return { ...base, sales, medianCents: result.medianCents, saleCount: result.count };
+}
+
+/** /lastsold for a query string: resolve first, then the lookup. The failure branch carries the finish so disambiguation can show it. */
+export async function runLastsoldLookup(
+  query: string,
+  grade: GradeAsk | "raw" | null,
+  grader: BotGrader | null,
+  deps: LastsoldDeps = {},
+): Promise<BotLastsoldResult> {
+  const resolved = resolveCardQuery(query);
+  if (!resolved.card) {
+    return {
+      ok: false,
+      reason: resolved.status === "ambiguous" ? "ambiguous" : "unmatched",
+      alternatives: resolved.alternatives.map(cardSummary),
+      finish: resolved.finish,
+    };
+  }
+  return runLastsoldForCard(resolved.card, resolved.finish, grade, grader, deps);
+}
+
+/**
+ * Pure: the derived /price estimate from a sold median and a live
+ * listing range. Both inputs together bound the range; either alone
+ * stands on its own; neither means no estimate at all — never a
+ * made-up number.
+ */
+export type PriceEstimate =
+  | { kind: "range"; lowCents: number; highCents: number }
+  | { kind: "single"; cents: number }
+  | { kind: "none" };
+
+export function estimatePriceRange(soldMedianCents: number | null, liveMin: number | null, liveMax: number | null): PriceEstimate {
+  const liveLow = liveMin != null ? Math.round(liveMin * 100) : null;
+  const liveHigh = liveMax != null ? Math.round(liveMax * 100) : null;
+  if (soldMedianCents != null && liveLow != null && liveHigh != null) {
+    return { kind: "range", lowCents: Math.min(soldMedianCents, liveLow), highCents: Math.max(soldMedianCents, liveHigh) };
+  }
+  if (soldMedianCents != null) return { kind: "single", cents: soldMedianCents };
+  if (liveLow != null && liveHigh != null) return { kind: "range", lowCents: liveLow, highCents: liveHigh };
+  return { kind: "none" };
+}
+
+export type BotPriceResult =
+  | {
+      ok: true;
+      card: CardSummary;
+      grade: GradeAsk | "raw" | null;
+      finish: "normal" | "holo" | "reverse" | null;
+      estimate: PriceEstimate;
+      lastsold: Extract<BotLastsoldResult, { ok: true }>;
+      market: CardMarketSummary;
+    }
+  | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null };
+
+/** /price for an already-resolved card: one sold lookup plus the live market summary, in parallel; either failing degrades, never fails the answer. */
+export async function runPriceForCard(
+  card: PublicCard,
+  finish: "normal" | "holo" | "reverse" | null,
+  grade: GradeAsk | "raw" | null,
+  deps: LastsoldDeps = {},
+): Promise<Extract<BotPriceResult, { ok: true }>> {
+  const [lastsold, market] = await Promise.all([
+    runLastsoldForCard(card, finish, grade, null, deps),
+    withTimeout(summarizeMarketForCard(card, finish, grade), BOT_STAGE_TIMEOUT_MS, "ebay market").catch((): CardMarketSummary => ({ configured: false, count: 0, min: null, max: null, searchUrl: "" })),
+  ]);
+  return {
+    ok: true,
+    card: cardSummary(card),
+    grade,
+    finish,
+    estimate: estimatePriceRange(lastsold.medianCents, market.min, market.max),
+    lastsold,
+    market,
+  };
+}
+
+/** /price for a query string: resolve first, then the estimate. The failure branch carries the finish so disambiguation can show it. */
+export async function runPriceLookup(query: string, grade: GradeAsk | "raw" | null, deps: LastsoldDeps = {}): Promise<BotPriceResult> {
+  const resolved = resolveCardQuery(query);
+  if (!resolved.card) {
+    return {
+      ok: false,
+      reason: resolved.status === "ambiguous" ? "ambiguous" : "unmatched",
+      alternatives: resolved.alternatives.map(cardSummary),
+      finish: resolved.finish,
+    };
+  }
+  return runPriceForCard(resolved.card, resolved.finish, grade, deps);
 }
 
 /**
@@ -438,16 +693,51 @@ export type AskDeps = {
 };
 
 export type BotAskResult =
-  | { ok: true; question: string; card: CardSummary; detail: Extract<BotCardDetail, { ok: true }>; answer: string }
+  | {
+      ok: true;
+      question: string;
+      card: CardSummary;
+      detail: Extract<BotCardDetail, { ok: true }>;
+      answer: string;
+      /** True when Gemini timed out and `answer` is the deterministic data summary below instead of an AI answer. */
+      degraded?: boolean;
+    }
   | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null }
   | { ok: false; reason: "psa"; psaKind: PsaQuestionKind }
   | { ok: false; reason: "missing-key" | "rate-limited" | "failed" };
 
 /**
+ * Deterministic fallback answer from the card detail alone — no LLM.
+ * Used when Gemini times out, so a slow AI call still yields a useful
+ * reply (the card + live range + sold median) instead of an error.
+ */
+export function fallbackAskAnswer(detail: Extract<BotCardDetail, { ok: true }>): string {
+  const { card, market, sold } = detail;
+  const parts = [`${card.name} — ${card.setName} #${card.number}${card.rarity ? ` · ${card.rarity}` : ""}.`];
+  if (!market.configured) {
+    parts.push("eBay isn't connected right now, so there are no live listings to check.");
+  } else if (market.count === 0 || market.min == null || market.max == null) {
+    parts.push("No live eBay listings right now.");
+  } else {
+    const range = market.min === market.max ? money(market.min, "USD") : `${money(market.min, "USD")} – ${money(market.max, "USD")}`;
+    parts.push(`Live eBay: ${market.count} listing${market.count === 1 ? "" : "s"}, ${range}.`);
+  }
+  if (sold) {
+    parts.push(`Recent sales: median ${money(sold.medianCents / 100, "USD")} across ${sold.saleCount} sale${sold.saleCount === 1 ? "" : "s"}.`);
+  } else {
+    parts.push("No recent sold data on file.");
+  }
+  return parts.join(" ");
+}
+
+/**
  * /ask for an already-resolved card: fetch the card detail (prints,
  * market, solds — same no-extra-credits pattern as /card), build the
  * grounded prompt, and ask Gemini. PSA questions never reach this
- * function — runAsk filters them first.
+ * function — runAsk filters them first. The Gemini call is
+ * deadline-bounded: on timeout the answer degrades to the
+ * deterministic data summary instead of leaving the user on
+ * "Thinking" (2026-12-21 /ask hang).
  */
 export async function runAskForCard(
   card: PublicCard,
@@ -455,9 +745,20 @@ export async function runAskForCard(
   question: string,
   deps: AskDeps = {},
 ): Promise<BotAskResult> {
+  const started = Date.now();
   const detail = await runCardDetailForCard(card, finish);
   const ask = deps.ask ?? generateAnswer;
-  const result = await ask(buildAskPrompt(question, detail));
+  let result: GeminiResult;
+  try {
+    result = await withTimeout(ask(buildAskPrompt(question, detail)), BOT_STAGE_TIMEOUT_MS, "gemini");
+  } catch (error) {
+    if (error instanceof TimeoutError) {
+      console.error("[discord-bot] gemini timed out, degrading to data summary", { card: card.id, elapsedMs: Date.now() - started });
+      return { ok: true, question, card: cardSummary(card), detail, answer: fallbackAskAnswer(detail), degraded: true };
+    }
+    throw error;
+  }
+  logStep("gemini done", card.id, started);
   if (!result.ok) return { ok: false, reason: result.reason };
   return { ok: true, question, card: cardSummary(card), detail, answer: result.text };
 }

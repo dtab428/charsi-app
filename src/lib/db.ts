@@ -49,7 +49,20 @@ export function getPool(): Pool {
   if (!pool) {
     // `pg` reads sslmode from the connection string, so a Neon URL with
     // ?sslmode=require negotiates TLS on its own. No extra config needed.
-    pool = new Pool({ connectionString, max: 5 });
+    //
+    // Both timeouts are load-bearing for the Discord bot: on 2026-12-21
+    // a /ask hung forever after its deferred ack, and the Vercel logs
+    // showed only the pg SSL warning — the first query's connect had
+    // no deadline at all. pg's defaults are 0 (wait forever) for both,
+    // so without these a cold Neon free tier can stall any caller
+    // indefinitely. 8s is generous for the indexed lookups this app
+    // runs; the bot's own stage deadlines (5s) trip first anyway.
+    pool = new Pool({
+      connectionString,
+      max: 5,
+      connectionTimeoutMillis: 8_000,
+      query_timeout: 8_000,
+    });
     pool.on("error", () => {
       // A broken idle client is dropped; the next query opens a fresh one.
     });
