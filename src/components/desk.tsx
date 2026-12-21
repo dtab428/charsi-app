@@ -126,6 +126,50 @@ export function DeskThumb({ card }: { card: PublicCard }) {
   return <img src={chain[step]} alt="" width={36} height={50} loading="lazy" className="h-[50px] w-[36px] object-cover" onError={() => setStep((current) => current + 1)} />;
 }
 
+/**
+ * The thumbnail strip. It must stay pinned below the site header while
+ * the board scrolls — that is the whole point of it (Dec 15 ask).
+ *
+ * What broke it in the round-2 live check (Dec 21): the offset assumed
+ * the header is one row (~61px) at every width. Below lg the header's
+ * pills wrap to two rows (~144px tall), so a top-16 bar slid underneath
+ * the taller header and vanished behind it — confirmed in the check's
+ * narrow-viewport screenshot, where a scrolled card sits directly under
+ * the header with no strip in sight. The offset is responsive now:
+ * top-36 clears the wrapped header, top-16 clears the single-row header
+ * at lg+. Two more fragilities were removed at the same time: the bar is
+ * no longer a flex item (its section is a plain block stack), and the
+ * horizontal scroll lives on an inner wrapper, so the sticky element
+ * itself has visible overflow.
+ */
+export function DeskNav({ items }: { items: { key: string; card: PublicCard | null }[] }) {
+  return (
+    <nav aria-label="Cards on the desk" className="sticky top-36 z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur lg:top-16">
+      <div className="overflow-x-auto">
+        <ul className="flex items-center gap-2">
+          {items.map((item) => {
+            const card = item.card;
+            if (!card) return null;
+            return (
+              <li key={item.key} className="shrink-0">
+                <button
+                  type="button"
+                  title={`${card.name} · ${card.setName} ${card.number}`}
+                  aria-label={`Jump to ${card.name}`}
+                  onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  className="block overflow-hidden rounded-lg border border-white/15 transition hover:border-white/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4]"
+                >
+                  <DeskThumb key={card.id} card={card} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </nav>
+  );
+}
+
 export function Desk() {
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
@@ -586,7 +630,7 @@ export function Desk() {
         ) : null}
 
         {items.length > 0 ? (
-          <section className="flex flex-col gap-5">
+          <section className="block space-y-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <p className="font-serif text-2xl italic">
@@ -616,30 +660,7 @@ export function Desk() {
                 </Button>
               </div>
             </div>
-            {/* Sticky below the site header (sticky top-0, ~61px tall), not
-                at top-0: at top-0 the bar slid underneath the header and
-                looked like it scrolled away. top-16 (64px) clears it. */}
-            <nav aria-label="Cards on the desk" className="sticky top-16 z-20 -mx-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur">
-              <ul className="flex items-center gap-2">
-                {items.map((item) => {
-                  const card = item.card;
-                  if (!card) return null;
-                  return (
-                    <li key={item.key} className="shrink-0">
-                      <button
-                        type="button"
-                        title={`${card.name} · ${card.setName} ${card.number}`}
-                        aria-label={`Jump to ${card.name}`}
-                        onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                        className="block overflow-hidden rounded-lg border border-white/15 transition hover:border-white/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4]"
-                      >
-                        <DeskThumb key={card.id} card={card} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </nav>
+            <DeskNav items={items} />
             <div className="flex flex-wrap items-end justify-between gap-3">
               <MarketFilters filters={filters} onChange={changeFilters} />
               <div className="hidden items-center gap-1.5 lg:flex" role="group" aria-label="Cards per row">

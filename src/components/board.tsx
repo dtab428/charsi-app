@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { AddToCollection } from "@/components/add-to-collection";
 import { HoldingToggles } from "@/components/holding-toggles";
 import { CardMarket, ConditionControls } from "@/components/market";
-import { PrintingPicker } from "@/components/printing-picker";
+import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
 import { Pressable } from "@/components/ui/ripple";
 import { useEffect, useRef, useState } from "react";
 import { mergePrintings, printingFamily, resolveActive, shownPicture } from "@/lib/facts";
@@ -195,7 +195,7 @@ function CardDesk({
   const buyNow = shown ? lanes?.buyNow ?? emptyLane(shown, "bin") : null;
 
   return (
-    <li id={`desk-card-${item.key}`} className="scroll-mt-36 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
+    <li id={`desk-card-${item.key}`} className="scroll-mt-56 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5 lg:scroll-mt-36">
       <div className="flex gap-3 sm:gap-5">
         <div inert={hold} className={`${dim} ${columns === 2 ? "w-24 shrink-0 self-start sm:w-32" : "w-24 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (
@@ -303,6 +303,10 @@ function CardDesk({
                 missing={active.missing}
                 stamped={Boolean(reverseStamp(card.setId))}
                 worldChampionship={shown?.subtypes.includes("LEGEND") ?? false}
+                labelFor={printingLabelFor(
+                  printings,
+                  new Map(family.map((member) => [member.id, member.number])),
+                )}
                 captionFor={(entry) => {
                   if (family.length < 2) return "";
                   const owner = family.find((member) => member.id === entry.cardId);

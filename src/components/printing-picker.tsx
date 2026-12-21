@@ -41,6 +41,30 @@ function noteFor(key: string, stamped: boolean, worldChampionship: boolean): str
   return [editionNote, finishNote].filter(Boolean).join(" ");
 }
 
+/**
+ * Labels for the printing pills. Two genuinely different printings can
+ * share a label — Expedition Dragonite #9 and #43 both have a reverse
+ * holo, so both pills read "Reverse holo". Hiding one would hide a real
+ * printing (and a real price: #9 reverse is ~$700, #43 reverse ~$210),
+ * so a label that collides across different cards gets the card number
+ * appended: "Reverse holo · #9" vs "Reverse holo · #43". A label with no
+ * collision stays bare.
+ */
+export function printingLabelFor(
+  variants: VariantQuote[],
+  numbers: Map<string, string | null | undefined>,
+): (entry: VariantQuote) => string {
+  return (entry) => {
+    const base = variantLabel(entry.key);
+    const collides = variants.some(
+      (other) => other !== entry && variantLabel(other.key) === base && other.cardId !== entry.cardId,
+    );
+    if (!collides) return base;
+    const number = numbers.get(entry.cardId ?? "");
+    return number ? `${base} · #${number}` : base;
+  };
+}
+
 export function PrintingPicker({
   variants,
   activeKey,
@@ -52,6 +76,7 @@ export function PrintingPicker({
   onPick,
   hrefFor,
   captionFor,
+  labelFor,
 }: {
   variants: VariantQuote[];
   activeKey: string | null;
@@ -64,8 +89,22 @@ export function PrintingPicker({
   onPick?: (cardId: string, key: string) => void;
   hrefFor?: (entry: VariantQuote) => string;
   captionFor?: (entry: VariantQuote) => string;
+  /** Override for a pill's label — used to disambiguate printings that
+      share a label (see printingLabelFor). Defaults to variantLabel. */
+  labelFor?: (entry: VariantQuote) => string;
 }) {
-  const ordered = variants.slice().sort((a, b) => printingRank(a.key) - printingRank(b.key)).slice(0, 8);
+  // Same label, same printing, listed twice is one pill, not two.
+  const seen = new Set<string>();
+  const ordered = variants
+    .slice()
+    .sort((a, b) => printingRank(a.key) - printingRank(b.key))
+    .filter((entry) => {
+      const identity = `${entry.cardId ?? ""}:${entry.key}`;
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    })
+    .slice(0, 8);
   if (ordered.length < 2 && !missing) return null;
 
   const option = (entry: VariantQuote, large: boolean) => {
@@ -76,7 +115,7 @@ export function PrintingPicker({
     const tone = selected ? "border-transparent bg-[#efe6d4] text-[#241c14]" : large ? "border-[#f0d7a4]/50 bg-[#14110e] hover:bg-white/10" : "border-white/15 hover:bg-white/10";
     const caption = captionFor?.(entry);
     const isWorldChampionshipNonHolo = worldChampionship && finishOf(entry.key) === "normal";
-    const label = large && isWorldChampionshipNonHolo ? "Non-holo · World Championship deck" : variantLabel(entry.key);
+    const label = large && isWorldChampionshipNonHolo ? "Non-holo · World Championship deck" : (labelFor?.(entry) ?? variantLabel(entry.key));
     return (
       <Pressable
         key={`${entry.cardId ?? ""}:${entry.key}`}
