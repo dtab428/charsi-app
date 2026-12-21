@@ -1,5 +1,6 @@
 import { getCatalog, toPublic } from "./catalog";
 import { marketFor } from "./ebay";
+import { generateAnswer, type GeminiResult } from "./gemini";
 import { ebaySearchUrl } from "./links";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
 import { getLatestSold } from "./price-history";
@@ -322,6 +323,166 @@ export async function runCardDetail(query: string): Promise<BotCardDetail> {
     };
   }
   return runCardDetailForCard(resolved.card, resolved.finish);
+}
+
+/**
+ * PSA questions /ask must never send to the LLM (PSA Data License
+ * Terms §4(a)(xii) and §4(b)(iii): no PSA Data in any prompt, RAG
+ * system, embedding, or AI output). A question about population
+ * counts, a cert number, or a slab photo gets a deterministic
+ * template reply instead — no Gemini call at all.
+ */
+export type PsaQuestionKind = "popcount" | "cert";
+
+export function detectPsaQuestion(question: string): PsaQuestionKind | null {
+  const text = question.toLowerCase();
+  // Population: "popcount", "population", "the pop of", "how many
+  // graded" / "how many PSA 10s", or a bare "pop" next to a counting
+  // word. A bare "pop" alone (e.g. "pop art") is not a population
+  // question.
+  if (
+    /\bpop\s*count\b/.test(text) ||
+    /\bpopulation\b/.test(text) ||
+    /\bpop of\b/.test(text) ||
+    /\bhow many\b[^.?]*\bgraded\b/.test(text) ||
+    /\bhow many\b[^.?]*\b(psa|bgs|cgc|tag|sgc)\b/.test(text) ||
+    (/\bpop\b/.test(text) && /\b(count|graded|total|report|census)\b/.test(text))
+  ) {
+    return "popcount";
+  }
+  // Cert: the word "cert" (with or without a number), a slab photo,
+  // or an 8–10 digit run — the shape of a PSA cert number. Card
+  // numbers are 1–4 digits, so they never trip this.
+  if (
+    /\bcert(ificate|ification)?\b/.test(text) ||
+    /\bslab (photo|image|picture|pic)\b/.test(text) ||
+    /\b\d{8,10}\b/.test(text)
+  ) {
+    return "cert";
+  }
+  return null;
+}
+
+/**
+ * Pure: strip the question scaffolding off a free-text /ask question
+ * so the card resolver sees a card query. Only words that never name
+ * a card, a set, a finish, or a grade are dropped — "holo",
+ * "reverse", "psa 8", set names, and card names all survive. A
+ * question with no card left in it (e.g. "what's it worth?") returns
+ * "" and the caller treats it as unmatched.
+ */
+const QUESTION_STOPWORDS = new Set([
+  "what", "whats", "what's", "how", "much", "many", "is", "are", "was", "were", "do", "does", "did", "can", "could", "should", "would", "will",
+  "tell", "me", "about", "please", "worth", "price", "value", "cost", "costs", "selling", "sell", "buy", "buying", "bought", "going", "go", "get", "getting",
+  "check", "look", "looking", "think", "know", "the", "a", "an", "of", "in", "on", "at", "to", "for", "and", "or", "but", "with", "from", "by",
+  "it", "its", "this", "that", "there", "here", "i", "you", "your", "my", "current", "right", "now", "today", "lately", "recent", "recently", "last",
+  "sold", "sale", "sales", "market", "trending", "hot", "good", "deal", "fair", "average", "median", "range", "history", "track", "tracking", "watch",
+]);
+
+export function cardQueryFromQuestion(question: string): string {
+  // The apostrophe stays: "karen's" must reach the resolver intact —
+  // stripping it leaves a stray "s" token that dilutes the match and
+  // turns a clear card into an ambiguous one.
+  const tokens = question
+    .replace(/[?!"“”]/g, " ")
+    .split(/\s+/)
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token.length > 0 && !QUESTION_STOPWORDS.has(token));
+  return tokens.join(" ");
+}
+
+/**
+ * Pure: the grounded prompt for /ask. Built only from Charsi's own
+ * data — the catalog card, the prints the feed reports, the live
+ * eBay summary, and the cached sold median. No PSA Data is ever in
+ * here: no population counts, no cert numbers, no slab images. The
+ * model is told to answer only from this data and to say so when the
+ * data doesn't cover the question.
+ */
+export function buildAskPrompt(question: string, detail: Extract<BotCardDetail, { ok: true }>): string {
+  const { card, finish, prints, requestedPrint, market, sold } = detail;
+  const lines: string[] = [
+    "You are Charsi, a Pokémon card expert answering in Discord. Answer the user's question using ONLY the data below. Never invent a price, a sale, or a listing. If the data does not answer the question, say so plainly. Keep the answer short — 2 to 4 sentences. Prices are in USD.",
+    "",
+    `Question: ${question}`,
+    "",
+    `Card: ${card.name} — ${card.setName} #${card.number}${card.rarity ? ` · ${card.rarity}` : ""}`,
+  ];
+  if (prints.length > 0) {
+    const shown = prints.slice(0, 8);
+    const labels = shown.map((print) => (requestedPrint && print.slug === requestedPrint.slug ? `${print.label} (asked about)` : print.label));
+    lines.push(`Prints: ${labels.join(", ")}${prints.length > shown.length ? ` +${prints.length - shown.length} more` : ""}`);
+  }
+  if (finish) lines.push(`Asked about: ${finish === "reverse" ? "Reverse Holo" : finish === "holo" ? "Holo" : "Normal"} print`);
+  if (!market.configured) {
+    lines.push("Live eBay: eBay isn't connected right now, so there are no live listings in this data.");
+  } else if (market.count === 0) {
+    lines.push("Live eBay: no live listings right now.");
+  } else if (market.min != null && market.max != null) {
+    const range = market.min === market.max ? `$${market.min.toFixed(2)}` : `$${market.min.toFixed(2)} – $${market.max.toFixed(2)}`;
+    lines.push(`Live eBay: ${market.count} live listing${market.count === 1 ? "" : "s"}, ${range}`);
+  } else {
+    lines.push(`Live eBay: ${market.count} live listing${market.count === 1 ? "" : "s"}, prices not shown.`);
+  }
+  if (sold) {
+    lines.push(`Recent sales: median $${(sold.medianCents / 100).toFixed(2)} across ${sold.saleCount} sale${sold.saleCount === 1 ? "" : "s"}, as of ${sold.day}.`);
+  } else {
+    lines.push("Recent sales: no recent sold data on file.");
+  }
+  return lines.join("\n");
+}
+
+export type AskDeps = {
+  /** Override for tests — defaults to the Gemini client. */
+  ask?: (prompt: string) => Promise<GeminiResult>;
+};
+
+export type BotAskResult =
+  | { ok: true; question: string; card: CardSummary; detail: Extract<BotCardDetail, { ok: true }>; answer: string }
+  | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null }
+  | { ok: false; reason: "psa"; psaKind: PsaQuestionKind }
+  | { ok: false; reason: "missing-key" | "rate-limited" | "failed" };
+
+/**
+ * /ask for an already-resolved card: fetch the card detail (prints,
+ * market, solds — same no-extra-credits pattern as /card), build the
+ * grounded prompt, and ask Gemini. PSA questions never reach this
+ * function — runAsk filters them first.
+ */
+export async function runAskForCard(
+  card: PublicCard,
+  finish: "normal" | "holo" | "reverse" | null,
+  question: string,
+  deps: AskDeps = {},
+): Promise<BotAskResult> {
+  const detail = await runCardDetailForCard(card, finish);
+  const ask = deps.ask ?? generateAnswer;
+  const result = await ask(buildAskPrompt(question, detail));
+  if (!result.ok) return { ok: false, reason: result.reason };
+  return { ok: true, question, card: cardSummary(card), detail, answer: result.text };
+}
+
+/**
+ * /ask for a free-text question: PSA questions get the deterministic
+ * bypass (no LLM call); everything else resolves the card in the
+ * question through the same resolver /card uses, then answers from
+ * Charsi's own data. Throws RangeError for multi-line input over the
+ * resolver's line cap — the caller turns that into "keep it to one
+ * question".
+ */
+export async function runAsk(question: string, deps: AskDeps = {}): Promise<BotAskResult> {
+  const psaKind = detectPsaQuestion(question);
+  if (psaKind) return { ok: false, reason: "psa", psaKind };
+  const resolved = resolveCardQuery(cardQueryFromQuestion(question));
+  if (!resolved.card) {
+    return {
+      ok: false,
+      reason: resolved.status === "ambiguous" ? "ambiguous" : "unmatched",
+      alternatives: resolved.alternatives.map(cardSummary),
+      finish: resolved.finish,
+    };
+  }
+  return runAskForCard(resolved.card, resolved.finish, question, deps);
 }
 
 /** The catalog card behind a summary, for the interaction handler's follow-ups. */

@@ -1,5 +1,14 @@
 import { CHARSI_GOLD, type DiscordEmbed } from "./discord";
-import type { BotCardDetail, BotCardResult, BotListingsResult, CardSummary } from "./discord-commands";
+import type {
+  BotAskResult,
+  BotCardDetail,
+  BotCardResult,
+  BotListingsResult,
+  CardMarketSummary,
+  CardSoldSummary,
+  CardSummary,
+  PsaQuestionKind,
+} from "./discord-commands";
 import { money, quoteDate } from "./format";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
 import type { BotSort } from "./discord-commands";
@@ -73,18 +82,25 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     description: "Card details from the Charsi catalog",
     options: [{ name: "card", description: "Card name, e.g. Rayquaza ex 039", type: 3, required: true }],
   },
+  {
+    name: "ask",
+    description: "Ask Charsi's AI about a card",
+    options: [{ name: "question", description: "Your question, e.g. what's Karen's Umbreon worth?", type: 3, required: true }],
+  },
 ];
 
-export function parseInteractionOptions(data: DiscordInteraction["data"]): { card: string; grade: string | undefined; sort: string | undefined } {
+export function parseInteractionOptions(data: DiscordInteraction["data"]): { card: string; grade: string | undefined; sort: string | undefined; question: string } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
   const card = get("card");
   const grade = get("grade");
   const sort = get("sort");
+  const question = get("question");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
     sort: typeof sort === "string" ? sort : undefined,
+    question: typeof question === "string" ? question : "",
   };
 }
 
@@ -140,6 +156,32 @@ function finishLabel(finish: "normal" | "holo" | "reverse" | null): string {
  * requested finish (when the query named one) is shown on the card
  * and marks its print in the list.
  */
+/** The "Live eBay" field: a count + price range, never a single listing. Shared by the /card and /ask embeds. */
+function marketField(market: CardMarketSummary): { name: string; value: string } {
+  if (!market.configured) {
+    return { name: "Live eBay", value: "eBay isn't connected right now, so I can't check live listings." };
+  }
+  if (market.count === 0) {
+    return { name: "Live eBay", value: "No live listings right now." };
+  }
+  if (market.min != null && market.max != null) {
+    const range = market.min === market.max ? money(market.min, "USD") : `${money(market.min, "USD")} – ${money(market.max, "USD")}`;
+    return { name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · ${range}` };
+  }
+  return { name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · prices not shown` };
+}
+
+/** The "Recent sales" field: the cached sold median, or the honest empty state. Shared by the /card and /ask embeds. */
+function soldField(sold: CardSoldSummary | null): { name: string; value: string } {
+  if (sold) {
+    return {
+      name: "Recent sales",
+      value: `Median ${money(sold.medianCents / 100, "USD")} · ${sold.saleCount} sale${sold.saleCount === 1 ? "" : "s"} · as of ${quoteDate(sold.day) ?? sold.day}`,
+    };
+  }
+  return { name: "Recent sales", value: "No recent sold data on file — favorite this print on Charsi to start tracking it." };
+}
+
 export function buildCardEmbed(detail: Extract<BotCardDetail, { ok: true }>, origin: string): DiscordEmbed {
   const { card, finish, prints, requestedPrint, market, sold } = detail;
   const finishText = finishLabel(finish);
@@ -151,24 +193,8 @@ export function buildCardEmbed(detail: Extract<BotCardDetail, { ok: true }>, ori
     const more = prints.length > shown.length ? ` +${prints.length - shown.length} more` : "";
     fields.push({ name: "Prints", value: `${labels.join(", ")}${more}` });
   }
-  if (!market.configured) {
-    fields.push({ name: "Live eBay", value: "eBay isn't connected right now, so I can't check live listings." });
-  } else if (market.count === 0) {
-    fields.push({ name: "Live eBay", value: "No live listings right now." });
-  } else if (market.min != null && market.max != null) {
-    const range = market.min === market.max ? money(market.min, "USD") : `${money(market.min, "USD")} – ${money(market.max, "USD")}`;
-    fields.push({ name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · ${range}` });
-  } else {
-    fields.push({ name: "Live eBay", value: `${market.count} live listing${market.count === 1 ? "" : "s"} · prices not shown` });
-  }
-  if (sold) {
-    fields.push({
-      name: "Recent sales",
-      value: `Median ${money(sold.medianCents / 100, "USD")} · ${sold.saleCount} sale${sold.saleCount === 1 ? "" : "s"} · as of ${quoteDate(sold.day) ?? sold.day}`,
-    });
-  } else {
-    fields.push({ name: "Recent sales", value: "No recent sold data on file — favorite this print on Charsi to start tracking it." });
-  }
+  fields.push(marketField(market));
+  fields.push(soldField(sold));
   fields.push({
     name: "More",
     value: `[View on Charsi](${origin}${card.url}) · [Search eBay](${card.ebayUrl})`,
@@ -182,6 +208,74 @@ export function buildCardEmbed(detail: Extract<BotCardDetail, { ok: true }>, ori
     fields,
     footer: sold ? { text: "Sold data by SoldComps.io — past sales, not a guaranteed price." } : undefined,
   };
+}
+
+/**
+ * One embed for a /ask answer: the AI's short answer leads, then the
+ * same structured market + sold fields /card shows, so the numbers the
+ * answer is grounded in are visible next to it. The card image and
+ * the Charsi link stay, like /card.
+ */
+export function buildAskEmbed(result: Extract<BotAskResult, { ok: true }>, origin: string): DiscordEmbed {
+  const { card, detail, answer } = result;
+  const { market, sold } = detail;
+  return {
+    title: card.name,
+    url: `${origin}${card.url}`,
+    description: answer,
+    color: CHARSI_GOLD,
+    image: card.image ? { url: card.image } : undefined,
+    fields: [
+      marketField(market),
+      soldField(sold),
+      { name: "More", value: `[View on Charsi](${origin}${card.url}) · [Search eBay](${card.ebayUrl})` },
+    ],
+    footer: {
+      text: sold
+        ? "AI answer from Charsi's catalog, live listings, and recent sales. Sold data by SoldComps.io — not a price guarantee."
+        : "AI answer from Charsi's catalog, live listings, and recent sales — not a price guarantee.",
+    },
+  };
+}
+
+/** Plain replies for /ask failures that never reach the model. */
+export const ASK_MISSING_KEY = "I can't answer AI questions yet — the Gemini key isn't set. Once GEMINI_API_KEY is set in Vercel, /ask will work.";
+export const ASK_RATE_LIMITED = "I'm getting a lot of questions right now — give it a minute and ask again.";
+export const ASK_FAILED = "Something went wrong answering that. Try again in a moment.";
+
+/**
+ * The deterministic reply for a PSA question /ask refuses to send to
+ * the LLM: population counts, cert lookups, and slab photos all need
+ * the PSA key, and PSA Data may never enter a prompt. No Gemini call
+ * is made for these — this is the whole answer.
+ */
+export function buildPsaAskBody(kind: PsaQuestionKind): { content: string } {
+  if (kind === "popcount") {
+    return {
+      content:
+        "Population counts need the PSA key — /popcount isn't live yet. Once the PSA Cert API key is stored, /popcount <card> will answer that. /card <card> shows the card, live listings, and recent sales in the meantime.",
+    };
+  }
+  return {
+    content:
+      "Cert lookups need the PSA key — /cert isn't live yet. Once the PSA Cert API key is stored, /cert <number> will show the card, grade, and slab photo. /card <card> shows the card, live listings, and recent sales in the meantime.",
+  };
+}
+
+/** The whole /ask reply body for any outcome — the route uses one call in both the deferred and the no-token paths. */
+export function buildAskBody(
+  result: BotAskResult,
+  origin: string,
+  question: string,
+): { content?: string; embeds?: DiscordEmbed[]; components?: NoMatchBody["components"] } {
+  if (result.ok) return { embeds: [buildAskEmbed(result, origin)] };
+  if (result.reason === "ambiguous" || result.reason === "unmatched") {
+    return buildNoMatchBody(question, result, "ask", null, "newest", result.finish, origin, question);
+  }
+  if (result.reason === "psa") return buildPsaAskBody(result.psaKind);
+  if (result.reason === "missing-key") return { content: ASK_MISSING_KEY };
+  if (result.reason === "rate-limited") return { content: ASK_RATE_LIMITED };
+  return { content: ASK_FAILED };
 }
 
 /** Embeds for a /listings answer: up to 5 listings, prices in USD, links to each listing and back to the Charsi card page. */
@@ -248,11 +342,32 @@ export function encodeDisambiguationId(
   return `l:${cardId}:${gradePart}:${sort === "ending-soonest" ? "e" : "n"}:${finishPart}`;
 }
 
-export function decodeDisambiguationId(
-  customId: string,
-): { command: "listings" | "card"; cardId: string; grade: GradeAsk | "raw" | null; sort: BotSort; finish: "normal" | "holo" | "reverse" | null } | null {
+export type DecodedDisambiguationId = {
+  command: "listings" | "card" | "ask";
+  cardId: string;
+  grade: GradeAsk | "raw" | null;
+  sort: BotSort;
+  finish: "normal" | "holo" | "reverse" | null;
+  /** The original /ask question, carried on ask buttons only. */
+  question?: string;
+};
+
+export function decodeDisambiguationId(customId: string): DecodedDisambiguationId | null {
   if (!customId || customId.length > 100) return null;
   const parts = customId.split(":");
+  if (parts[0] === "a" && parts.length === 4 && parts[1]) {
+    const finishPart = parts[2] ?? "-";
+    const finish = finishPart === "h" ? "holo" : finishPart === "r" ? "reverse" : finishPart === "-" ? null : "invalid";
+    if (finish === "invalid") return null;
+    let question: string;
+    try {
+      question = decodeURIComponent(parts[3] ?? "");
+    } catch {
+      return null;
+    }
+    if (!question.trim()) return null;
+    return { command: "ask", cardId: parts[1], grade: null, sort: "newest", finish, question };
+  }
   if (parts[0] === "c" && (parts.length === 2 || parts.length === 3) && parts[1]) {
     const finishPart = parts[2] ?? "-";
     const finish = finishPart === "h" ? "holo" : finishPart === "r" ? "reverse" : finishPart === "-" ? null : "invalid";
@@ -276,6 +391,23 @@ export function decodeDisambiguationId(
     return { command: "listings", cardId: parts[1], grade, sort, finish };
   }
   return null;
+}
+
+/**
+ * An /ask disambiguation button: `a:<cardId>:<finish>:<question>`,
+ * with the question percent-encoded so its colons can't break the
+ * split. Discord caps custom_id at 100 characters, so a long question
+ * doesn't fit — null then, and the caller falls back to a text-only
+ * candidate list instead of a button that would drop the question.
+ */
+export function encodeAskDisambiguationId(
+  cardId: string,
+  finish: "normal" | "holo" | "reverse" | null,
+  question: string,
+): string | null {
+  const finishPart = finish === "holo" ? "h" : finish === "reverse" ? "r" : "-";
+  const id = `a:${cardId}:${finishPart}:${encodeURIComponent(question)}`;
+  return id.length <= 100 ? id : null;
 }
 
 /**
@@ -324,12 +456,17 @@ export type NoMatchBody = {
 /** The reply for an ambiguous or unmatched card query: per-candidate preview embeds plus disambiguation buttons when the resolver found candidates. */
 export function buildNoMatchBody(
   query: string,
-  result: Extract<BotListingsResult, { ok: false }> | Extract<BotCardResult, { ok: false }> | Extract<BotCardDetail, { ok: false }>,
-  command: "listings" | "card",
+  result:
+    | Extract<BotListingsResult, { ok: false }>
+    | Extract<BotCardResult, { ok: false }>
+    | Extract<BotCardDetail, { ok: false }>
+    | Extract<BotAskResult, { ok: false; reason: "ambiguous" | "unmatched" }>,
+  command: "listings" | "card" | "ask",
   grade: GradeAsk | "raw" | null = null,
   sort: BotSort = "newest",
   finish: "normal" | "holo" | "reverse" | null = null,
   origin = "",
+  question = "",
 ): NoMatchBody {
   const quoted = `“${query}”`;
   if (result.alternatives.length === 0) {
@@ -340,6 +477,31 @@ export function buildNoMatchBody(
     result.reason === "ambiguous"
       ? `I found a few cards matching ${quoted}${finishText ? ` (${finishText})` : ""} — which one did you mean?`
       : `I couldn't find a card matching ${quoted} — did you mean one of these?`;
+  if (command === "ask") {
+    // Ask buttons carry the original question, and a long question
+    // doesn't fit in Discord's 100-character custom_id — those
+    // candidates get no button, and when none fit the reply falls
+    // back to the preview embeds plus a prompt to ask again with the
+    // exact card name.
+    const buttons = result.alternatives
+      .slice(0, 3)
+      .map((card) => {
+        const customId = encodeAskDisambiguationId(card.id, finish, question);
+        return customId ? { type: 2, style: 1, label: buildDisambiguationLabel(card, finish), custom_id: customId } : null;
+      })
+      .filter((button): button is { type: number; style: number; label: string; custom_id: string } => button !== null);
+    if (buttons.length === 0) {
+      return {
+        content: `${content} Ask again with the exact card name — the question was too long to fit on the buttons.`,
+        embeds: buildDisambiguationEmbeds(result.alternatives, finish, origin),
+      };
+    }
+    return {
+      content,
+      embeds: buildDisambiguationEmbeds(result.alternatives, finish, origin),
+      components: [{ type: 1, components: buttons }],
+    };
+  }
   return {
     content,
     embeds: buildDisambiguationEmbeds(result.alternatives, finish, origin),
