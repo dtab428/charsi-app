@@ -1,6 +1,14 @@
 import { dbErrorResponse, guardAuthed, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asMessage, asPriceCents } from "@/lib/marketplace";
 import { createOffer, getListing, listOffers } from "@/lib/marketplace-store";
+import {
+  buildSellerSignupLink,
+  isRegisteredSeller,
+  isUnclaimedDiscordDraft,
+  notifySellerOfInterest,
+  pendingTransactionPath,
+} from "@/lib/seller-loop";
+import { appOrigin } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
 
@@ -38,7 +46,22 @@ export async function POST(request: Request, { params }: { params: Params }) {
     if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
     // Auctions take bids, not offers (design Q10).
     if (listing.listingType === "auction") return Response.json({ error: "That’s an auction — place a bid on the listing instead of an offer." }, { status: 400 });
-    if (listing.status !== "active") return Response.json({ error: "That listing isn’t taking offers right now." }, { status: 409 });
+    // Slice 17: an offer on an unclaimed Discord draft IS the
+    // zero-friction loop's trigger. Drafts are otherwise author-only,
+    // but a draft from a Discord post mirrors a public post, and the
+    // buyer showing interest is what brings its seller onto Charsi.
+    // The listing stays a draft — no auto-publish, no sale — and the
+    // seller must publish before they can accept (decideOffer needs
+    // an active listing). A draft from a registered seller, or any
+    // other non-active listing, still takes no offers.
+    let sellerUnregistered = false;
+    if (listing.status !== "active") {
+      if (!isUnclaimedDiscordDraft(listing)) return Response.json({ error: "That listing isn’t taking offers right now." }, { status: 409 });
+      sellerUnregistered = (await isRegisteredSeller(listing.sellerId)) === false;
+      if (!sellerUnregistered) return Response.json({ error: "That listing isn’t taking offers right now." }, { status: 409 });
+    } else {
+      sellerUnregistered = (await isRegisteredSeller(listing.sellerId)) === false;
+    }
     if (listing.sellerId === checked.user.id) return Response.json({ error: "That’s your own listing." }, { status: 400 });
     const offer = await createOffer({
       listingId: id,
@@ -47,7 +70,29 @@ export async function POST(request: Request, { params }: { params: Params }) {
       amountCents,
       message,
     });
-    return Response.json({ offer }, { status: 201, headers: noStore });
+    // Slice 17: the seller is unregistered, so the bot DMs them with
+    // the offer and a one-click sign-up link landing on this listing.
+    // Best-effort — the offer is already recorded, and the seller
+    // still sees it when they sign in.
+    let sellerNotified = false;
+    if (sellerUnregistered) {
+      const origin = appOrigin(request);
+      const result = await notifySellerOfInterest({
+        listingId: listing.id,
+        sellerId: listing.sellerId,
+        cardLabel: `${listing.card?.name ?? listing.cardId} · ${listing.printLabel}`,
+        priceCents: amountCents,
+        kind: "offer",
+        refId: offer.id,
+        buyerId: checked.user.id,
+        buyerName: checked.user.name,
+        buyerMessage: message,
+        listingUrl: `${origin}/listings/${listing.id}`,
+        signupUrl: buildSellerSignupLink(origin, pendingTransactionPath(listing.id, { kind: "offer", offerId: offer.id })),
+      });
+      sellerNotified = result.sent;
+    }
+    return Response.json({ offer, sellerNotified }, { status: 201, headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
   }

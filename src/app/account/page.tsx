@@ -12,6 +12,7 @@ import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, 
 import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
+import { listSharedServers } from "@/lib/seller-loop";
 import type { Order } from "@/lib/orders";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { currentUser } from "@/lib/session";
@@ -128,6 +129,15 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
+  // Slice 17 (§26 B4): the enlisted Discord servers this user shares
+  // with Charsi, refreshed at every sign-in. A member in several
+  // servers sees all of them. Empty before migration 018.
+  let sharedServers: Awaited<ReturnType<typeof listSharedServers>> = [];
+  try {
+    sharedServers = await listSharedServers(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -146,6 +156,28 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
                 ? "the Stripe key doesn’t match this environment. Production needs a live key (sk_live_…); everywhere else needs a test key (sk_test_…)."
                 : "not connected. Set STRIPE_SECRET_KEY in Vercel to try checkout."}
         </p>
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
+        {sharedServers.length > 0 ? (
+          <>
+            <ul className="flex flex-col gap-1">
+              {sharedServers.map((server) => (
+                <li key={server.guildId} className="text-sm text-[#f3ecdf]">
+                  {server.name}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              Servers you share with Charsi. Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-[#b3a694]">
+            You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
+          </p>
+        )}
       </section>
 
       <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />

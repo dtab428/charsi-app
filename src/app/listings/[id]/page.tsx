@@ -5,6 +5,7 @@ import { ListingDetail } from "@/components/listing-detail";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
+import { isRegisteredSeller } from "@/lib/seller-loop";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -17,11 +18,27 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   return { title: `${listing.card.name} · ${listing.printLabel} · ${listing.sellerName} · Charsi` };
 }
 
-export default async function ListingPage({ params }: { params: Params }) {
+export default async function ListingPage({
+  params,
+  searchParams,
+}: {
+  params: Params;
+  searchParams?: Promise<{ offer?: string; pending?: string }>;
+}) {
   const { id } = await params;
   const listing = await getListing(id).catch(() => null);
   if (!listing) notFound();
   const user = await currentUser();
+  // Slice 17: the loop's landing — the offer the DM named (highlight
+  // it for the seller), a purchase attempt (banner for the seller),
+  // and whether this draft's seller has ever signed in (the offer
+  // form opens to buyers only on an unclaimed Discord draft).
+  const query = (await searchParams) ?? {};
+  const highlightOfferId =
+    typeof query.offer === "string" && /^[A-Za-z0-9-]{1,64}$/.test(query.offer) ? query.offer : null;
+  const pendingPurchase = query.pending === "purchase";
+  const sellerUnclaimed =
+    listing.status === "draft" && listing.source === "discord" && (await isRegisteredSeller(listing.sellerId)) === false;
   // Ownership verification is eBay-import only; until migration 007 is
   // applied (or the listing was never issued a code) there is no row and
   // the listing simply shows as unverified — never an error page.
@@ -47,6 +64,9 @@ export default async function ListingPage({ params }: { params: Params }) {
           paymentMode={paymentMode}
           canPayNow={canPayNow}
           orderUnpaid={orderUnpaid}
+          highlightOfferId={highlightOfferId}
+          pendingPurchase={pendingPurchase}
+          sellerUnclaimed={sellerUnclaimed}
           verification={
             verification
               ? {

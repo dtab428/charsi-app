@@ -6,6 +6,13 @@ import { getStripe, stripeStatus } from "@/lib/stripe";
 import { getConnectAccount, getOrCreateStripeCustomer, refreshConnectAccount } from "@/lib/connect";
 import { computeFee } from "@/lib/fees";
 import { createOrder, extendAuctionPaymentWindow, releaseReservation, reserveListing } from "@/lib/order-store";
+import {
+  buildSellerSignupLink,
+  isRegisteredSeller,
+  isUnclaimedDiscordDraft,
+  notifySellerOfInterest,
+  pendingTransactionPath,
+} from "@/lib/seller-loop";
 
 /**
  * Real checkout for one listing (design Q1/Q3/Q5). Creates a Stripe
@@ -42,6 +49,31 @@ export async function POST(request: Request) {
     const listing = await getListing(listingId);
     if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
     if (listing.sellerId === checked.user.id) return Response.json({ error: "That’s your own listing." }, { status: 400 });
+    // Slice 17: whether the seller ever signed in decides whether a
+    // blocked purchase attempt pings them (the loop) or just fails
+    // (the existing message). Null — table missing, lookup failed —
+    // reads as "cannot tell", so no DM ever fires on a guess.
+    const sellerUnregistered = (await isRegisteredSeller(listing.sellerId)) === false;
+    const origin = appOrigin(request);
+    // Slice 17: the purchase half of the loop. The DM goes only to
+    // this listing's own seller, once per listing per buyer, with a
+    // sign-up link landing on the listing. Best-effort — a failed DM
+    // never fails the checkout answer.
+    const pingPurchaseAttempt = async () => {
+      const result = await notifySellerOfInterest({
+        listingId: listing.id,
+        sellerId: listing.sellerId,
+        cardLabel: `${listing.card?.name ?? listing.cardId} · ${listing.printLabel}`,
+        priceCents: listing.priceCents,
+        kind: "purchase",
+        refId: `${listing.id}:${checked.user.id}`,
+        buyerId: checked.user.id,
+        buyerName: checked.user.name,
+        listingUrl: `${origin}/listings/${listing.id}`,
+        signupUrl: buildSellerSignupLink(origin, pendingTransactionPath(listing.id, { kind: "purchase" })),
+      });
+      return result.sent;
+    };
     const isAuction = listing.listingType === "auction";
     let amountCents: number;
     if (isAuction) {
@@ -53,6 +85,22 @@ export async function POST(request: Request) {
       amountCents = listing.currentBidCents;
     } else {
       if (listing.status !== "active" && listing.status !== "reserved") {
+        // Slice 17: a purchase attempt on an unclaimed Discord draft
+        // is buyer interest too — the draft stays a draft, no order
+        // is created, and the seller gets the DM instead of the buyer
+        // getting a dead end.
+        if (listing.status === "draft" && isUnclaimedDiscordDraft(listing) && sellerUnregistered) {
+          const sellerNotified = await pingPurchaseAttempt();
+          return Response.json(
+            {
+              error: sellerNotified
+                ? "The seller hasn’t joined Charsi yet — we’ve DM’d them on Discord to claim this listing and set up payouts, so check back soon."
+                : "That listing isn’t for sale right now.",
+              sellerNotified,
+            },
+            { status: 409 },
+          );
+        }
         return Response.json({ error: "That listing isn’t for sale right now." }, { status: 409 });
       }
       // A fixed listing can hold several copies of one card — buying it
@@ -66,6 +114,22 @@ export async function POST(request: Request) {
       connect = await refreshConnectAccount(listing.sellerId);
     }
     if (!connect || connect.onboardingStatus !== "ready") {
+      // Slice 17: an unregistered seller has no Connect account by
+      // definition — the blocked attempt is the loop's trigger, not
+      // just a dead end. A registered seller keeps the existing
+      // message; no DM, they already have an account page.
+      if (sellerUnregistered) {
+        const sellerNotified = await pingPurchaseAttempt();
+        return Response.json(
+          {
+            error: sellerNotified
+              ? "The seller hasn’t joined Charsi yet — we’ve DM’d them on Discord to claim this listing and set up payouts, so check back soon."
+              : "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon.",
+            sellerNotified,
+          },
+          { status: 409 },
+        );
+      }
       return Response.json({ error: "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon." }, { status: 409 });
     }
     const fee = computeFee({ finalCents: amountCents, buyerId: checked.user.id, sellerId: listing.sellerId });
@@ -73,7 +137,6 @@ export async function POST(request: Request) {
       ? await extendAuctionPaymentWindow(listing.id, checked.user.id)
       : await reserveListing(listing.id, checked.user.id);
     if (!reserved) return Response.json({ error: "Someone else is paying for that listing right now." }, { status: 409 });
-    const origin = appOrigin(request);
     const name = `${listing.card?.name ?? listing.cardId} — ${listing.printLabel}`;
     let session;
     try {
