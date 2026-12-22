@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getCatalog } from "./catalog";
-import { fetchRedditPost, parseImportPost, parseRedditPostUrl, priceFromText, printSlugFor, cleanImportTitle } from "./reddit-import";
+import { extractPostAttributes, fetchRedditPost, parseImportPost, parseRedditPostUrl, priceFromText, printSlugFor, cleanImportTitle } from "./reddit-import";
 import type { TradePost } from "./reddit";
 
 const catalog = getCatalog();
@@ -112,5 +112,52 @@ describe("fetchRedditPost", () => {
     assert.equal(fetched.id, "abc123");
     assert.equal(fetched.title, "[H] Dragonite 4/62 Fossil holo [W] $300");
     assert.deepEqual(fetched.pictures, ["https://preview.redd.it/photo1.jpg?auto=webp"]);
+  });
+});
+
+describe("extractPostAttributes", () => {
+  it("reads a graded slab: grader, grade, and cert", () => {
+    const attributes = extractPostAttributes("WTS Karen's Umbreon PSA 8 cert 12345678 $2000");
+    assert.equal(attributes.company, "PSA");
+    assert.equal(attributes.grade, "8");
+    assert.equal(attributes.certNumber, "12345678");
+    assert.equal(attributes.wear, null);
+  });
+
+  it("reads raw condition words", () => {
+    assert.equal(extractPostAttributes("WTS Dragonite lightly played $50").wear, "LP");
+    assert.equal(extractPostAttributes("WTS Dragonite NM $50").wear, "NM");
+    assert.equal(extractPostAttributes("WTS Dragonite heavily played, damaged corner $20").wear, "HP");
+  });
+
+  it("reads shipping notes and the open-to-offers flag", () => {
+    const attributes = extractPostAttributes("WTS Espeon $300 obo, ships free in the US");
+    assert.equal(attributes.openToOffers, true);
+    assert.match(attributes.shippingNotes ?? "", /ships free/);
+    assert.equal(extractPostAttributes("WTS Espeon $300 firm").openToOffers, false);
+  });
+
+  it("a bare digit run is not a cert without the word cert", () => {
+    assert.equal(extractPostAttributes("WTS Espeon $1234567890").certNumber, null);
+  });
+
+  it("never blocks a draft on a failed extraction — empty text reads empty", () => {
+    assert.deepEqual(extractPostAttributes(""), {
+      wear: null,
+      company: null,
+      grade: null,
+      certNumber: null,
+      shippingNotes: null,
+      openToOffers: false,
+    });
+  });
+
+  it("parseImportPost carries the attributes alongside the match", () => {
+    const parsed = parseImportPost(catalog, post({ title: "[H] Karen's Umbreon PSA 8 [W] $2000", selftext: "cert 41085631, ships tracked" }));
+    assert.equal(parsed.matches.length >= 1, true);
+    assert.equal(parsed.matches[0]?.name, "Karen's Umbreon");
+    assert.equal(parsed.attributes.company, "PSA");
+    assert.equal(parsed.attributes.grade, "8");
+    assert.equal(parsed.attributes.certNumber, "41085631");
   });
 });

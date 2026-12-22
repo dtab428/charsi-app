@@ -23,6 +23,7 @@ import {
   updateOrderStatus,
 } from "./order-store";
 import { getStripe } from "./stripe";
+import { recordCharsiSale } from "./sale-sync";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -160,12 +161,20 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
     if (!order) return { handled: false, reason: "order-missing" };
   }
   if (order.status === "unpaid") {
-    await updateOrderStatus(order.id, "paid", {
+    const paidNow = await updateOrderStatus(order.id, "paid", {
       stripePaymentIntentId: paymentIntentId,
       stripeChargeId: chargeId,
       paymentMethod,
       shippingAddress: shippingAddressForSession(session),
     });
+    if (paidNow) {
+      // Charsi-checkout sale (slice 8): payment confirmed, so the
+      // seller's collection drops by the listing quantity automatically.
+      // Gated on the status transition itself — a redelivered webhook
+      // sees 'paid' and skips, so the same sale never decrements twice.
+      const soldListing = await getListing(listingId).catch(() => null);
+      if (soldListing) await recordCharsiSale(sellerId, soldListing);
+    }
   }
   await markListingSold(listingId);
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "checkout_completed", stripeEventId: event.id, amountCents });
@@ -194,8 +203,15 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event): Promise<Webhoo
   if (!order) return { handled: false, reason: "no-order" };
   const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : (intent.latest_charge?.id ?? null);
   if (order.status === "unpaid") {
-    await updateOrderStatus(order.id, "paid", { stripeChargeId: chargeId });
-    await markListingSold(order.listingId);
+    const paidNow = await updateOrderStatus(order.id, "paid", { stripeChargeId: chargeId });
+    if (paidNow) {
+      // Same slice-8 collection hook as checkout.session.completed —
+      // gated on the transition so only the first confirmed event
+      // decrements.
+      await markListingSold(order.listingId);
+      const soldListing = await getListing(order.listingId).catch(() => null);
+      if (soldListing) await recordCharsiSale(order.sellerId, soldListing);
+    }
   }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
   return { handled: true, reason: isNew ? undefined : "duplicate" };

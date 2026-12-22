@@ -29,6 +29,14 @@ export type DiscordEmbed = {
   footer?: { text: string };
 };
 
+export type DiscordComponent = {
+  type: number;
+  components?: { type: number; style?: number; label?: string; custom_id?: string }[];
+  style?: number;
+  label?: string;
+  custom_id?: string;
+};
+
 export type DiscordSendResult = {
   configured: boolean;
   ok: boolean;
@@ -95,12 +103,14 @@ function discordError(status: number): string {
  * (POST /users/@me/channels), then posts the message. A bot can only DM
  * users it shares a server with (or who DM'd it first) — a 403 here is
  * the normal signal for that, and the caller falls back to email.
+ * `components` (slice 8: yes/no buttons on the sale-removal prompt)
+ * ride on the same message when given.
  */
-export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[]): Promise<DiscordSendResult> {
+export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], components?: DiscordComponent[]): Promise<DiscordSendResult> {
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!token) return { configured: false, ok: false };
   if (!/^[0-9]{5,25}$/.test(userId)) return { configured: true, ok: false, error: "Not a Discord user id." };
-  if (embeds.length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  if (embeds.length === 0 && (components ?? []).length === 0) return { configured: true, ok: false, error: "Nothing to send." };
   const headers = { authorization: `Bot ${token}`, "content-type": "application/json" };
   try {
     const open = await fetch(`${DISCORD_API}/users/@me/channels`, {
@@ -115,7 +125,7 @@ export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[]): Pro
     const send = await fetch(`${DISCORD_API}/channels/${channel.id}/messages`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ embeds }),
+      body: JSON.stringify({ embeds, ...(components ? { components } : {}) }),
       signal: AbortSignal.timeout(10000),
     });
     if (!send.ok) return { configured: true, ok: false, error: discordError(send.status) };

@@ -1,6 +1,8 @@
 import type { IndexedCatalog } from "./catalog";
+import { extractCertNumber } from "./cert";
 import { picturesOf, recentTrades, type TradePost } from "./reddit";
 import { resolveText } from "./resolve";
+import type { Wear } from "./wear";
 
 export type ImportMatch = {
   cardId: string;
@@ -19,7 +21,93 @@ export type ImportPreview = {
   matches: ImportMatch[];
   priceCents: number | null;
   note: string;
+  /** Slice 8 (§19.3): what the post text says beyond card + price — never blocks a draft when empty. */
+  attributes: PostAttributes;
 };
+
+/**
+ * Post parsing attributes (slice 8, spec §19.3): raw condition, graded
+ * slab, shipping notes, open-to-offers flag, read off the post text.
+ * Everything is optional — a failed extraction leaves the field empty
+ * and the draft still builds from card + price alone.
+ */
+export type PostAttributes = {
+  /** Raw condition from the text (NM/LP/MP/HP/DMG); null for a graded slab or when the post says nothing. */
+  wear: Wear | null;
+  /** Grader named in the text (PSA/BGS/CGC/SGC/TAG), uppercased; null when none. */
+  company: string | null;
+  /** Grade named in the text, e.g. "8" or "9.5"; null when none. */
+  grade: string | null;
+  /** Cert number read off the text for the named grader; null when none fits. */
+  certNumber: string | null;
+  /** The shipping fragment of the post ("ships free", "$5 shipping"), capped; null when the post says nothing about shipping. */
+  shippingNotes: string | null;
+  /** True when the post invites offers (OBO, "or best offer", "open to offers"). */
+  openToOffers: boolean;
+};
+
+const CONDITION_WORDS: [RegExp, Wear][] = [
+  [/\bnear mint\b/i, "NM"],
+  [/\blightly played\b/i, "LP"],
+  [/\bmoderately played\b/i, "MP"],
+  [/\bheavily played\b/i, "HP"],
+  [/\bdamaged\b/i, "DMG"],
+  [/\bNM\b/, "NM"],
+  [/\bLP\b/, "LP"],
+  [/\bMP\b/, "MP"],
+  [/\bHP\b/, "HP"],
+  [/\bDMG\b/, "DMG"],
+];
+
+const GRADER_NAMES = ["PSA", "BGS", "CGC", "SGC", "TAG"] as const;
+
+/** "PSA 8", "BGS 9.5", "CGC 10" — grader + grade, in that order. */
+const SLAB_PATTERN = /\b(PSA|BGS|CGC|SGC|TAG)\s+(\d+(?:\.\d+)?)\b/i;
+
+const SHIPPING_FRAGMENT = /[^.!?\n]{0,80}\bship(?:ping|s|ped)?\b[^.!?\n]{0,60}/i;
+
+const OFFERS_PATTERN = /\b(obo|or best offer|open to offers?|taking offers?|offers? welcome|obo\.?)\b/i;
+
+/**
+ * Pure: read the slice-8 attributes out of post text. `companyHint`
+ * (the grader the resolver already found, when any) steers the cert
+ * read; without it, each grader is tried in turn. Never throws and
+ * never returns a cert for a company the text does not name.
+ */
+export function extractPostAttributes(text: string, companyHint?: string | null): PostAttributes {
+  const source = typeof text === "string" ? text : "";
+  let wear: Wear | null = null;
+  for (const [pattern, value] of CONDITION_WORDS) {
+    if (pattern.test(source)) {
+      wear = value;
+      break;
+    }
+  }
+  const slab = SLAB_PATTERN.exec(source);
+  const company = slab?.[1]?.toUpperCase() ?? companyHint?.trim().toUpperCase() ?? null;
+  const grade = slab?.[2] ?? null;
+  let certNumber: string | null = null;
+  if (company && GRADER_NAMES.includes(company as (typeof GRADER_NAMES)[number])) {
+    certNumber = extractCertNumber(source, company);
+  } else if (/cert/i.test(source)) {
+    // No grader named: a bare digit run is only a cert when the post
+    // says "cert" somewhere — otherwise it is a price, a date, or an id.
+    for (const grader of GRADER_NAMES) {
+      certNumber = extractCertNumber(source, grader);
+      if (certNumber) break;
+    }
+  }
+  const shipping = SHIPPING_FRAGMENT.exec(source);
+  const shippingNotes = shipping ? shipping[0].trim().replace(/\s+/g, " ").slice(0, 140) || null : null;
+  return {
+    wear: grade ? null : wear,
+    company: company && GRADER_NAMES.includes(company as (typeof GRADER_NAMES)[number]) ? company : null,
+    grade,
+    certNumber,
+    shippingNotes,
+    openToOffers: OFFERS_PATTERN.test(source),
+  };
+}
 
 const LOT = /\b(binder|collection|hundreds|lot\b|bulk|sealed|various|tons|many cards|whole set)\b/i;
 const POST_URL = /^(?:https?:\/\/)?(?:www\.|old\.)?reddit\.com\/r\/[^/]+\/comments\/([a-z0-9]+)(?:\/|$)/i;
@@ -112,10 +200,16 @@ export function cleanImportTitle(title: string): string {
  * match with the print, kind, and grade the title states, so a draft
  * listing can be built from it. Never creates anything.
  */
-export function parseImportPost(catalog: IndexedCatalog, post: TradePost): { matches: ImportMatch[]; priceCents: number | null; note: string } {
+export function parseImportPost(catalog: IndexedCatalog, post: TradePost): {
+  matches: ImportMatch[];
+  priceCents: number | null;
+  note: string;
+  attributes: PostAttributes;
+} {
   const priceCents = priceFromText(`${post.title} ${post.selftext}`);
+  const text = `${post.title} ${post.selftext}`;
   if (LOT.test(post.title)) {
-    return { matches: [], priceCents, note: "This post is a group of cards. The title doesn’t name one printing, so nothing was pinned. A photo with several cards was not split apart." };
+    return { matches: [], priceCents, note: "This post is a group of cards. The title doesn’t name one printing, so nothing was pinned. A photo with several cards was not split apart.", attributes: extractPostAttributes(text) };
   }
   const cleaned = cleanImportTitle(post.title);
   let items: ReturnType<typeof resolveText> = [];
@@ -145,10 +239,16 @@ export function parseImportPost(catalog: IndexedCatalog, post: TradePost): { mat
     if (matches.length >= 4) break;
   }
   if (matches.length === 0) {
-    return { matches, priceCents, note: "The title doesn’t name one card clearly. Open the post and use the pictures there." };
+    return { matches, priceCents, note: "The title doesn’t name one card clearly. Open the post and use the pictures there.", attributes: extractPostAttributes(text) };
   }
   if (matches.length > 1) notes.push("The title names more than one card. These are the ones that read cleanly. A photo of several cards was not split apart.");
   if (post.pictures.length > 1) notes.push("More than one picture is attached. Only the title was matched.");
   if (priceCents == null) notes.push("No price on the post — enter one to draft it.");
-  return { matches, priceCents, note: notes.join(" ") };
+  const first = matches[0];
+  return {
+    matches,
+    priceCents,
+    note: notes.join(" "),
+    attributes: extractPostAttributes(text, first?.kind === "graded" ? (first?.company ?? null) : null),
+  };
 }

@@ -30,6 +30,8 @@ export type DiscordImportRow = {
   status: string;
   messageText: string;
   createdAt: string;
+  /** The author's collection entry the draft was pre-filled from (slice 8, migration 015); null when the author doesn't own the card. */
+  collectionEntryId: string | null;
 };
 
 /** Channels the bot may pull, in servers that opted in. */
@@ -92,19 +94,36 @@ export async function recordImport(input: {
   listingId: string | null;
   status: "draft" | "published" | "skipped" | "failed";
   messageText: string;
+  /** Slice 8: the matched collection entry, when the draft was pre-filled from the author's collection. */
+  collectionEntryId?: string | null;
 }): Promise<boolean> {
+  const values: unknown[] = [input.messageId, input.guildId, input.channelId, input.authorId, input.listingId, input.status, input.messageText];
   try {
     const row = await dbOne<{ message_id: string }>(
-      `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text, collection_entry_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (message_id) DO NOTHING
        RETURNING message_id`,
-      [input.messageId, input.guildId, input.channelId, input.authorId, input.listingId, input.status, input.messageText],
+      [...values, input.collectionEntryId ?? null],
     );
     return row !== null;
   } catch (error) {
-    if (isDbNotSetupError(error)) return false;
-    throw error;
+    if (!isDbNotSetupError(error)) throw error;
+    // The collection_entry_id column does not exist yet (migration 015
+    // not applied): record without it so the dedupe still lands.
+    try {
+      const row = await dbOne<{ message_id: string }>(
+        `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (message_id) DO NOTHING
+         RETURNING message_id`,
+        values,
+      );
+      return row !== null;
+    } catch (retryError) {
+      if (isDbNotSetupError(retryError)) return false;
+      throw retryError;
+    }
   }
 }
 
@@ -129,36 +148,55 @@ export async function markChannelSeen(channelId: string, lastMessageId: string):
 
 /** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */
 export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
+  const capped = Math.max(1, Math.min(50, limit));
+  const toRow = (row: {
+    message_id: string;
+    guild_id: string;
+    channel_id: string;
+    author_id: string;
+    listing_id: string | null;
+    status: string;
+    message_text: string;
+    collection_entry_id?: string | null;
+    created_at: Date;
+  }): DiscordImportRow => ({
+    messageId: row.message_id,
+    guildId: row.guild_id,
+    channelId: row.channel_id,
+    authorId: row.author_id,
+    listingId: row.listing_id,
+    status: row.status,
+    messageText: row.message_text,
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    collectionEntryId: row.collection_entry_id ?? null,
+  });
   try {
-    const rows = await dbQuery<{
-      message_id: string;
-      guild_id: string;
-      channel_id: string;
-      author_id: string;
-      listing_id: string | null;
-      status: string;
-      message_text: string;
-      created_at: Date;
-    }>(
-      `SELECT message_id, guild_id, channel_id, author_id, listing_id, status, message_text, created_at
+    const rows = await dbQuery<Parameters<typeof toRow>[0]>(
+      `SELECT message_id, guild_id, channel_id, author_id, listing_id, status, message_text, collection_entry_id, created_at
          FROM discord_imports
         WHERE author_id = $1 AND status = 'draft' AND listing_id IS NOT NULL
         ORDER BY created_at DESC
         LIMIT $2`,
-      [viewerId, Math.max(1, Math.min(50, limit))],
+      [viewerId, capped],
     );
-    return rows.map((row) => ({
-      messageId: row.message_id,
-      guildId: row.guild_id,
-      channelId: row.channel_id,
-      authorId: row.author_id,
-      listingId: row.listing_id,
-      status: row.status,
-      messageText: row.message_text,
-      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
-    }));
+    return rows.map(toRow);
   } catch (error) {
-    if (isDbNotSetupError(error)) return [];
-    throw error;
+    if (!isDbNotSetupError(error)) throw error;
+    // The collection_entry_id column does not exist yet (migration 015
+    // not applied): the drafts still list, just without the match flag.
+    try {
+      const rows = await dbQuery<Parameters<typeof toRow>[0]>(
+        `SELECT message_id, guild_id, channel_id, author_id, listing_id, status, message_text, created_at
+           FROM discord_imports
+          WHERE author_id = $1 AND status = 'draft' AND listing_id IS NOT NULL
+          ORDER BY created_at DESC
+          LIMIT $2`,
+        [viewerId, capped],
+      );
+      return rows.map(toRow);
+    } catch (retryError) {
+      if (isDbNotSetupError(retryError)) return [];
+      throw retryError;
+    }
   }
 }

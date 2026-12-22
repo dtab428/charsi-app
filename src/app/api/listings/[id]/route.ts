@@ -4,6 +4,12 @@ import { getListing, updateListing } from "@/lib/marketplace-store";
 import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
+import { listCollection } from "@/lib/collection-store";
+import { discordConfigured } from "@/lib/discord";
+import { sendSaleRemovalPrompt } from "@/lib/discord-sale-prompt";
+import { getAlertSettings } from "@/lib/favorites-store";
+import { buildSaleRemovalPrompt, findSaleCollectionEntry } from "@/lib/sale-sync";
+import { appOrigin } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
 
@@ -78,7 +84,42 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     if (status === "ended") await cancelOrdersForListing(id).catch(() => undefined);
     const postId = status === "sold" && listing.source === "reddit" && listing.originRef ? parseRedditPostUrl(listing.originRef) : null;
     const syncBack = postId && listing.originRef ? syncBackReddit(postId, listing.originRef, listing.id) : null;
-    return Response.json({ listing, ...(syncBack ? { syncBack } : {}) }, { headers: noStore });
+    // Off-platform sale (slice 8, spec §15.2): the seller marked it
+    // sold by hand, so Charsi cannot know the sale happened any other
+    // way — ask first, never silently delete. When the seller owns a
+    // matching collection entry, the response carries the same prompt
+    // the site shows, and the bot DMs it too (alerts-enabled sellers
+    // only; the site prompt is the fallback when the DM can't reach
+    // them). The single listings.status flip above is the atomic
+    // cross-channel sync (§19.3): web and Discord read the same row.
+    let collectionPrompt: { entryId: string; cardName: string; quantity: number; quantityAtPrompt: number } | null = null;
+    if (status === "sold") {
+      try {
+        const entries = await listCollection(checked.user.id, "collections");
+        const entry = findSaleCollectionEntry(entries, listing);
+        if (entry) {
+          const cardName = listing.card?.name ?? listing.cardId;
+          const prompt = buildSaleRemovalPrompt({ ...listing, cardName }, entry);
+          collectionPrompt = { entryId: prompt.entryId, cardName, quantity: listing.quantity, quantityAtPrompt: prompt.quantityAtPrompt };
+          const alerts = await getAlertSettings(checked.user.id).catch(() => null);
+          if (alerts?.enabled && discordConfigured()) {
+            const label =
+              listing.kind === "graded" && listing.company && listing.grade ? `${cardName} ${listing.company} ${listing.grade}` : cardName;
+            await sendSaleRemovalPrompt({
+              sellerId: checked.user.id,
+              listingId: listing.id,
+              cardLabel: label,
+              listingUrl: `${appOrigin(request)}/listings/${listing.id}`,
+              entryId: prompt.entryId,
+              quantityAtPrompt: prompt.quantityAtPrompt,
+            }).catch(() => undefined);
+          }
+        }
+      } catch {
+        // No prompt; the sale itself already landed.
+      }
+    }
+    return Response.json({ listing, ...(syncBack ? { syncBack } : {}), ...(collectionPrompt ? { collectionPrompt } : {}) }, { headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
   }
