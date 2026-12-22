@@ -32,7 +32,11 @@ export function ebayApi(): string {
   return ebaySandbox() ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
 }
 
-const SHOWN = 24;
+const SHOWN = 32;
+// 24 cut off the ~29-listing Karen's Umbreon All lane: the genuinely old
+// PSA 5 copy (first listed ~Nov 25) sat at #27 and never rendered. 32
+// keeps it visible with a little headroom without lengthening every lane
+// much; the lanes render as a vertical list, so more rows only extend it.
 
 function lane(card: PublicCard, kind: "auction" | "bin", status: ListingLane["status"], listings: Listing[], notice: string | null, scope: ListingScope = {}): ListingLane {
   const printing = scope.printing;
@@ -153,7 +157,16 @@ export function listingAmount(item: { price?: unknown; currentBidPrice?: unknown
   return { amount: chosen.amount, currency: chosen.currency ?? "USD" };
 }
 
-function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, max: number = SHOWN): Listing[] {
+// eBay's newlyListed sort keys on the ORIGINAL first-listed date, not
+// itemCreationDate: a copy first listed Nov 22 and relisted Dec 20 sorts
+// at Nov 22 and falls off the lane cap even though it is the newest
+// listing by creation date. So the BIN lane re-sorts client-side by
+// itemCreationDate descending BEFORE the cap is applied (sortByCreation).
+// The auctions lane keeps eBay's endingSoonest order untouched —
+// re-sorting it would scramble the ending-soonest promise the feed
+// labels it with. Rows without a parseable creation date sort last,
+// never first.
+function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, max: number = SHOWN, sortByCreation = false): Listing[] {
   const root = payload && typeof payload === "object" ? (payload as { itemSummaries?: unknown }) : null;
   if (!root || !Array.isArray(root.itemSummaries)) return [];
   const listings: Listing[] = [];
@@ -200,9 +213,18 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, m
       condition: typeof item.condition === "string" ? item.condition : null,
       itemId: typeof item.itemId === "string" ? item.itemId : null,
     });
-    if (listings.length === max) break;
+    // With sortByCreation the whole payload must be scanned before the
+    // cap: a relisted copy sits late in eBay's order and would be cut by
+    // an early break. Without it, the payload order is the lane order,
+    // so the cap can stop the scan early as before.
+    if (!sortByCreation && listings.length === max) break;
   }
-  return listings;
+  if (!sortByCreation) return listings;
+  const createdAt = (listing: Listing): number => {
+    const time = listing.listedAt ? Date.parse(listing.listedAt) : NaN;
+    return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+  };
+  return listings.sort((a, b) => createdAt(b) - createdAt(a)).slice(0, max);
 }
 
 function scopeKey(scope: ListingScope): string {
@@ -221,7 +243,7 @@ async function search(card: PublicCard, kind: "auction" | "bin", scope: ListingS
   const url = new URL(`${ebayApi()}/buy/browse/v1/item_summary/search`);
   url.searchParams.set("q", searchQuery(card, scope));
   url.searchParams.set("category_ids", "183454");
-  url.searchParams.set("limit", "100");
+  url.searchParams.set("limit", "200");
   url.searchParams.set("filter", `buyingOptions:{${kind === "auction" ? "AUCTION" : "FIXED_PRICE"}}`);
   url.searchParams.set("sort", kind === "auction" ? "endingSoonest" : "newlyListed");
   try {
@@ -235,7 +257,7 @@ async function search(card: PublicCard, kind: "auction" | "bin", scope: ListingS
     if (!response.ok) {
       return lane(card, kind, "error", [], "eBay didn’t return listings.", scope);
     }
-    const listings = listingsFrom(await response.json(), card, scope);
+    const listings = listingsFrom(await response.json(), card, scope, SHOWN, kind === "bin");
     const notice = listings.length || !ebaySandbox() ? null : "Sandbox key connected. eBay’s test site has no live Pokémon listings.";
     const result = lane(card, kind, listings.length ? "live" : "empty", listings, notice, scope);
     cache.set(key, { at: Date.now(), lane: result });
@@ -279,7 +301,7 @@ export async function searchEbayNew(card: PublicCard, printing: string | null, s
   const url = new URL(`${ebayApi()}/buy/browse/v1/item_summary/search`);
   url.searchParams.set("q", searchQuery(card, scope));
   url.searchParams.set("category_ids", "183454");
-  url.searchParams.set("limit", "100");
+  url.searchParams.set("limit", "200");
   url.searchParams.set("sort", "newlyListed");
   try {
     const response = await fetch(url, {
@@ -290,7 +312,7 @@ export async function searchEbayNew(card: PublicCard, printing: string | null, s
       },
     });
     if (!response.ok) return { ok: false, listings: [] };
-    const listings = listingsFrom(await response.json(), card, scope, 100).filter((listing) => isFreshEbayListing(listing, since));
+    const listings = listingsFrom(await response.json(), card, scope, 200).filter((listing) => isFreshEbayListing(listing, since));
     return { ok: true, listings };
   } catch {
     return { ok: false, listings: [] };
