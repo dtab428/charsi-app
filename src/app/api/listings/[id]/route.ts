@@ -10,6 +10,7 @@ import { sendSaleRemovalPrompt } from "@/lib/discord-sale-prompt";
 import { getAlertSettings } from "@/lib/favorites-store";
 import { buildSaleRemovalPrompt, findSaleCollectionEntry } from "@/lib/sale-sync";
 import { appOrigin } from "@/lib/session";
+import { PublishBlockedError } from "@/lib/timestamp-photo";
 
 type Params = Promise<{ id: string }>;
 
@@ -58,6 +59,13 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   const grade = textField(input.grade);
   const certNumber = textField(input.certNumber);
   const kind = input.kind === undefined ? undefined : input.kind === "raw" || input.kind === "graded" ? input.kind : false;
+  // Slice 9 (spec §15.3): the timestamp-photo attestation on publish.
+  // Only read when publishing a Discord draft — the store's gate is the
+  // authority, these are just passed through. A non-boolean checkbox
+  // reads as unattested; a non-string photo pick is ignored and the
+  // gate falls back to the first photo.
+  const attestTimestamp = input.attestTimestamp === true;
+  const timestampPhotoUrl = typeof input.timestampPhotoUrl === "string" ? input.timestampPhotoUrl : undefined;
   const hasEdit = wear !== undefined || company !== undefined || grade !== undefined || certNumber !== undefined || kind !== undefined;
   if (
     priceCents === null ||
@@ -76,7 +84,18 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     );
   }
   try {
-    const listing = await updateListing(id, checked.user.id, { priceCents, status, photos, wear, kind, company, grade, certNumber });
+    const listing = await updateListing(id, checked.user.id, {
+      priceCents,
+      status,
+      photos,
+      wear,
+      kind,
+      company,
+      grade,
+      certNumber,
+      attestTimestamp,
+      timestampPhotoUrl,
+    });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
     // "Winner didn't pay": a reserved auction released to ended cancels
     // any unpaid order on it (design Q5). Best-effort — the listing
@@ -121,6 +140,11 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     }
     return Response.json({ listing, ...(syncBack ? { syncBack } : {}), ...(collectionPrompt ? { collectionPrompt } : {}) }, { headers: noStore });
   } catch (error) {
+    // Slice 9: the Discord-draft publish gate fails with the plain
+    // message (photo / attestation), not the generic save error.
+    if (error instanceof PublishBlockedError) {
+      return Response.json({ error: error.message }, { status: 400 });
+    }
     return dbErrorResponse(error);
   }
 }

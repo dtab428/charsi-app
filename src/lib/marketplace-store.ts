@@ -7,6 +7,7 @@ import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
 import { asPriceCents, hasOwnPhoto } from "./marketplace";
 import { printLabel } from "./prints";
+import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
 import { isWear } from "./wear";
 import type { CompsSnapshot, InquiryRow, ListingOrigin, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
 
@@ -123,7 +124,73 @@ export async function getListing(id: string): Promise<PublicListing | null> {
   if (origin) listing.origin = origin;
   const compsSnapshot = await getCompsSnapshot(id);
   if (compsSnapshot) listing.compsSnapshot = compsSnapshot;
+  // Slice 9 columns (migration 016) read best-effort the same way: a
+  // pre-016 database answers null and the listing renders with no badge.
+  const timestamp = await getTimestampInfo(id);
+  if (timestamp) {
+    listing.timestampPhotoUrl = timestamp.timestampPhotoUrl;
+    listing.timestampVerified = timestamp.timestampVerified;
+    listing.timestampCheckedAt = timestamp.timestampCheckedAt;
+  }
   return listing;
+}
+
+/**
+ * A listing's timestamp-photo state (slice 9, spec §15.3) — the attested
+ * timestamp photo, the automated-check verdict (v1: always false), and
+ * when the check last ran (v1: null). Null when the columns are not there
+ * yet (migration 016) or the row is missing: pre-migration reads as
+ * unattested, never an error.
+ */
+export async function getTimestampInfo(id: string): Promise<{
+  timestampPhotoUrl: string | null;
+  timestampVerified: boolean;
+  timestampCheckedAt: string | null;
+} | null> {
+  try {
+    const row = await dbOne<{
+      timestamp_verified: boolean | null;
+      timestamp_photo_url: string | null;
+      timestamp_checked_at: Date | string | null;
+    }>(
+      `SELECT timestamp_verified, timestamp_photo_url,
+              to_char(timestamp_checked_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS timestamp_checked_at
+         FROM listings WHERE id = $1`,
+      [id],
+    );
+    if (!row) return null;
+    return {
+      timestampPhotoUrl: typeof row.timestamp_photo_url === "string" ? row.timestamp_photo_url : null,
+      // v1 never sets this true; read it as false unless the row says otherwise.
+      timestampVerified: row.timestamp_verified === true,
+      timestampCheckedAt: typeof row.timestamp_checked_at === "string" ? row.timestamp_checked_at : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Attested timestamp photos for a batch of listings (slice 9): id →
+ * timestamp_photo_url, only for rows that have one. Best-effort — an
+ * empty map when the columns are not there yet (migration 016), so
+ * Discord alert embeds simply show no badge pre-migration.
+ */
+export async function getTimestampPhotoUrls(ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await dbQuery<{ id: string; timestamp_photo_url: string | null }>(
+      `SELECT id, timestamp_photo_url FROM listings WHERE id = ANY($1) AND timestamp_photo_url IS NOT NULL`,
+      [ids],
+    );
+    for (const row of rows) {
+      if (typeof row.timestamp_photo_url === "string" && row.timestamp_photo_url !== "") out.set(row.id, row.timestamp_photo_url);
+    }
+  } catch {
+    // No timestamp columns until migration 016 is applied.
+  }
+  return out;
 }
 
 /** A listing's origin (§21) — 'auto' or 'manual'. Null when the column is not there yet (migration 015) or the row is missing. */
@@ -447,7 +514,23 @@ export async function createListing(input: {
 export async function updateListing(
   id: string,
   sellerId: string,
-  patch: { priceCents?: number; status?: "active" | "cancelled" | "sold" | "ended"; photos?: string[]; wear?: string | null; kind?: "raw" | "graded"; company?: string | null; grade?: string | null; certNumber?: string | null },
+  patch: {
+    priceCents?: number;
+    status?: "active" | "cancelled" | "sold" | "ended";
+    photos?: string[];
+    wear?: string | null;
+    kind?: "raw" | "graded";
+    company?: string | null;
+    grade?: string | null;
+    certNumber?: string | null;
+    /**
+     * Timestamp-photo attestation (slice 9, spec §15.3). Only read when
+     * publishing a Discord draft: the author's checkbox, and which photo
+     * is the timestamp photo. Ignored for every other transition.
+     */
+    attestTimestamp?: boolean;
+    timestampPhotoUrl?: string | null;
+  },
 ): Promise<PublicListing | null> {
   const current = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 AND seller_id = $2`, [id, sellerId]);
   if (!current) return null;
@@ -455,6 +538,14 @@ export async function updateListing(
   if (from === "sold" || from === "cancelled" || from === "ended") return null;
   const isAuction = current.listingType === "auction";
   const hasBids = current.currentBidCents !== null;
+  // Slice 9: publishing a Discord draft needs at least one attached
+  // photo and the author's timestamp attestation (see
+  // checkDiscordDraftPublish). The gate throws PublishBlockedError with
+  // the plain message; the route answers 400 with it. A Discord draft's
+  // own post attachments count as photos — the attachment IS the
+  // timestamp photo — so this branch replaces the own-photo rule below
+  // for source 'discord'. Every other draft keeps the own-photo rule.
+  let attestedTimestampPhotoUrl: string | null = null;
   if (patch.status !== undefined) {
     const allowed =
       (from === "draft" && (patch.status === "active" || patch.status === "cancelled")) ||
@@ -465,8 +556,17 @@ export async function updateListing(
       (from === "reserved" && patch.status === "ended" && isAuction);
     if (!allowed) return null;
     if (patch.status === "active" && from === "draft") {
-      const photos = patch.photos ?? (current.photos as string[] | null) ?? [];
-      if (!hasOwnPhoto(photos)) return null;
+      if (current.source === "discord") {
+        const gate = checkDiscordDraftPublish(
+          { source: current.source, status: from, photos: (current.photos as string[] | null) ?? [] },
+          { status: patch.status, photos: patch.photos, attestTimestamp: patch.attestTimestamp, timestampPhotoUrl: patch.timestampPhotoUrl },
+        );
+        if (!gate.ok) throw new PublishBlockedError(gate.error);
+        attestedTimestampPhotoUrl = gate.timestampPhotoUrl;
+      } else {
+        const photos = patch.photos ?? (current.photos as string[] | null) ?? [];
+        if (!hasOwnPhoto(photos)) return null;
+      }
     }
   }
   const editRequested = patch.wear !== undefined || patch.kind !== undefined || patch.company !== undefined || patch.grade !== undefined || patch.certNumber !== undefined;
@@ -526,7 +626,22 @@ export async function updateListing(
     `UPDATE listings SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND seller_id = $${params.length} AND status = $${params.length + 1} RETURNING ${LISTING_COLS}`,
     [...params, from],
   );
-  return row ? toPublicListing(row) : null;
+  if (!row) return null;
+  const listing = toPublicListing(row);
+  if (attestedTimestampPhotoUrl) {
+    // Slice 9: store the attested photo best-effort — the column only
+    // exists after migration 016, and a pre-016 publish still lands
+    // (just without the badge). timestamp_verified is never set here:
+    // v1 has no automated check, so it stays FALSE.
+    try {
+      await dbQuery(`UPDATE listings SET timestamp_photo_url = $2 WHERE id = $1`, [row.id, attestedTimestampPhotoUrl]);
+    } catch {
+      // No timestamp columns until migration 016 is applied.
+    }
+    listing.timestampPhotoUrl = attestedTimestampPhotoUrl;
+    listing.timestampVerified = false;
+  }
+  return listing;
 }
 
 export async function listOffers(listingId: string): Promise<OfferRow[]> {
