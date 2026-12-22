@@ -135,6 +135,10 @@ export async function POST(request: Request) {
       listingType,
       durationDays: durationDays ?? undefined,
       startingBidCents: startingBidCents ?? undefined,
+      // Manual web creation (§21): source 'charsi' is the web source in
+      // this repo's vocabulary; origin 'manual' — the user created it
+      // themselves, owned and attested, no claim flow.
+      origin: "manual",
     });
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {

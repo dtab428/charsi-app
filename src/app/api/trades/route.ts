@@ -19,6 +19,8 @@ type DiscordRow = {
   listingId: string;
   listingUrl: string;
   source: "discord";
+  /** Slice 8: the draft was pre-filled from the author's collection entry. */
+  collectionMatched: boolean;
 };
 
 /**
@@ -36,6 +38,7 @@ async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
     const listing = await getListing(item.listingId).catch(() => null);
     if (!listing || listing.status !== "draft") continue;
     const card = listing.card;
+    const collectionMatched = item.collectionEntryId !== null;
     rows.push({
       id: item.messageId,
       title: item.messageText || "Discord post",
@@ -46,10 +49,13 @@ async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
       matches: card
         ? [{ id: card.id, name: card.name, setName: card.setName, number: card.number, printedTotal: card.printedTotal }]
         : [],
-      note: "Draft from your Discord post — review it before publishing.",
+      note: collectionMatched
+        ? "Matched to your collection — grade, cert, and slab photos came from your collection entry. Review it before publishing."
+        : "Draft from your Discord post — review it before publishing.",
       listingId: listing.id,
       listingUrl: `/listings/${listing.id}`,
       source: "discord",
+      collectionMatched,
     });
   }
   return rows;

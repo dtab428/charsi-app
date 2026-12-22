@@ -19,6 +19,8 @@ type Row = {
   listingId?: string;
   listingUrl?: string;
   source?: "discord";
+  /** Slice 8: the draft was pre-filled from the author's collection entry. */
+  collectionMatched?: boolean;
 };
 
 function when(created: number): string {
@@ -60,6 +62,9 @@ function TradeRows({ rows }: { rows: Row[] }) {
             </ul>
           ) : null}
           {row.note ? <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{row.note}</p> : null}
+          {row.source === "discord" && row.collectionMatched ? (
+            <p className="mt-2 inline-block rounded-full bg-[#d4a574]/15 px-3 py-1 text-xs font-medium text-[#d4a574]">Matched to your collection</p>
+          ) : null}
           {row.source === "discord" && row.listingUrl ? (
             <Pressable sameTab href={row.listingUrl} className="mt-3 inline-block rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e]">
               Review draft

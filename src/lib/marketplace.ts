@@ -13,6 +13,45 @@ export type ListingKind = "raw" | "graded";
 /** Fixed-price sale, or a Charsi-native auction (feature 3). */
 export type ListingType = "fixed" | "auction";
 
+/**
+ * A comps snapshot (slice 8, spec §19.3): the recent confirmed sales for
+ * this print + grade scope, frozen onto the listing at ingest so the
+ * author (and later the buyer) sees what the card actually sold for.
+ * Built ONLY from price_sales — confirmed eBay sales via SoldComps —
+ * never from pending, unpaid, or unconfirmed sales (§20: internal
+ * Charsi sales feed comps only once payment confirms, and that wiring
+ * belongs to slice 18, not this one).
+ */
+export type CompsSnapshot = {
+  /** Median confirmed sale, cents. */
+  medianCents: number;
+  /** Lowest / highest confirmed sale in the window, cents. */
+  lowCents: number;
+  highCents: number;
+  /** How many confirmed sales the median comes from. */
+  saleCount: number;
+  /** The grade scope the sales are keyed to ('raw' or 'PSA-8'). */
+  gradeScope: string;
+  /** ISO date the snapshot was taken. */
+  asOf: string;
+};
+
+/** Where a listing came from (§21): discord / web / an external import. The repo keeps its per-provider values — 'charsi' IS the web source, 'ebay' / 'reddit' are external imports — and this groups them into the §21 vocabulary. */
+export type ListingSourceGroup = "discord" | "web" | "external_import";
+
+export function listingSourceGroup(source: string): ListingSourceGroup {
+  if (source === "discord") return "discord";
+  if (source === "ebay" || source === "reddit" || source === "external_import") return "external_import";
+  return "web";
+}
+
+/** How a listing was created (§21): 'auto' for a bot-ingested post, 'manual' for a listing a user created themselves. Never conflate with source — a manual Discord listing and an auto-ingested Discord post are both source=discord. */
+export type ListingOrigin = "auto" | "manual";
+
+export function isListingOrigin(value: unknown): value is ListingOrigin {
+  return value === "auto" || value === "manual";
+}
+
 export type ListingRow = {
   id: string;
   sellerId: string;
@@ -55,6 +94,10 @@ export type ListingRow = {
   source: string;
   /** The original post/listing this was imported from, when source is not 'charsi'. */
   originRef: string | null;
+  /** How the listing was created (§21): 'auto' (bot-ingested) or 'manual' (user-created). Absent on rows read before migration 015 — the column defaults to 'manual' there, and every pre-015 listing was user-created. */
+  origin?: ListingOrigin | null;
+  /** Comps snapshot at ingest (§19.3), from confirmed sales only. Absent when there were no stored sales to snapshot, or before migration 015. */
+  compsSnapshot?: CompsSnapshot | null;
   createdAt: string;
   updatedAt: string;
 };

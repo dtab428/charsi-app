@@ -95,6 +95,11 @@ export async function POST(request: Request) {
       status: "draft",
       source: "ebay",
       originRef: item.itemWebUrl,
+      // User-initiated external import (§21): origin 'manual', and the
+      // source is live right now — the external-status cron re-checks
+      // it from here (§19.3).
+      origin: "manual",
+      externalStatus: "live",
     });
     return Response.json({ listing, url: `/listings/${listing.id}` }, { status: 201, headers: noStore });
   } catch (error) {

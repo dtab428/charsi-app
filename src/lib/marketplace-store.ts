@@ -8,7 +8,7 @@ import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMa
 import { asPriceCents, hasOwnPhoto } from "./marketplace";
 import { printLabel } from "./prints";
 import { isWear } from "./wear";
-import type { InquiryRow, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
+import type { CompsSnapshot, InquiryRow, ListingOrigin, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
 
 /**
  * Server-only data access for listings, offers and inquiries. Routes and
@@ -116,7 +116,98 @@ export async function listListings(filters: {
 export async function getListing(id: string): Promise<PublicListing | null> {
   const row = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1`, [id]);
   if (!row) return null;
-  return toPublicListing(await finalizeListingRow(row));
+  const listing = toPublicListing(await finalizeListingRow(row));
+  // Slice 8 columns (migration 015) read best-effort: a pre-015 database
+  // answers null and the listing still renders.
+  const origin = await getListingOrigin(id);
+  if (origin) listing.origin = origin;
+  const compsSnapshot = await getCompsSnapshot(id);
+  if (compsSnapshot) listing.compsSnapshot = compsSnapshot;
+  return listing;
+}
+
+/** A listing's origin (§21) — 'auto' or 'manual'. Null when the column is not there yet (migration 015) or the row is missing. */
+export async function getListingOrigin(id: string): Promise<ListingOrigin | null> {
+  try {
+    const row = await dbOne<{ origin: string | null }>(`SELECT origin FROM listings WHERE id = $1`, [id]);
+    return row?.origin === "auto" || row?.origin === "manual" ? row.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A listing's comps snapshot (§19.3), or null when there is none / the column is not there yet. */
+export async function getCompsSnapshot(id: string): Promise<CompsSnapshot | null> {
+  try {
+    const row = await dbOne<{ comps_snapshot: unknown }>(`SELECT comps_snapshot FROM listings WHERE id = $1`, [id]);
+    const value = row?.comps_snapshot;
+    if (!value || typeof value !== "object") return null;
+    const snapshot = value as Partial<CompsSnapshot>;
+    if (typeof snapshot.medianCents !== "number" || typeof snapshot.saleCount !== "number") return null;
+    return snapshot as CompsSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+/** Store a comps snapshot on a listing. Best-effort — false when the column is not there yet (migration 015). */
+export async function setCompsSnapshot(id: string, snapshot: CompsSnapshot): Promise<boolean> {
+  try {
+    await dbQuery(`UPDATE listings SET comps_snapshot = $2::jsonb WHERE id = $1`, [id, JSON.stringify(snapshot)]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * External-import listings whose source status needs re-checking
+ * (slice 8, §19.3): eBay imports that are still live on Charsi,
+ * stalest-checked first. Empty when the migration 015 columns are not
+ * there yet — the sync cron then reports nothing to check.
+ */
+export async function listExternalListings(limit = 20): Promise<{ id: string; originRef: string | null; status: ListingStatus }[]> {
+  try {
+    return await dbQuery<{ id: string; originRef: string | null; status: ListingStatus }>(
+      `SELECT id, origin_ref AS "originRef", status FROM listings
+        WHERE source = 'ebay' AND status IN ('active', 'draft', 'reserved')
+        ORDER BY external_checked_at ASC NULLS FIRST, created_at ASC
+        LIMIT $1`,
+      [Math.max(1, Math.min(50, limit))],
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Record the last external status check for a listing. Best-effort — false when the columns are not there yet. */
+export async function updateExternalStatus(id: string, status: "live" | "ended" | "unknown"): Promise<boolean> {
+  try {
+    await dbQuery(`UPDATE listings SET external_status = $2, external_checked_at = now() WHERE id = $1`, [id, status]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An external listing that ended on its source is ended on Charsi too
+ * (atomic cross-channel sync, §19.3): one status flip on the single
+ * listings table, which both the web marketplace and the Discord views
+ * read. Only flips live listings; returns false when nothing changed.
+ */
+export async function markExternalEnded(id: string): Promise<boolean> {
+  try {
+    const rows = await dbQuery<{ id: string }>(
+      `UPDATE listings SET status = 'ended', external_status = 'ended', external_checked_at = now()
+        WHERE id = $1 AND status IN ('active', 'draft', 'reserved')
+        RETURNING id`,
+      [id],
+    );
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export type ListingPageFilters = ListingFilters & {
@@ -226,6 +317,12 @@ export async function createListing(input: {
   sourceGuildId?: string | null;
   /** Discord message the listing was pulled from (slice 7); null for any other source. */
   sourceMessageId?: string | null;
+  /** How the listing was created (§21): 'auto' for a bot-ingested post, 'manual' (default) for a user-created listing. */
+  origin?: ListingOrigin;
+  /** Comps snapshot at ingest (§19.3), from confirmed sales only. */
+  compsSnapshot?: CompsSnapshot | null;
+  /** The source's live status at import time ('live' for a just-imported eBay listing). Written best-effort with the migration 015 columns. */
+  externalStatus?: "live" | "ended" | "unknown";
   /** 'auction' for a Charsi-native auction (feature 3); 'fixed' is the default. */
   listingType?: ListingType;
   /** Auction duration in days (1|3|5|7); required for auctions, ignored for fixed. */
@@ -296,7 +393,35 @@ export async function createListing(input: {
       // No guild filter for this listing until the columns exist.
     }
   }
-  return toPublicListing(row);
+  if (input.origin !== undefined || input.compsSnapshot !== undefined || input.externalStatus !== undefined) {
+    // Slice 8 columns (migration 015): origin, comps_snapshot,
+    // external_status. One best-effort UPDATE, same pattern as the
+    // guild link above — a pre-015 database swallows it and the
+    // listing still exists with the defaults.
+    try {
+      const sets: string[] = [];
+      const params: unknown[] = [row.id];
+      if (input.origin !== undefined) {
+        params.push(input.origin);
+        sets.push(`origin = $${params.length}`);
+      }
+      if (input.compsSnapshot !== undefined) {
+        params.push(input.compsSnapshot ? JSON.stringify(input.compsSnapshot) : null);
+        sets.push(`comps_snapshot = $${params.length}::jsonb`);
+      }
+      if (input.externalStatus !== undefined) {
+        params.push(input.externalStatus);
+        sets.push(`external_status = $${params.length}, external_checked_at = now()`);
+      }
+      if (sets.length > 0) await dbQuery(`UPDATE listings SET ${sets.join(", ")} WHERE id = $1`, params);
+    } catch {
+      // No origin/comps/external columns until migration 015 is applied.
+    }
+  }
+  const listing = toPublicListing(row);
+  if (input.origin !== undefined) listing.origin = input.origin;
+  if (input.compsSnapshot !== undefined) listing.compsSnapshot = input.compsSnapshot;
+  return listing;
 }
 
 /**

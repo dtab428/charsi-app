@@ -476,6 +476,81 @@ export function favoriteButtonIsYours(decoded: DecodedFavoriteButtonId, userId: 
 }
 
 /**
+ * A sale-removal yes/no button (slice 8): `sale:<y|n>:<listingId>:<sellerId>:<entryId>:<quantityAtPrompt>`.
+ * The button rides on the "You sold X — take it out of your collection?"
+ * DM and on nothing else. The seller id rides on it so the handler can
+ * reject a press from anyone but the seller (§9). The entry id and the
+ * quantity the entry had when the prompt was sent ride on it too: if
+ * the seller already answered on the site, the entry is gone or its
+ * quantity moved, and the handler answers "already taken out" instead
+ * of decrementing the same sale twice. Discord caps custom_id at 100
+ * characters; a UUID listing id (36) + ids + a small quantity fit.
+ */
+export function encodeSaleRemovalButtonId(
+  answer: "y" | "n",
+  listingId: string,
+  sellerId: string,
+  entryId: string,
+  quantityAtPrompt: number,
+): string {
+  return `sale:${answer}:${listingId}:${sellerId}:${entryId}:${quantityAtPrompt}`;
+}
+
+export type DecodedSaleRemovalButtonId = {
+  answer: "y" | "n";
+  listingId: string;
+  sellerId: string;
+  entryId: string;
+  quantityAtPrompt: number;
+};
+
+export function decodeSaleRemovalButtonId(customId: string): DecodedSaleRemovalButtonId | null {
+  if (!customId || customId.length > 100) return null;
+  const parts = customId.split(":");
+  if (parts[0] !== "sale" || parts.length !== 6 || !parts[2] || !parts[3] || !parts[4]) return null;
+  const answer = parts[1];
+  if (answer !== "y" && answer !== "n") return null;
+  const quantityAtPrompt = Number(parts[5]);
+  if (!Number.isInteger(quantityAtPrompt) || quantityAtPrompt < 0) return null;
+  if (!/^[0-9a-f-]{36}$/i.test(parts[2])) return null;
+  if (!/^[0-9]{5,25}$/.test(parts[3])) return null;
+  return { answer, listingId: parts[2], sellerId: parts[3], entryId: parts[4], quantityAtPrompt };
+}
+
+/** Pure: does this sale-removal button belong to this user? Anyone else pressing it gets the not-yours reply, never a write. */
+export function saleRemovalButtonIsYours(decoded: DecodedSaleRemovalButtonId, userId: string | null): boolean {
+  return userId !== null && decoded.sellerId === userId;
+}
+
+/** The yes/no buttons for a sale-removal prompt: "Yes, take it out" (primary) and "Keep it" (secondary). */
+export function buildSaleRemovalComponents(
+  listingId: string,
+  sellerId: string,
+  entryId: string,
+  quantityAtPrompt: number,
+): NoMatchBody["components"] {
+  return [
+    {
+      type: 1,
+      components: [
+        { type: 2, style: 1, label: "Yes, take it out", custom_id: encodeSaleRemovalButtonId("y", listingId, sellerId, entryId, quantityAtPrompt) },
+        { type: 2, style: 2, label: "Keep it", custom_id: encodeSaleRemovalButtonId("n", listingId, sellerId, entryId, quantityAtPrompt) },
+      ],
+    },
+  ];
+}
+
+/** Pure: the sale-removal DM embed — "You sold X — take it out of your collection?" with a link to the listing. */
+export function buildSaleRemovalEmbed(cardLabel: string, listingUrl: string): DiscordEmbed {
+  return {
+    title: "Take it out of your collection?",
+    description: `You sold ${cardLabel} — take it out of your collection? [View the listing](${listingUrl})`,
+    color: CHARSI_GOLD,
+    footer: { text: "Answering yes removes it from your Charsi collection. Nothing is removed until you answer." },
+  };
+}
+
+/**
  * A /watch, /favorite, /unwatch, or /unfavorite disambiguation button:
  * `w:<action>:<cardId>:<grade>:<maxCents|->:<finish>`, where action is
  * w(atch), f(avorite), u(nwatch), or x(unfavorite). The follow-up

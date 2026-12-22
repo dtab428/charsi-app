@@ -179,6 +179,14 @@ export function ListingDetail({
   const [editBusy, setEditBusy] = useState(false);
   const [markSoldBusy, setMarkSoldBusy] = useState(false);
   const [syncBack, setSyncBack] = useState<SyncPlan | null>(null);
+  // Slice 8: the off-platform sale prompt — the seller marked it sold by
+  // hand, so the page asks whether the copy leaves their collection.
+  const [collectionPrompt, setCollectionPrompt] = useState<{ entryId: string; cardName: string; quantity: number; quantityAtPrompt: number } | null>(null);
+  const [collectionPromptBusy, setCollectionPromptBusy] = useState(false);
+  const [collectionPromptDone, setCollectionPromptDone] = useState<string | null>(null);
+  // Slice 8: cert read off a draft's slab photo (draft review).
+  const [scanCertBusy, setScanCertBusy] = useState(false);
+  const [scanCertMessage, setScanCertMessage] = useState<string | null>(null);
   const [verify, setVerify] = useState<ListingVerification | null>(verification ?? null);
   // Auctions: bid history, the bid box, and the live countdown.
   const isAuction = listing.listingType === "auction";
@@ -554,15 +562,75 @@ export function ListingDetail({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status: "sold" }),
     });
-    const payload = (await response.json().catch(() => ({}))) as { error?: string; syncBack?: SyncPlan };
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      syncBack?: SyncPlan;
+      collectionPrompt?: { entryId: string; cardName: string; quantity: number; quantityAtPrompt: number };
+    };
     setMarkSoldBusy(false);
     if (!response.ok) {
       toast.error(payload.error ?? "That didn’t save.");
       return;
     }
     if (payload.syncBack) setSyncBack(payload.syncBack);
+    // Slice 8: the seller sold it elsewhere — ask whether the copy
+    // leaves their collection. The bot DMs the same question; this is
+    // the site half, and answering in either place is enough.
+    if (payload.collectionPrompt) setCollectionPrompt(payload.collectionPrompt);
     toast("Marked sold.");
     router.refresh();
+  }
+
+  /** Answer the collection prompt: yes removes the sold copy from the collection, no keeps it. Either answer dismisses the prompt. */
+  async function answerCollectionPrompt(remove: boolean) {
+    if (!collectionPrompt) return;
+    if (!remove) {
+      setCollectionPrompt(null);
+      return;
+    }
+    setCollectionPromptBusy(true);
+    const response = await fetch(`/api/listings/${listing.id}/collection-removal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entryId: collectionPrompt.entryId, quantityAtPrompt: collectionPrompt.quantityAtPrompt }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; alreadyRemoved?: boolean; removed?: boolean; remaining?: number };
+    setCollectionPromptBusy(false);
+    setCollectionPrompt(null);
+    if (!response.ok) {
+      toast.error(payload.error ?? "That didn’t save.");
+      return;
+    }
+    setCollectionPromptDone(
+      payload.alreadyRemoved
+        ? "Already taken out of your collection."
+        : payload.removed
+          ? "Done — it’s out of your collection."
+          : `Done — ${payload.remaining} left in your collection.`,
+    );
+  }
+
+  /** Read the cert number off a draft's slab photo (slice 8): the author confirms instead of typing. Never blocks the draft. */
+  async function scanCert() {
+    setScanCertBusy(true);
+    setScanCertMessage(null);
+    const response = await fetch(`/api/listings/${listing.id}/scan-cert`, { method: "POST" });
+    const payload = (await response.json().catch(() => ({}))) as { certNumber?: string | null; company?: string | null; cardName?: string | null; note?: string; error?: string };
+    setScanCertBusy(false);
+    if (!response.ok) {
+      setScanCertMessage(payload.error ?? "That photo didn’t read.");
+      return;
+    }
+    if (!payload.certNumber) {
+      setScanCertMessage(payload.note ?? "No cert number read off the photos.");
+      return;
+    }
+    setEditCert(payload.certNumber);
+    if (payload.company) setEditCompany(payload.company);
+    setEditKind("graded");
+    setScanCertMessage(
+      payload.cardName ? `Read ${payload.company ?? ""} ${payload.certNumber} — that’s ${payload.cardName} in your collection. Check it, then save.` : `Read ${payload.company ?? ""} ${payload.certNumber} — check it, then save.`,
+    );
   }
 
   /** "Winner didn't pay": release a reserved auction back to ended, so the card is free to list again. The winner is not auto-charged and gets no second-chance offer in v1. */
@@ -705,6 +773,13 @@ export function ListingDetail({
             ) : (
               <Skeleton className="h-4 w-56 bg-white/10" aria-label="Loading market price" />
             )}
+            {listing.compsSnapshot ? (
+              <p className="text-sm text-[#b3a694]">
+                Recent sales ({listing.compsSnapshot.gradeScope === "raw" ? "raw" : listing.compsSnapshot.gradeScope.replace("-", " ")}): median{" "}
+                {money(listing.compsSnapshot.medianCents / 100, "USD")} across {listing.compsSnapshot.saleCount} sale{listing.compsSnapshot.saleCount === 1 ? "" : "s"} —{" "}
+                {money(listing.compsSnapshot.lowCents / 100, "USD")}–{money(listing.compsSnapshot.highCents / 100, "USD")}.
+              </p>
+            ) : null}
           </div>
           {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
           <p className="text-sm text-[#b3a694]">
@@ -733,6 +808,15 @@ export function ListingDetail({
                         {listing.source === "ebay" ? "the eBay listing" : "the Reddit post"}
                       </a>{" "}
                       — it stays a draft until you publish it. Nothing is listed, and {listing.source === "ebay" ? "nothing was changed on eBay." : "nothing was posted back to Reddit."}
+                    </p>
+                  ) : null}
+                  {listing.source === "discord" && listing.originRef ? (
+                    <p className="mb-3 text-sm text-[#b3a694]">
+                      Imported from{" "}
+                      <a href={listing.originRef} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                        your Discord post
+                      </a>{" "}
+                      — it stays a draft until you publish it. Nothing is listed, and nothing was posted back to Discord.
                     </p>
                   ) : null}
                   <div className="mb-3 rounded-xl border border-white/10 bg-[#14110e] p-3">
@@ -793,8 +877,14 @@ export function ListingDetail({
                             className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
                           />
                         </label>
+                        {listing.photos.length > 0 ? (
+                          <Button type="button" size="sm" variant="outline" disabled={scanCertBusy} onClick={() => void scanCert()}>
+                            {scanCertBusy ? "Reading…" : "Read cert from photo"}
+                          </Button>
+                        ) : null}
                       </div>
                     )}
+                    {scanCertMessage ? <p className="mt-2 text-sm text-[#f3ecdf]">{scanCertMessage}</p> : null}
                     <div className="mt-2">
                       <Button type="button" size="sm" variant="outline" disabled={editBusy} onClick={() => void saveDetails()}>
                         {editBusy ? "Saving…" : "Save details"}
@@ -906,6 +996,24 @@ export function ListingDetail({
                   <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{syncBack.notes.join(" ")}</p>
                 </div>
               ) : null}
+              {collectionPrompt ? (
+                <div className="rounded-2xl border border-[#d4a574]/50 bg-[#2a2216] p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Take it out of your collection?</h3>
+                  <p className="mb-3 text-sm leading-relaxed text-[#f3ecdf]">
+                    You sold {collectionPrompt.cardName} — take {collectionPrompt.quantity > 1 ? `${collectionPrompt.quantity} copies out of` : "it out of"} your
+                    collection?
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(true)}>
+                      {collectionPromptBusy ? "Removing…" : "Yes, take it out"}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(false)}>
+                      Keep it
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+              {collectionPromptDone ? <p className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 text-sm text-[#f3ecdf]">{collectionPromptDone}</p> : null}
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your listing</h3>
                 {isAuction ? (

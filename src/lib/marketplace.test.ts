@@ -67,3 +67,17 @@ describe("isImportedPhoto", () => {
     assert.equal(isImportedPhoto("https://public.blob.vercel-storage.com/listings/a.jpg"), false);
   });
 });
+
+describe("listingSourceGroup", () => {
+  it("maps the repo's source values into the §21 vocabulary without renaming them", async () => {
+    const { listingSourceGroup, isListingOrigin } = await import("./marketplace");
+    assert.equal(listingSourceGroup("charsi"), "web");
+    assert.equal(listingSourceGroup("discord"), "discord");
+    assert.equal(listingSourceGroup("ebay"), "external_import");
+    assert.equal(listingSourceGroup("reddit"), "external_import");
+    assert.equal(listingSourceGroup("external_import"), "external_import");
+    assert.equal(isListingOrigin("auto"), true);
+    assert.equal(isListingOrigin("manual"), true);
+    assert.equal(isListingOrigin("charsi"), false);
+  });
+});

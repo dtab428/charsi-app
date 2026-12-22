@@ -68,6 +68,9 @@ export async function POST(request: Request) {
       status: "draft",
       source: "reddit",
       originRef: post.permalink,
+      // User-initiated import (§21): origin 'manual' — the user pasted
+      // the URL themselves, unlike the bot-ingested Discord drafts.
+      origin: "manual",
     });
     return Response.json({ listing, url: `/listings/${listing.id}` }, { status: 201, headers: noStore });
   } catch (error) {

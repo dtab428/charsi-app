@@ -35,15 +35,20 @@ import {
   buildPriceEmbed,
   decodeDisambiguationId,
   decodeFavoriteButtonId,
+  decodeSaleRemovalButtonId,
   decodeWatchDisambiguationId,
   editOriginalBestEffort,
   favoriteButtonIsYours,
   interactionUserId,
   parseInteractionOptions,
   runWithDeadline,
+  saleRemovalButtonIsYours,
   sendFollowupBestEffort,
   type DiscordInteraction,
 } from "@/lib/discord-interactions";
+import { listCollection } from "@/lib/collection-store";
+import { getListing } from "@/lib/marketplace-store";
+import { decrementCollectionForSale } from "@/lib/sale-sync";
 import { parsePopGrader, runPopcountForCard, runPopcountLookup, type PopGrader } from "@/lib/popcount";
 import type { GradeAsk } from "@/lib/listing-match";
 import { appOrigin } from "@/lib/session";
@@ -612,6 +617,74 @@ async function handleWatchFamily(
 async function handleComponent(interaction: DiscordInteraction, origin: string, appId: string, token: string): Promise<Response> {
   const customId = interaction.data?.custom_id ?? "";
   const callerId = interactionUserId(interaction);
+  // The sale-removal yes/no button (slice 8): it only ever moves the
+  // seller's own collection entry, and only when the entry still holds
+  // the quantity it had when the prompt was sent — answering on the
+  // site first leaves the entry gone or moved, and the button answers
+  // "already taken out" instead of decrementing the same sale twice.
+  const saleButton = decodeSaleRemovalButtonId(customId);
+  if (saleButton) {
+    if (!saleRemovalButtonIsYours(saleButton, callerId)) {
+      return Response.json({ type: 4, data: { content: "That button is for the seller — run your own sale to get one.", flags: 64 } });
+    }
+    if (saleButton.answer === "n") {
+      return Response.json({ type: 4, data: { content: "Got it — leaving it in your collection.", flags: 64 } });
+    }
+    const run = async (send: Deliver) => {
+      try {
+        const listing = await getListing(saleButton.listingId);
+        if (!listing || listing.sellerId !== saleButton.sellerId || listing.status !== "sold") {
+          await send({ content: "That listing isn’t sold anymore — nothing to take out.", components: [] });
+          return;
+        }
+        const entries = await listCollection(saleButton.sellerId, "collections");
+        const entry = entries.find((current) => current.id === saleButton.entryId);
+        if (!entry || entry.quantity !== saleButton.quantityAtPrompt) {
+          await send({ content: "Already taken out of your collection.", components: [] });
+          return;
+        }
+        const result = await decrementCollectionForSale(saleButton.sellerId, listing, { quantity: listing.quantity });
+        await send({
+          content: result
+            ? result.removed
+              ? `Done — ${listing.card?.name ?? "that card"} is out of your collection.`
+              : `Done — ${result.remaining} left in your collection.`
+            : "Already taken out of your collection.",
+          components: [],
+        });
+      } catch {
+        await send({ content: LOOKUP_FAILED, components: [] });
+      }
+    };
+    if (!token) {
+      try {
+        const listing = await getListing(saleButton.listingId);
+        if (!listing || listing.sellerId !== saleButton.sellerId || listing.status !== "sold") {
+          return Response.json({ type: 4, data: { content: "That listing isn’t sold anymore — nothing to take out." } });
+        }
+        const entries = await listCollection(saleButton.sellerId, "collections");
+        const entry = entries.find((current) => current.id === saleButton.entryId);
+        if (!entry || entry.quantity !== saleButton.quantityAtPrompt) {
+          return Response.json({ type: 4, data: { content: "Already taken out of your collection." } });
+        }
+        const result = await decrementCollectionForSale(saleButton.sellerId, listing, { quantity: listing.quantity });
+        return Response.json({
+          type: 4,
+          data: {
+            content: result
+              ? result.removed
+                ? `Done — ${listing.card?.name ?? "that card"} is out of your collection.`
+                : `Done — ${result.remaining} left in your collection.`
+              : "Already taken out of your collection.",
+          },
+        });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterComponent(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
   // The Favorite button on /card and /ask replies (slice 5): it only
   // ever writes the original caller's wishlist. Anyone else pressing
   // it gets the not-yours reply and no write happens. The reply is a
