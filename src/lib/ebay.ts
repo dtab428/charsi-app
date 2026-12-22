@@ -49,18 +49,29 @@ function searchQuery(card: PublicCard, scope: ListingScope): string {
   // "Pokemon VS", never "Poke mon Card VS" — a combining accent turned
   // into a space matches no token, and no seller writes "Card".
   const name = asciiWords(searchCardName(card));
-  const digits = card.number.trim().replace(/^0+(?=\d)/, "");
+  const rawNumber = card.number.trim();
+  const digits = rawNumber.replace(/^0+(?=\d)/, "");
   // Nintendo Black Star Promos are numbered 039 on the card, and sellers
   // title them "Black Star Promo" — the catalog set name plus the short
   // number returns nothing from eBay, so search the printed number only,
   // the same shape links.ts already uses for the "Open eBay" link.
   const nintendoPromo = card.setId === "np" && /^\d+$/.test(digits);
+  // eBay matches numbers as literal tokens: "091" and "91" are different
+  // terms, and sellers write both for the same card ("#091" and "91/141"
+  // for Karen's Umbreon) — so no single number term covers both styles,
+  // and the stripped form silently drops every copy titled with the
+  // printed number. For a number with a leading zero, leave the number
+  // out of the query: the name + set terms still narrow the search, and
+  // listingMatchesNumber enforces the number with zero-aware regexes.
+  // (10,266 of the catalog's cards have a leading-zero number, mostly
+  // Japanese.) The Nintendo promo branch above still searches "039".
+  const leadingZero = /^\d+$/.test(rawNumber) && digits !== rawNumber;
   // No parentheses anywhere in q: a (39/40, #39) group makes eBay run a
   // strict search with no partial-match fallback, and sellers write #039
   // and never 39/40, so the lane came back empty. Plain terms let eBay
   // relax; the client matchers still enforce the exact number, printing
   // and grade.
-  const number = nintendoPromo ? digits.padStart(3, "0") : /^\d+$/.test(digits) ? `#${digits}` : card.number;
+  const number = nintendoPromo ? digits.padStart(3, "0") : leadingZero ? "" : /^\d+$/.test(digits) ? `#${digits}` : card.number;
   // A Japanese set name is not a term eBay sellers use — strip it the same
   // way as the name, so a Japanese card searches on its English alias plus
   // number instead of coming back empty. English set names are ASCII, so
