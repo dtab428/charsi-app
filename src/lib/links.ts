@@ -25,10 +25,37 @@ export function searchCardName(card: PublicCard): string {
     .trim();
 }
 
+// eBay keyword search matches whole tokens. NFKD splits "Pokémon" into
+// "Poke" plus a combining accent — replacing the accent with a space
+// ("Poke mon") matches nothing, so strip the marks instead. The same
+// deburr the rest of the codebase uses (format.ts fileSlug, parse.ts).
+export function asciiWords(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\u0000-\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// A set name as eBay search terms. The trailing "Set"/"Series" and the
+// generic word "Card" are words no seller writes in a title — "Pokémon
+// Card VS" is listed as "Pokemon VS" / "Japanese VS" — and every extra
+// required term eBay cannot match empties the lane. "Pokémon Card VS"
+// becomes "Pokemon VS"; "Pokémon Card 151" becomes "Pokemon 151".
+export function searchSetTerm(name: string): string {
+  const trimmed = name
+    .replace(/\s+base\s+set$/i, "")
+    .replace(/\s+(set|series)$/i, "")
+    .replace(/\bcard\b/gi, " ")
+    .trim();
+  return asciiWords(trimmed);
+}
+
 export function searchPhrase(card: PublicCard): string {
   if (nintendoPromo(card)) return `Pokemon ${searchCardName(card)} ${printedPromoNumber(card)}`.replace(/\s+/g, " ").trim();
   const number = card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number;
-  return `Pokemon ${searchCardName(card)} ${card.setName} ${number}`.replace(/\s+/g, " ").trim();
+  return `Pokemon ${searchCardName(card)} ${searchSetTerm(card.setName)} ${number}`.replace(/\s+/g, " ").trim();
 }
 
 export type Grading = { company: string; grade: string };
