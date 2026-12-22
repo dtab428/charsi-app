@@ -12,6 +12,8 @@ import {
   type EbayFavoriteCheck,
 } from "@/lib/ebay-alerts";
 import { buildAlertEmail, emailConfigured, sendEmail, type AlertListing } from "@/lib/email";
+import { getTimestampPhotoUrls } from "@/lib/marketplace-store";
+import { hasTimestampPhoto } from "@/lib/timestamp-photo";
 import {
   MAX_FAVORITES_PER_RUN,
   channelSendsDiscord,
@@ -117,6 +119,10 @@ export async function GET(request: Request) {
     const cardIds = [...new Set(users.flatMap((user) => (favoritesByUser.get(user.userId) ?? []).map((favorite) => favorite.cardId)))].slice(0, 1000);
     const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
     const recent = await listRecentActiveListings(cardIds, since, 200);
+    // Slice 9: attested timestamp photos for this run's listings, one
+    // batched read. Best-effort — an empty map pre-migration 016, so
+    // the embeds simply show no badge until Dan applies it.
+    const timestampPhotos = await getTimestampPhotoUrls(recent.map((listing) => listing.id));
     const catalog = getCatalog();
     // eBay pass setup: pick the stalest favorites across all alert
     // users. A missing ebay_favorite_checks table (migration 006 not
@@ -162,6 +168,10 @@ export async function GET(request: Request) {
             printLabel: printLabel(listing.printSlug),
             priceCents: listing.priceCents,
             url: `${origin}/listings/${listing.id}`,
+            // Slice 9: the Discord DM embed carries the timestamp-photo
+            // badge for published Discord listings with an attested
+            // photo. The email builder ignores this field.
+            timestampPhotoIncluded: hasTimestampPhoto({ timestampPhotoUrl: timestampPhotos.get(listing.id) ?? null }),
           })),
         );
         // eBay pass for this user: only the favorites this run selected,

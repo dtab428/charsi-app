@@ -75,6 +75,21 @@ describe("buildAlertDMEmbeds", () => {
     assert.ok((embeds[0]?.description?.length ?? 0) <= 4096);
     assert.match(embeds[0]?.description ?? "", /more new listings/);
   });
+
+  // Slice 9: the timestamp-photo badge in Discord embeds — "photo
+  // included", never "verified", with the honest note in the footer.
+  it("marks a listing with an attested timestamp photo and says what it means", () => {
+    const [embed] = buildAlertDMEmbeds([listing({ timestampPhotoIncluded: true })]) as [DiscordEmbed];
+    assert.match(embed.description ?? "", /Timestamp photo included/);
+    assert.doesNotMatch(embed.description ?? "", /verif/i);
+    assert.match(embed.footer?.text ?? "", /shows they had the card then, not a guarantee/);
+  });
+
+  it("shows no badge and no note for a listing without an attested photo", () => {
+    const [embed] = buildAlertDMEmbeds([listing()]) as [DiscordEmbed];
+    assert.doesNotMatch(embed.description ?? "", /Timestamp photo/);
+    assert.doesNotMatch(embed.footer?.text ?? "", /Timestamp photo/);
+  });
 });
 
 describe("sendDiscordDM", () => {

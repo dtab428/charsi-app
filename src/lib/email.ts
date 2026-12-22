@@ -16,6 +16,12 @@ export type AlertListing = {
   printLabel: string;
   priceCents: number;
   url: string;
+  /**
+   * Timestamp-photo badge (slice 9, spec §15.3): the listing was
+   * published from a Discord draft with an attested timestamp photo.
+   * The DM embed marks the line with it; the email builder ignores it.
+   */
+  timestampPhotoIncluded?: boolean;
 };
 
 export type AlertEmail = {

@@ -98,6 +98,22 @@ export type ListingRow = {
   origin?: ListingOrigin | null;
   /** Comps snapshot at ingest (§19.3), from confirmed sales only. Absent when there were no stored sales to snapshot, or before migration 015. */
   compsSnapshot?: CompsSnapshot | null;
+  /**
+   * Timestamp-photo verification (slice 9, spec §15.3) — v1. The
+   * attested timestamp photo: the photo the author confirmed on publish
+   * is a timestamp photo of this card. Null when nothing was attested,
+   * or before migration 016. The badge reads this field, NOT
+   * timestampVerified.
+   */
+  timestampPhotoUrl?: string | null;
+  /**
+   * Automated-check verdict (slice 9 seam, for the follow-up spike).
+   * v1: always false — no automated check exists yet, and the badge
+   * never reads this. Absent before migration 016.
+   */
+  timestampVerified?: boolean;
+  /** When the automated check last ran, for the follow-up spike. Null in v1. Absent before migration 016. */
+  timestampCheckedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 };

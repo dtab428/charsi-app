@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { AlertListing } from "./email";
+import { TIMESTAMP_BADGE_LABEL, TIMESTAMP_BADGE_NOTE_SHORT } from "./timestamp-photo";
 
 /**
  * Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -59,7 +60,10 @@ function dollars(cents: number): string {
 function alertLine(listing: AlertListing): string {
   const label = listing.printLabel ? `${listing.cardName} · ${listing.printLabel}` : listing.cardName;
   const price = listing.priceCents > 0 ? dollars(listing.priceCents) : "price not shown";
-  return `- [${label}](${listing.url}) — ${price}`;
+  // Slice 9: the timestamp-photo badge, in the same honest words as the
+  // web listing page — "photo included", never "verified" or a guarantee.
+  const badge = listing.timestampPhotoIncluded ? ` · ${TIMESTAMP_BADGE_LABEL}` : "";
+  return `- [${label}](${listing.url}) — ${price}${badge}`;
 }
 
 /**
@@ -81,12 +85,18 @@ export function buildAlertDMEmbeds(listings: AlertListing[]): DiscordEmbed[] {
     shown += 1;
   }
   if (shown < count) lines.push(`…and ${count - shown} more new listing${count - shown === 1 ? "" : "s"} — see them on Charsi.`);
+  // Slice 9: when a badge is shown, the footer says what it means —
+  // possession at photo time, not a guarantee — so the DM never
+  // oversells it.
+  const footer = listings.some((listing) => listing.timestampPhotoIncluded)
+    ? `You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page. ${TIMESTAMP_BADGE_NOTE_SHORT}`
+    : "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page.";
   return [
     {
       title,
       description: lines.join("\n"),
       color: CHARSI_GOLD,
-      footer: { text: "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page." },
+      footer: { text: footer },
     },
   ];
 }

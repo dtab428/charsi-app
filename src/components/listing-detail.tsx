@@ -14,6 +14,13 @@ import { finishOf, money, releaseYear } from "@/lib/format";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import {
+  hasTimestampPhoto,
+  TIMESTAMP_ATTEST_LABEL,
+  TIMESTAMP_ATTEST_NOTE,
+  TIMESTAMP_BADGE_LABEL,
+  TIMESTAMP_BADGE_NOTE,
+} from "@/lib/timestamp-photo";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
@@ -170,6 +177,13 @@ export function ListingDetail({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
+  // Slice 9: the timestamp-photo attestation on publish (Discord drafts
+  // only) — the author's checkbox, and which photo is the timestamp
+  // photo. Defaults to the first photo; it resets to it whenever the
+  // chosen photo leaves the list.
+  const [attestTimestamp, setAttestTimestamp] = useState(false);
+  const [timestampPhotoChoice, setTimestampPhotoChoice] = useState<string>(listing.photos?.[0] ?? "");
+  const timestampPhoto = photos.includes(timestampPhotoChoice) ? timestampPhotoChoice : (photos[0] ?? "");
   const [editKind, setEditKind] = useState<"raw" | "graded">(listing.kind);
   const [editWear, setEditWear] = useState<string>(isWear(listing.wear) ? listing.wear : "NM");
   const [editCompany, setEditCompany] = useState<string>(listing.company ?? "PSA");
@@ -491,11 +505,35 @@ export function ListingDetail({
     router.refresh();
   }
 
-  /** Publish a draft: saves any photo changes first, then flips it active. Needs at least one seller-owned photo. */
+  /**
+   * Publish a draft: saves any photo changes first, then flips it active.
+   * Other drafts need at least one seller-owned photo. A Discord draft
+   * (slice 9, spec §15.3) needs at least one attached photo — the post's
+   * own attachments count, because the attachment IS the timestamp photo —
+   * plus the author's attestation checkbox and a timestamp photo picked
+   * from the list. The server enforces both; these checks just fail fast
+   * with the same plain messages.
+   */
   async function publishDraft() {
     setPublishBusy(true);
     setPublishError(null);
-    if (!hasOwnPhoto(photos)) {
+    if (listing.source === "discord") {
+      if (photos.length === 0) {
+        setPublishError("Add at least one photo of the card before publishing — a Discord draft can't be published without a photo.");
+        setPublishBusy(false);
+        return;
+      }
+      if (!attestTimestamp) {
+        setPublishError("Confirm the timestamp photo before publishing — tick the box saying the photo is a timestamp photo of this card.");
+        setPublishBusy(false);
+        return;
+      }
+      if (!timestampPhoto || !photos.includes(timestampPhoto)) {
+        setPublishError("Pick one of the listing's photos as the timestamp photo.");
+        setPublishBusy(false);
+        return;
+      }
+    } else if (!hasOwnPhoto(photos)) {
       setPublishError(`Add at least one photo of your own — the ${sourceName} photos alone don’t count as your photos of the card.`);
       setPublishBusy(false);
       return;
@@ -508,11 +546,16 @@ export function ListingDetail({
     const response = await fetch(`/api/listings/${listing.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "active" }),
+      body: JSON.stringify(
+        listing.source === "discord"
+          ? { status: "active", attestTimestamp: true, timestampPhotoUrl: timestampPhoto }
+          : { status: "active" },
+      ),
     });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
     setPublishBusy(false);
     if (!response.ok) {
-      setPublishError("That didn’t publish.");
+      setPublishError(payload.error ?? "That didn’t publish.");
       return;
     }
     toast("Listing published.");
@@ -653,7 +696,11 @@ export function ListingDetail({
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
   const isImported = listing.source === "reddit" || listing.source === "ebay";
-  const sourceName = listing.source === "ebay" ? "eBay" : "Reddit";
+  const sourceName = listing.source === "ebay" ? "eBay" : listing.source === "discord" ? "Discord" : "Reddit";
+  // Slice 9: the timestamp-photo badge — a published listing whose draft
+  // had an attested photo. "Photo included", never "verified": the photo
+  // shows the seller had the card when it was taken, nothing more.
+  const showTimestampBadge = listing.status !== "draft" && hasTimestampPhoto(listing);
   // Auction display values: the current bid (or the starting bid before
   // the first bid), the minimum next bid, and the live countdown.
   const currentBidCents = listing.currentBidCents;
@@ -683,7 +730,9 @@ export function ListingDetail({
       {listing.status !== "active" ? (
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
           {isDraft
-            ? "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
+            ? listing.source === "discord"
+              ? "This is a draft — only you can see it. Check the card, price, and photos below, pick the timestamp photo, then publish it."
+              : "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
             : isAuction && auctionStatusNote
               ? auctionStatusNote
               : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
@@ -788,7 +837,11 @@ export function ListingDetail({
             {verify?.status === "verified" ? (
               <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">✓ Verified owner</span>
             ) : null}
+            {showTimestampBadge ? (
+              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{TIMESTAMP_BADGE_LABEL}</span>
+            ) : null}
           </p>
+          {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
@@ -900,15 +953,49 @@ export function ListingDetail({
                     onUpload={(files) => void uploadSellerPhotos(files)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
-                  <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
-                    Publishing needs at least one photo that isn’t from {sourceName} — your own photo of the card, or a slab photo. The {sourceName} photos
-                    stay on the listing unless you remove them.
-                  </p>
+                  {listing.source === "discord" ? (
+                    <>
+                      <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
+                        Publishing needs at least one photo — the photos from your Discord post count, including the timestamp photo. Pick which photo is the
+                        timestamp photo, then confirm it below.
+                      </p>
+                      <label className="mb-3 flex items-center gap-2 text-sm text-[#b3a694]">
+                        Timestamp photo
+                        <select
+                          value={timestampPhoto}
+                          onChange={(event) => setTimestampPhotoChoice(event.target.value)}
+                          className="h-9 rounded-xl border border-white/15 bg-[#14110e] px-2 text-sm text-[#f3ecdf] outline-none focus:border-[#f0d7a4]"
+                        >
+                          {photos.map((url, index) => (
+                            <option key={url} value={url}>
+                              Photo {index + 1}
+                              {isImportedPhoto(url) ? " (from Discord)" : " (your photo)"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="mb-2 flex cursor-pointer items-start gap-2 text-sm text-[#f3ecdf]">
+                        <input type="checkbox" checked={attestTimestamp} onChange={(event) => setAttestTimestamp(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#d4a574]" />
+                        <span>{TIMESTAMP_ATTEST_LABEL}</span>
+                      </label>
+                      <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">{TIMESTAMP_ATTEST_NOTE}</p>
+                    </>
+                  ) : (
+                    <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">
+                      Publishing needs at least one photo that isn’t from {sourceName} — your own photo of the card, or a slab photo. The {sourceName} photos
+                      stay on the listing unless you remove them.
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
                       Save photos
                     </Button>
-                    <Button type="button" size="sm" disabled={publishBusy || !hasOwnPhoto(photos)} onClick={() => void publishDraft()}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={publishBusy || (listing.source === "discord" ? photos.length === 0 || !attestTimestamp : !hasOwnPhoto(photos))}
+                      onClick={() => void publishDraft()}
+                    >
                       {publishBusy ? "Publishing…" : "Publish listing"}
                     </Button>
                     <Button type="button" size="sm" variant="ghost" onClick={() => void cancelListing()}>
