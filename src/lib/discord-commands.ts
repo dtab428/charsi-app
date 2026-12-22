@@ -417,14 +417,47 @@ export type LastsoldDeps = {
 const LASTSOLD_LIMIT = 5;
 
 /**
+ * Pure: which print slug a /lastsold SoldComps query should name.
+ * An explicitly asked finish names that finish — the matching print
+ * when the feed reports one, else the finish itself, so the query
+ * never falls back to a print the card does not have. With no finish
+ * asked, the card's real default print: a normal print when the feed
+ * reports one (the raw non-holo query names the finish so holo
+ * copies do not match), else the first edition-less print the feed
+ * reports — a holo-only card like Karen's Umbreon has no non-holo
+ * print, so asserting "non-holo" can never match its sales. Null
+ * when the feed reports nothing and no finish was asked: the caller
+ * omits the finish term rather than guessing a print.
+ */
+export function lastsoldPrintSlug(
+  prints: Print[],
+  finish: "normal" | "holo" | "reverse" | null,
+): string | null {
+  if (finish) {
+    const matching = prints.filter((print) => print.finish === finish);
+    const plain = matching.find((print) => print.edition == null);
+    if (plain) return plain.slug;
+    if (matching[0]) return matching[0].slug;
+    return finish;
+  }
+  const normal = prints.find((print) => print.finish === "normal" && print.edition == null) ?? prints.find((print) => print.finish === "normal");
+  if (normal) return normal.slug;
+  const plain = prints.find((print) => print.edition == null);
+  if (plain) return plain.slug;
+  if (prints[0]) return prints[0].slug;
+  return null;
+}
+
+/**
  * Pure: the SoldComps query for a lastsold lookup. A graded ask uses
  * the company + grade terms; a bare grader uses the grader-only
- * query; anything else is the raw query. The caller rejects raw +
- * grader before this runs.
+ * query; anything else is the raw query. A null print slug omits the
+ * finish term entirely — the feed reported no prints, so there is no
+ * print to name. The caller rejects raw + grader before this runs.
  */
 export function soldQueryForLastsold(
   card: PublicCard,
-  printSlug: string,
+  printSlug: string | null,
   grade: GradeAsk | "raw" | null,
   grader: BotGrader | null,
 ): string {
@@ -453,7 +486,7 @@ export async function runLastsoldForCard(
   deps: LastsoldDeps = {},
 ): Promise<Extract<BotLastsoldResult, { ok: true }>> {
   const prints = await withTimeout(printsForBotCard(card), BOT_STAGE_TIMEOUT_MS, "prints").catch((): Print[] => []);
-  const slug = soldPrintSlug(prints, finish);
+  const slug = lastsoldPrintSlug(prints, finish);
   const query = soldQueryForLastsold(card, slug, grade, grader);
   const fetchSold = deps.fetchSold ?? fetchSoldComps;
   let result: SoldCompsResult;
@@ -491,7 +524,7 @@ export async function runLastsoldForCard(
   return { ...base, sales, medianCents: result.medianCents, saleCount: result.count };
 }
 
-/** /lastsold for a query string: resolve first, then the lookup. The failure branch carries the finish so disambiguation can show it. */
+/** /lastsold for a query string: resolve first, then the lookup. The failure branch carries the finish so disambiguation can show it. The grade may be typed in the card text ("Karen's Umbreon psa 8") instead of the grade option — the resolver tolerates it, but the lookup never saw it, so a graded ask ran raw. The option wins when both name a grade. */
 export async function runLastsoldLookup(
   query: string,
   grade: GradeAsk | "raw" | null,
@@ -507,7 +540,8 @@ export async function runLastsoldLookup(
       finish: resolved.finish,
     };
   }
-  return runLastsoldForCard(resolved.card, resolved.finish, grade, grader, deps);
+  const askGrade = grade ?? parseGradeAsk(query);
+  return runLastsoldForCard(resolved.card, resolved.finish, askGrade, grader, deps);
 }
 
 /**
@@ -566,7 +600,7 @@ export async function runPriceForCard(
   };
 }
 
-/** /price for a query string: resolve first, then the estimate. The failure branch carries the finish so disambiguation can show it. */
+/** /price for a query string: resolve first, then the estimate. The failure branch carries the finish so disambiguation can show it. A grade typed in the card text is picked up here too — /price shares the sold lookup, so it had the same discarded-grade bug. */
 export async function runPriceLookup(query: string, grade: GradeAsk | "raw" | null, deps: LastsoldDeps = {}): Promise<BotPriceResult> {
   const resolved = resolveCardQuery(query);
   if (!resolved.card) {
@@ -577,7 +611,8 @@ export async function runPriceLookup(query: string, grade: GradeAsk | "raw" | nu
       finish: resolved.finish,
     };
   }
-  return runPriceForCard(resolved.card, resolved.finish, grade, deps);
+  const askGrade = grade ?? parseGradeAsk(query);
+  return runPriceForCard(resolved.card, resolved.finish, askGrade, deps);
 }
 
 /**
