@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  memoryTicketStore,
+  parseTicketListingRef,
+  parseTicketMessage,
+  ticketCanAssign,
+  ticketCanBeSeenBy,
+  ticketCanClose,
+  ticketCanReply,
+  ticketStatusLabel,
+  ticketSummaryLine,
+  type Ticket,
+} from "./tickets";
+
+// Support tickets (slice 10): the queue — list, assign, reply,
+// close. The bot never closes a ticket or drafts a reply in this
+// slice; replies are manual. Store is faked in memory — no test
+// ever touches the real ticket tables.
+
+const REPORTER = "111111111111111111";
+const ADMIN = "222222222222222222";
+const STRANGER = "333333333333333333";
+
+function ticket(overrides: Partial<Ticket> = {}): Ticket {
+  return {
+    id: "00000000-0000-4000-8000-000000000001",
+    reporterId: REPORTER,
+    reporterName: "Dan",
+    subject: "",
+    message: "My order never arrived.",
+    listingId: null,
+    orderId: null,
+    source: "discord",
+    status: "open",
+    assigneeId: null,
+    assigneeName: null,
+    createdAt: "2026-12-22T00:00:00.000Z",
+    updatedAt: "2026-12-22T00:00:00.000Z",
+    closedAt: null,
+    replyCount: 0,
+    ...overrides,
+  };
+}
+
+describe("parseTicketMessage", () => {
+  it("accepts 1–1,000 characters and trims", () => {
+    assert.equal(parseTicketMessage("  help  "), "help");
+    assert.equal(parseTicketMessage(""), null);
+    assert.equal(parseTicketMessage("   "), null);
+    assert.equal(parseTicketMessage("x".repeat(1001)), null);
+    assert.equal(parseTicketMessage("x".repeat(1000))?.length, 1000);
+    assert.equal(parseTicketMessage(42), null);
+  });
+});
+
+describe("parseTicketListingRef", () => {
+  it("pulls a UUID out of a bare id or a listing URL", () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    assert.equal(parseTicketListingRef(id), id);
+    assert.equal(parseTicketListingRef(`https://charsi-app.vercel.app/listings/${id}`), id);
+    assert.equal(parseTicketListingRef("karens-umbreon"), null);
+    assert.equal(parseTicketListingRef(undefined), null);
+  });
+});
+
+describe("ticket access", () => {
+  it("the reporter sees their own ticket; a stranger does not", () => {
+    const t = ticket();
+    assert.equal(ticketCanBeSeenBy(t, REPORTER, { isAdmin: false }), true);
+    assert.equal(ticketCanBeSeenBy(t, STRANGER, { isAdmin: false }), false);
+    assert.equal(ticketCanBeSeenBy(t, STRANGER, { isAdmin: true }), true);
+  });
+
+  it("the seller of a linked listing sees the ticket", () => {
+    const t = ticket({ listingId: "00000000-0000-4000-8000-000000000002" });
+    assert.equal(ticketCanBeSeenBy(t, STRANGER, { isAdmin: false, linkedSellerId: STRANGER }), true);
+    assert.equal(ticketCanBeSeenBy(t, STRANGER, { isAdmin: false, linkedSellerId: REPORTER }), false);
+  });
+
+  it("only the reporter or an admin may reply, and never on a closed ticket", () => {
+    const t = ticket();
+    assert.equal(ticketCanReply(t, REPORTER, false), true);
+    assert.equal(ticketCanReply(t, ADMIN, true), true);
+    assert.equal(ticketCanReply(t, STRANGER, false), false);
+    assert.equal(ticketCanReply(ticket({ status: "closed" }), REPORTER, false), false);
+    assert.equal(ticketCanReply(ticket({ status: "closed" }), ADMIN, true), false);
+  });
+
+  it("only an admin may assign or close — never the reporter, never the bot", () => {
+    const t = ticket();
+    assert.equal(ticketCanClose(t, REPORTER, false), false);
+    assert.equal(ticketCanClose(t, ADMIN, true), true);
+    assert.equal(ticketCanAssign(t, REPORTER, false), false);
+    assert.equal(ticketCanAssign(t, ADMIN, true), true);
+  });
+});
+
+describe("ticket labels", () => {
+  it("status labels and the queue summary line", () => {
+    assert.equal(ticketStatusLabel("open"), "Open");
+    assert.equal(ticketStatusLabel("assigned"), "Assigned");
+    assert.equal(ticketStatusLabel("closed"), "Closed");
+    assert.match(ticketSummaryLine(ticket()), /\[Open\] Dan: My order never arrived\./);
+    assert.match(ticketSummaryLine(ticket({ subject: "Shipping" })), /Shipping — Dan:/);
+  });
+});
+
+describe("memoryTicketStore", () => {
+  it("create → queue → assign → reply → close, in order", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const created = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "My order never arrived.",
+      source: "discord",
+    });
+    assert.equal(created.status, "open");
+    assert.equal((await store.listForQueue()).length, 1);
+    assert.equal((await store.listForUser(REPORTER)).length, 1);
+    assert.equal((await store.listForUser(STRANGER)).length, 0);
+
+    const assigned = await store.assign(created.id, ADMIN, "Dan");
+    assert.equal(assigned?.status, "assigned");
+    assert.equal(assigned?.assigneeId, ADMIN);
+
+    const reply = await store.reply(created.id, ADMIN, "Dan", "Looking into it — no refund promised, just checking.");
+    assert.ok(reply);
+    assert.equal((await store.get(created.id))?.replyCount, 1);
+    assert.equal((await store.listReplies(created.id)).length, 1);
+
+    const closed = await store.close(created.id);
+    assert.equal(closed?.status, "closed");
+    assert.ok(closed?.closedAt);
+    // Closed tickets take no more replies and no re-close.
+    assert.equal(await store.reply(created.id, ADMIN, "Dan", "too late"), null);
+    assert.equal(await store.close(created.id), null);
+    // Assigning a closed ticket is a no-op.
+    assert.equal(await store.assign(created.id, ADMIN, "Dan"), null);
+  });
+
+  it("isAdmin only for seeded admins", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    assert.equal(await store.isAdmin(ADMIN), true);
+    assert.equal(await store.isAdmin(REPORTER), false);
+  });
+
+  it("queue filters by status", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const a = await store.create({ reporterId: REPORTER, reporterName: "Dan", subject: "", message: "one", source: "web" });
+    await store.create({ reporterId: REPORTER, reporterName: "Dan", subject: "", message: "two", source: "web" });
+    await store.close(a.id);
+    assert.equal((await store.listForQueue("open")).length, 1);
+    assert.equal((await store.listForQueue("closed")).length, 1);
+    assert.equal((await store.listForQueue("all")).length, 2);
+  });
+});

@@ -36,6 +36,7 @@ import {
   decodeDisambiguationId,
   decodeFavoriteButtonId,
   decodeSaleRemovalButtonId,
+  decodeTicketButtonId,
   decodeWatchDisambiguationId,
   editOriginalBestEffort,
   favoriteButtonIsYours,
@@ -44,8 +45,10 @@ import {
   runWithDeadline,
   saleRemovalButtonIsYours,
   sendFollowupBestEffort,
+  ticketButtonIsYours,
   type DiscordInteraction,
 } from "@/lib/discord-interactions";
+import { defaultTicketStore, parseTicketListingRef, parseTicketMessage } from "@/lib/tickets";
 import { listCollection } from "@/lib/collection-store";
 import { getListing } from "@/lib/marketplace-store";
 import { decrementCollectionForSale } from "@/lib/sale-sync";
@@ -208,7 +211,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
   // a busy channel's users each get their own budget, and a limited
   // user costs no lookup or store write. Older commands keep their
   // existing behavior.
-  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help") {
+  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "ticket") {
     const callerId = interactionUserId(interaction);
     if (callerId && discordLimited(callerId, name)) {
       return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
@@ -526,6 +529,57 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     // the only guard, so a help spam costs nothing.
     return Response.json({ type: 4, data: buildHelpBody() });
   }
+  if (name === "ticket") {
+    // Slice 10: open a support ticket. The reply is ephemeral — the
+    // ticket text is the caller's own business, not channel chat.
+    const callerId = interactionUserId(interaction);
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again.", flags: 64 } });
+    }
+    const options = parseInteractionOptions(interaction.data);
+    const message = parseTicketMessage(options.message);
+    if (!message) {
+      return Response.json({ type: 4, data: { content: "Tell me what's wrong — /ticket needs a message between 1 and 1,000 characters.", flags: 64 } });
+    }
+    const callerName = interaction.member?.user?.username ?? interaction.user?.username ?? "Discord user";
+    const listingId = parseTicketListingRef(options.listing);
+    const work = async (): Promise<Record<string, unknown>> => {
+      let linked = false;
+      if (listingId) {
+        const listing = await getListing(listingId).catch(() => null);
+        linked = listing !== null;
+      }
+      const ticket = await defaultTicketStore.create({
+        reporterId: callerId,
+        reporterName: callerName,
+        subject: "",
+        message,
+        listingId: linked ? listingId : null,
+        source: "discord",
+      });
+      const linkNote = listingId && !linked ? " (that listing link didn't match a Charsi listing, so the ticket is unlinked)" : "";
+      return {
+        content: `Ticket opened${linkNote} — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`,
+        flags: 64,
+      };
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED, flags: 64 });
+      }
+    };
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: await work() });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5, data: { flags: 64 } });
+  }
   return Response.json({ type: 4, data: { content: "I don't know that command yet." } });
 }
 
@@ -683,6 +737,58 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
       }
     }
     afterComponent(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
+  // The "Open a ticket" button on an /ask reply the bot could not
+  // answer (slice 10): it opens a ticket with the question as the
+  // message, for the caller only. Anyone else pressing it gets the
+  // not-yours reply and no ticket. The bot never closes a ticket or
+  // promises anything here — the reply is a human's job, on the
+  // ticket page. Ephemeral follow-up, so the question stays private.
+  const ticketButton = decodeTicketButtonId(customId);
+  if (ticketButton) {
+    if (!ticketButtonIsYours(ticketButton, callerId)) {
+      return Response.json({ type: 4, data: { content: "That button is for the person who asked — run /ask yourself to open a ticket.", flags: 64 } });
+    }
+    if (callerId && discordLimited(callerId, "ticket")) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one.", flags: 64 } });
+    }
+    const callerName = interaction.member?.user?.username ?? interaction.user?.username ?? "Discord user";
+    const run = async (send: Deliver) => {
+      try {
+        const ticket = await defaultTicketStore.create({
+          reporterId: callerId as string,
+          reporterName: callerName,
+          subject: "",
+          message: ticketButton.question,
+          source: "ask",
+        });
+        await send({
+          content: `Ticket opened — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`,
+          flags: 64,
+        });
+      } catch {
+        await send({ content: LOOKUP_FAILED, flags: 64 });
+      }
+    };
+    if (!token) {
+      try {
+        const ticket = await defaultTicketStore.create({
+          reporterId: callerId as string,
+          reporterName: callerName,
+          subject: "",
+          message: ticketButton.question,
+          source: "ask",
+        });
+        return Response.json({
+          type: 4,
+          data: { content: `Ticket opened — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`, flags: 64 },
+        });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterComponentFollowup(run, appId, token, LOOKUP_FAILED);
     return Response.json({ type: 6 });
   }
   // The Favorite button on /card and /ask replies (slice 5): it only

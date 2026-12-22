@@ -24,6 +24,7 @@ import {
 } from "./order-store";
 import { getStripe } from "./stripe";
 import { recordCharsiSale } from "./sale-sync";
+import { announceSale, saleCardLabel } from "./sales-announcements";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -113,6 +114,27 @@ async function sendTo(userId: string, email: { subject: string; text: string; ht
   await sendEmail({ to, ...email }).catch(() => undefined);
 }
 
+/**
+ * Slice 10: the ONE order-completion hook for sales announcements
+ * (spec §15.4 + §25 seam). Both paid-transition branches below call
+ * this and nothing else posts an announcement, so slice 22 wires
+ * notification-row emission here only. Called only after the
+ * unpaid→paid transition, so a redelivered webhook never announces
+ * twice; announceSale never throws, so a failed post never fails
+ * the order. Instant and Charsi-native — never a cron.
+ */
+async function announceConfirmedSale(input: { sellerId: string; listingId: string; amountCents: number; origin: string }): Promise<void> {
+  const listing = await getListing(input.listingId).catch(() => null);
+  if (!listing) return;
+  await announceSale({
+    cardLabel: saleCardLabel(listing),
+    priceCents: input.amountCents,
+    sellerId: input.sellerId,
+    sellerName: listing.sellerName,
+    listingUrl: `${input.origin}/listings/${input.listingId}`,
+  });
+}
+
 async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
   const session = event.data.object as Stripe.Checkout.Session;
   const listingId = typeof session.metadata?.listingId === "string" ? session.metadata.listingId : "";
@@ -174,6 +196,9 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
       // sees 'paid' and skips, so the same sale never decrements twice.
       const soldListing = await getListing(listingId).catch(() => null);
       if (soldListing) await recordCharsiSale(sellerId, soldListing);
+      // Slice 10: same gate, same reason — the sale is announced only
+      // on the first confirmed payment, never on a redelivery.
+      await announceConfirmedSale({ sellerId, listingId, amountCents, origin });
     }
   }
   await markListingSold(listingId);
@@ -211,6 +236,10 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event): Promise<Webhoo
       await markListingSold(order.listingId);
       const soldListing = await getListing(order.listingId).catch(() => null);
       if (soldListing) await recordCharsiSale(order.sellerId, soldListing);
+      // Slice 10: same gate — the sale is announced only on the first
+      // confirmed payment. The origin is the site origin; the
+      // announcement link just needs the listing path.
+      await announceConfirmedSale({ sellerId: order.sellerId, listingId: order.listingId, amountCents: intent.amount, origin: defaultSiteOrigin() });
     }
   }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
