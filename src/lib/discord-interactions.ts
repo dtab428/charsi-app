@@ -22,6 +22,7 @@ import {
 import { money, quoteDate } from "./format";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
 import type { BotSort } from "./discord-commands";
+import type { WatchAction } from "./discord-watch";
 import type { Listing } from "./types";
 
 /**
@@ -144,6 +145,68 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
       { name: "grade", description: "Grade, e.g. 8 (blank = full ladder)", type: 3, required: false },
     ],
   },
+  {
+    name: "watch",
+    description: "Watch a card — get a DM when a fresh listing appears",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = any grade)", type: 3, required: false },
+      { name: "max-price", description: "Only alert under this price, e.g. $1,200", type: 3, required: false },
+    ],
+  },
+  {
+    name: "unwatch",
+    description: "Stop watching a card",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = the ungraded watch)", type: 3, required: false },
+    ],
+  },
+  {
+    name: "alerts",
+    description: "Show or change where your listing alerts go",
+    options: [
+      {
+        name: "setting",
+        description: "Where alerts go",
+        type: 3,
+        required: false,
+        choices: [
+          { name: "Off", value: "off" },
+          { name: "On", value: "on" },
+          { name: "Email", value: "email" },
+          { name: "Discord DM", value: "discord" },
+          { name: "Email + Discord DM", value: "both" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "help",
+    description: "What I can do — every command, one line each",
+    options: [],
+  },
+  {
+    name: "favorite",
+    description: "Add a card to your Charsi wishlist",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = any grade)", type: 3, required: false },
+    ],
+  },
+  {
+    name: "unfavorite",
+    description: "Remove a card from your Charsi wishlist",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = the ungraded favorite)", type: 3, required: false },
+    ],
+  },
+  {
+    name: "favorites",
+    description: "List your Charsi wishlist",
+    options: [],
+  },
 ];
 
 export function parseInteractionOptions(data: DiscordInteraction["data"]): {
@@ -152,6 +215,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   sort: string | undefined;
   question: string;
   grader: string | undefined;
+  setting: string | undefined;
+  maxPrice: string | undefined;
 } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
@@ -160,12 +225,16 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const sort = get("sort");
   const question = get("question");
   const grader = get("grader");
+  const setting = get("setting");
+  const maxPrice = get("max-price");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
     sort: typeof sort === "string" ? sort : undefined,
     question: typeof question === "string" ? question : "",
     grader: typeof grader === "string" ? grader : undefined,
+    setting: typeof setting === "string" ? setting : undefined,
+    maxPrice: typeof maxPrice === "string" ? maxPrice : undefined,
   };
 }
 
@@ -308,6 +377,151 @@ export function buildAskEmbed(result: Extract<BotAskResult, { ok: true }>, origi
 export const ASK_MISSING_KEY = "I can't answer AI questions yet — the Gemini key isn't set. Once GEMINI_API_KEY is set in Vercel, /ask will work.";
 export const ASK_RATE_LIMITED = "I'm getting a lot of questions right now — give it a minute and ask again.";
 export const ASK_FAILED = "Something went wrong answering that. Try again in a moment.";
+export const ASK_FAVORITE_NO_USER = "I couldn't tell who you are, so I can't favorite that — run /favorite <card> instead.";
+
+/** The whole /help reply: every live command, one line each, straight from the registration list so it can never drift from what Discord offers. */
+export function buildHelpBody(): { content: string } {
+  const lines = SLASH_COMMANDS.map((command) => `/${command.name} — ${command.description}`);
+  return {
+    content: `Here's what I can do:\n${lines.join("\n")}\n\nFavorites live on Charsi too — anything you /favorite here shows up on your wishlist on the site, and anything you favorite there alerts here.`,
+  };
+}
+
+/**
+ * One embed for a /favorites answer: the caller's wishlist, newest
+ * first, with grades and max prices. Empty is an honest "nothing
+ * yet" with the command that fixes it — never another user's list.
+ * Discord caps an embed description at 4096 characters, so a long
+ * wishlist is cut off with a count instead of failing the reply.
+ */
+export function buildFavoritesEmbed(
+  entries: { label: string; url: string }[],
+  origin: string,
+): DiscordEmbed {
+  if (entries.length === 0) {
+    return {
+      title: "Your wishlist",
+      description: "Nothing on your wishlist yet. Add a card with /favorite <card> — add a grade, e.g. /favorite Karen's Umbreon PSA 8, to watch just that grade.",
+      color: CHARSI_GOLD,
+      fields: [{ name: "View on Charsi", value: `[Open your wishlist](${origin}/favorites)` }],
+    };
+  }
+  const lines: string[] = [];
+  let shown = 0;
+  for (const entry of entries) {
+    const line = `- [${entry.label}](${entry.url})`;
+    if (lines.join("\n").length + line.length + 1 > 3900) break;
+    lines.push(line);
+    shown += 1;
+  }
+  if (shown < entries.length) lines.push(`…and ${entries.length - shown} more — see them on Charsi.`);
+  return {
+    title: `Your wishlist (${entries.length})`,
+    description: lines.join("\n"),
+    color: CHARSI_GOLD,
+    fields: [{ name: "View on Charsi", value: `[Open your wishlist](${origin}/favorites)` }],
+  };
+}
+
+/**
+ * A Favorite button for a /card or /ask reply: `f:<cardId>:<finish>:<callerId>`.
+ * The caller id rides on the button so the handler can reject a press
+ * from anyone but the person who ran the command (spec §9/§10: a
+ * button only ever acts on the caller's own wishlist). Discord caps
+ * custom_id at 100 characters; card ids are short and Discord user ids
+ * are ~19 digits, so it always fits.
+ */
+export function encodeFavoriteButtonId(
+  cardId: string,
+  finish: "normal" | "holo" | "reverse" | null,
+  callerId: string,
+): string {
+  return `f:${cardId}:${finishPartForId(finish)}:${callerId}`;
+}
+
+export type DecodedFavoriteButtonId = {
+  cardId: string;
+  finish: "normal" | "holo" | "reverse" | null;
+  callerId: string;
+};
+
+export function decodeFavoriteButtonId(customId: string): DecodedFavoriteButtonId | null {
+  if (!customId || customId.length > 100) return null;
+  const parts = customId.split(":");
+  if (parts[0] !== "f" || parts.length !== 4 || !parts[1] || !parts[3]) return null;
+  const finish = decodeFinishPart(parts[2] ?? "-");
+  if (finish === "invalid") return null;
+  if (!/^[0-9]{5,25}$/.test(parts[3])) return null;
+  return { cardId: parts[1], finish, callerId: parts[3] };
+}
+
+/** The Favorite button component for a /card or /ask reply. Null when there is no caller to bind it to — an unbound button would favorite for whoever pressed it, so it is never sent. */
+export function buildFavoriteButton(
+  card: CardSummary,
+  finish: "normal" | "holo" | "reverse" | null,
+  callerId: string | null,
+): NoMatchBody["components"] | undefined {
+  if (!callerId) return undefined;
+  return [
+    {
+      type: 1,
+      components: [{ type: 2, style: 1, label: "★ Favorite", custom_id: encodeFavoriteButtonId(card.id, finish, callerId) }],
+    },
+  ];
+}
+
+/** Pure: does this Favorite button belong to this user? Anyone else pressing it gets the not-yours reply, never a write. */
+export function favoriteButtonIsYours(decoded: DecodedFavoriteButtonId, userId: string | null): boolean {
+  return userId !== null && decoded.callerId === userId;
+}
+
+/**
+ * A /watch, /favorite, /unwatch, or /unfavorite disambiguation button:
+ * `w:<action>:<cardId>:<grade>:<maxCents|->:<finish>`, where action is
+ * w(atch), f(avorite), u(nwatch), or x(unfavorite). The follow-up
+ * completes the same watch/favorite instead of showing the card, so
+ * the command the button carries has to travel with it.
+ */
+export function encodeWatchDisambiguationId(
+  action: WatchAction,
+  cardId: string,
+  grade: GradeAsk | "raw" | null,
+  maxPriceCents: number | null,
+  finish: "normal" | "holo" | "reverse" | null,
+): string {
+  const actionPart = action === "watch" ? "w" : action === "favorite" ? "f" : action === "unwatch" ? "u" : "x";
+  const maxPart = maxPriceCents != null ? String(maxPriceCents) : "-";
+  return `w:${actionPart}:${cardId}:${gradePartForId(grade)}:${maxPart}:${finishPartForId(finish)}`;
+}
+
+export type DecodedWatchDisambiguationId = {
+  action: WatchAction;
+  cardId: string;
+  grade: GradeAsk | "raw" | null;
+  maxPriceCents: number | null;
+  finish: "normal" | "holo" | "reverse" | null;
+};
+
+export function decodeWatchDisambiguationId(customId: string): DecodedWatchDisambiguationId | null {
+  if (!customId || customId.length > 100) return null;
+  const parts = customId.split(":");
+  if (parts[0] !== "w" || parts.length !== 6 || !parts[2]) return null;
+  const actionRaw = parts[1] ?? "";
+  const action: WatchAction | null =
+    actionRaw === "w" ? "watch" : actionRaw === "f" ? "favorite" : actionRaw === "u" ? "unwatch" : actionRaw === "x" ? "unfavorite" : null;
+  if (!action) return null;
+  const grade = decodeGradePart(parts[3] ?? "-");
+  if (grade === "invalid") return null;
+  const maxRaw = parts[4] ?? "-";
+  let maxPriceCents: number | null = null;
+  if (maxRaw !== "-") {
+    if (!/^\d{1,9}$/.test(maxRaw)) return null;
+    maxPriceCents = Number(maxRaw);
+  }
+  const finish = decodeFinishPart(parts[5] ?? "-");
+  if (finish === "invalid") return null;
+  return { action, cardId: parts[2], grade, maxPriceCents, finish };
+}
 
 /**
  * The deterministic reply for a PSA question /ask refuses to send to
@@ -329,16 +543,30 @@ export function buildPsaAskBody(kind: PsaQuestionKind): { content: string } {
   };
 }
 
-/** The whole /ask reply body for any outcome — the route uses one call in both the deferred and the no-token paths. */
+/** The whole /ask reply body for any outcome — the route uses one call in both the deferred and the no-token paths. `callerId` binds the Favorite button on a good answer to the person who asked, so only they can favorite from it. */
 export function buildAskBody(
   result: BotAskResult,
   origin: string,
   question: string,
+  callerId: string | null = null,
 ): { content?: string; embeds?: DiscordEmbed[]; components?: NoMatchBody["components"] } {
-  if (result.ok) return { embeds: [buildAskEmbed(result, origin)] };
+  if (result.ok) {
+    return { embeds: [buildAskEmbed(result, origin)], components: buildFavoriteButton(result.card, result.detail.finish, callerId) };
+  }
   if (result.reason === "ambiguous" || result.reason === "unmatched") {
     return buildNoMatchBody(question, result, "ask", null, "newest", result.finish, origin, question);
   }
+  if (result.reason === "favorite-ambiguous") {
+    if (result.alternatives.length === 0) {
+      return { content: `I couldn't find a card matching “${result.cardQuery}” to ${result.action === "watch" ? "watch" : "favorite"}. Try the full card name, e.g. “Karen's Umbreon”.` };
+    }
+    const names = result.alternatives.map((card) => `${card.name} · ${card.setName} #${card.number}`).join("\n");
+    return {
+      content: `I found a few cards matching “${result.cardQuery}” — run /${result.action} with the exact card name to ${result.action === "watch" ? "watch" : "favorite"} one:\n${names}`,
+      embeds: buildDisambiguationEmbeds(result.alternatives, result.finish, origin),
+    };
+  }
+  if (result.reason === "favorite-no-user") return { content: ASK_FAVORITE_NO_USER };
   if (result.reason === "psa") return buildPsaAskBody(result.psaKind);
   if (result.reason === "missing-key") return { content: ASK_MISSING_KEY };
   if (result.reason === "rate-limited") return { content: ASK_RATE_LIMITED };
@@ -783,7 +1011,7 @@ export type NoMatchBody = {
   components?: { type: number; components: { type: number; style: number; label: string; custom_id: string }[] }[];
 };
 
-/** The reply for an ambiguous or unmatched card query: per-candidate preview embeds plus disambiguation buttons when the resolver found candidates. */
+/** The reply for an ambiguous or unmatched card query: per-candidate preview embeds plus disambiguation buttons when the resolver found candidates. Watch-family commands (watch/favorite/unwatch/unfavorite) get buttons that complete the same watch/favorite instead of showing the card. */
 export function buildNoMatchBody(
   query: string,
   result:
@@ -794,13 +1022,14 @@ export function buildNoMatchBody(
     | Extract<BotLastsoldResult, { ok: false }>
     | Extract<BotPriceResult, { ok: false }>
     | Extract<BotPopcountResult, { ok: false }>,
-  command: "listings" | "card" | "ask" | "lastsold" | "price" | "popcount",
+  command: "listings" | "card" | "ask" | "lastsold" | "price" | "popcount" | "watch" | "favorite" | "unwatch" | "unfavorite",
   grade: GradeAsk | "raw" | null = null,
   sort: BotSort = "newest",
   finish: "normal" | "holo" | "reverse" | null = null,
   origin = "",
   question = "",
   grader: BotGrader | PopGrader | null = null,
+  maxPriceCents: number | null = null,
 ): NoMatchBody {
   const quoted = `“${query}”`;
   if (result.alternatives.length === 0) {
@@ -844,13 +1073,15 @@ export function buildNoMatchBody(
         type: 1,
         components: result.alternatives.slice(0, 3).map((card) => {
           const customId =
-            command === "lastsold"
-              ? encodeLastsoldDisambiguationId(card.id, grade, grader as BotGrader | null, finish)
-              : command === "price"
-                ? encodePriceDisambiguationId(card.id, grade, finish)
-                : command === "popcount"
-                  ? encodePopcountDisambiguationId(card.id, grade, (grader as PopGrader | null) ?? "PSA", finish)
-                  : encodeDisambiguationId(command, card.id, grade, sort, finish);
+            command === "watch" || command === "favorite" || command === "unwatch" || command === "unfavorite"
+              ? encodeWatchDisambiguationId(command, card.id, grade, maxPriceCents, finish)
+              : command === "lastsold"
+                ? encodeLastsoldDisambiguationId(card.id, grade, grader as BotGrader | null, finish)
+                : command === "price"
+                  ? encodePriceDisambiguationId(card.id, grade, finish)
+                  : command === "popcount"
+                    ? encodePopcountDisambiguationId(card.id, grade, (grader as PopGrader | null) ?? "PSA", finish)
+                    : encodeDisambiguationId(command, card.id, grade, sort, finish);
           return {
             type: 2,
             style: 1,

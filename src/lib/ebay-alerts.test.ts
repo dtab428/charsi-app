@@ -215,7 +215,7 @@ describe("filterNewEbayListings dedupe and freshness", () => {
   }
 
   function candidate(cardId: string, itemId: string | null, listedAt: string | null): EbayCandidate {
-    return { favorite: { cardId, printSlug: "" }, listing: listing(itemId, listedAt) };
+    return { favorite: { cardId, printSlug: "", grade: null, maxPriceCents: null }, listing: listing(itemId, listedAt) };
   }
 
   it("keeps fresh unsent rows and drops sent, stale, dateless, id-less and duplicate rows", () => {
@@ -260,5 +260,40 @@ describe("toAlertListing", () => {
       url: "https://www.ebay.com/itm/123456789012",
     });
     assert.equal(toAlertListing({ ...row, price: null }, "Dark Dragonite", "").priceCents, 0);
+  });
+});
+
+describe("filterNewEbayListings max price (slice 5)", () => {
+  // Window start: "now" is 2026-12-03T12:00Z, so since is 25h earlier.
+  const since = new Date("2026-12-02T11:00:00.000Z");
+
+  function listing(itemId: string, price: number | null): Listing {
+    return {
+      title: "Rayquaza ex Black Star Promo #039 PSA 8",
+      url: "https://www.ebay.com/itm/123456789012",
+      image: null,
+      price,
+      currency: "USD",
+      bids: null,
+      endsAt: null,
+      listedAt: "2026-12-03T11:00:00.000Z",
+      shipping: null,
+      condition: null,
+      itemId,
+    };
+  }
+
+  it("drops rows over the favorite's max price, and unpriced rows when capped", () => {
+    const candidates: EbayCandidate[] = [
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|under|0", 30) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|over|0", 30.01) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|unpriced|0", null) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: null }, listing: listing("v1|uncapped|0", 9999) },
+    ];
+    const kept = filterNewEbayListings(candidates, new Set(), since);
+    assert.deepEqual(
+      kept.map((candidate) => candidate.listing.itemId),
+      ["v1|under|0", "v1|uncapped|0"],
+    );
   });
 });

@@ -1,5 +1,6 @@
 import { dbOne, dbQuery } from "./db";
 import { listCollection, type CollectionEntry } from "./collection-store";
+import type { GradeAsk } from "./listing-match";
 import { asPrintSlug } from "./marketplace";
 
 /**
@@ -24,14 +25,138 @@ export type Favorite = {
   cardId: string;
   /** '' when the favorite has no specific printing. */
   printSlug: string;
+  /**
+   * The grade this favorite is scoped to (slice 5), or null for a bare
+   * favorite that watches every grade. Carried from the wishlist
+   * entry's kind/company/grade — a graded entry is a grade-scoped
+   * favorite, a raw entry is not.
+   */
+  grade: GradeAsk | null;
+  /**
+   * Max price in cents for this favorite (slice 5, /watch max-price),
+   * or null for no cap. The alerts cron only fires for listings at or
+   * under this price when it is set.
+   */
+  maxPriceCents: number | null;
 };
 
 export type FavoriteCount = Favorite & { newCount: number };
 
 export type AlertSettings = {
-  email: string;
+  /** Null for a Discord-only user who never saved an email (migration 014). */
+  email: string | null;
   enabled: boolean;
+  channel: AlertChannel;
 };
+
+/**
+ * Short-lived cache for alert-settings reads (slice 5: /alerts reads
+ * this on every call). One indexed row is cheap, but a busy channel
+ * asking /alerts on every card would hit Neon for the same answer —
+ * 60s is short enough that a settings change shows up quickly, and
+ * every writer below invalidates the entry, so a change the user just
+ * made is never stale.
+ */
+const ALERT_SETTINGS_TTL_MS = 60_000;
+const alertSettingsCache = new Map<string, { at: number; settings: AlertSettings | null }>();
+
+export function clearAlertSettingsCache(): void {
+  alertSettingsCache.clear();
+}
+
+function invalidateAlertSettingsCache(userId: string): void {
+  alertSettingsCache.delete(userId);
+}
+
+export async function getAlertSettings(userId: string): Promise<AlertSettings | null> {
+  const cached = alertSettingsCache.get(userId);
+  if (cached && Date.now() - cached.at < ALERT_SETTINGS_TTL_MS) return cached.settings;
+  let settings: AlertSettings | null;
+  try {
+    const row = await dbOne<{ email: string | null; enabled: boolean; channel: string | null }>(
+      "SELECT email, enabled, channel FROM user_alerts WHERE user_id = $1",
+      [userId],
+    );
+    settings = row ? { email: row.email, enabled: row.enabled, channel: parseAlertChannel(row.channel) ?? "email" } : null;
+  } catch {
+    // Migration 010 not applied yet: no channel column — read without it.
+    const row = await dbOne<{ email: string | null; enabled: boolean }>("SELECT email, enabled FROM user_alerts WHERE user_id = $1", [userId]);
+    settings = row ? { email: row.email, enabled: row.enabled, channel: "email" } : null;
+  }
+  alertSettingsCache.set(userId, { at: Date.now(), settings });
+  return settings;
+}
+
+export async function upsertAlertSettings(userId: string, email: string, enabled: boolean): Promise<AlertSettings> {
+  const row = await dbOne<{ email: string | null; enabled: boolean }>(
+    `INSERT INTO user_alerts (user_id, email, enabled)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, enabled = EXCLUDED.enabled, updated_at = now()
+     RETURNING email, enabled`,
+    [userId, email, enabled],
+  );
+  if (!row) throw new Error("Alert settings were not saved.");
+  invalidateAlertSettingsCache(userId);
+  const channel = await getAlertChannel(userId);
+  return { email: row.email, enabled: row.enabled, channel };
+}
+
+/** Returns null when the user has no alert email saved yet. */
+export async function setAlertsEnabled(userId: string, enabled: boolean): Promise<AlertSettings | null> {
+  const row = await dbOne<{ email: string | null; enabled: boolean }>(
+    "UPDATE user_alerts SET enabled = $2, updated_at = now() WHERE user_id = $1 RETURNING email, enabled",
+    [userId, enabled],
+  );
+  if (!row) return null;
+  invalidateAlertSettingsCache(userId);
+  const channel = await getAlertChannel(userId);
+  return { email: row.email, enabled: row.enabled, channel };
+}
+
+/**
+ * Save alert settings from Discord (slice 5: /alerts, /watch). The
+ * email stays whatever is on file — null for a Discord-only user who
+ * never saved one (migration 014 makes the column nullable). Returns
+ * null when the row could not be created — migration 014 not applied
+ * yet, so the NULL email insert fails — and the caller says so
+ * instead of pretending the setting saved.
+ */
+export async function setAlertsForDiscord(
+  userId: string,
+  input: { enabled: boolean; channel: AlertChannel },
+): Promise<AlertSettings | null> {
+  try {
+    const row = await dbOne<{ email: string | null; enabled: boolean; channel: string | null }>(
+      `INSERT INTO user_alerts (user_id, email, enabled, channel)
+       VALUES ($1, NULL, $2, $3)
+       ON CONFLICT (user_id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel, updated_at = now()
+       RETURNING email, enabled, channel`,
+      [userId, input.enabled, input.channel],
+    );
+    if (!row) return null;
+    invalidateAlertSettingsCache(userId);
+    return { email: row.email, enabled: row.enabled, channel: parseAlertChannel(row.channel) ?? "email" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Make sure a user's alerts are on (slice 5: /watch enables alerts).
+ * A row that already exists keeps its channel — turning alerts on
+ * must never silently stop the user's emails. A user with no row gets
+ * one on the Discord channel, the only channel that can reach them
+ * without an email on file. Returns null when the row could not be
+ * created (migration 014 not applied yet).
+ */
+export async function ensureAlertsEnabled(userId: string): Promise<AlertSettings | null> {
+  const existing = await getAlertSettings(userId);
+  if (existing) {
+    if (existing.enabled) return existing;
+    return setAlertsEnabled(userId, true);
+  }
+  return setAlertsForDiscord(userId, { enabled: true, channel: "discord" });
+}
 
 export type RecentListing = {
   id: string;
@@ -40,6 +165,9 @@ export type RecentListing = {
   priceCents: number;
   sellerName: string;
   createdAt: string;
+  /** Grading on the Charsi listing, null for a raw copy (slice 5: grade-scoped favorites only match listings at their grade). */
+  company: string | null;
+  grade: string | null;
 };
 
 export type MatchedFavorite = Favorite & { listings: RecentListing[] };
@@ -47,13 +175,20 @@ export type MatchedFavorite = Favorite & { listings: RecentListing[] };
 /** Cap how many favorites one counts/alerts pass considers, so a huge wishlist stays bounded. */
 export const MAX_FAVORITES_PER_RUN = 500;
 
-/** One favorite per wishlist entry, deduplicated by card + print. */
+/** One favorite per wishlist entry, deduplicated by card + print + grade + max price. */
 export function favoritesFromEntries(entries: CollectionEntry[]): Favorite[] {
   const seen = new Set<string>();
   const out: Favorite[] = [];
   for (const entry of entries) {
-    const favorite: Favorite = { cardId: entry.cardId, printSlug: entry.printing ?? "" };
-    const key = `${favorite.cardId}::${favorite.printSlug}`;
+    const grade: GradeAsk | null =
+      entry.kind === "graded" && entry.company && entry.grade ? { company: entry.company.toUpperCase(), grade: entry.grade } : null;
+    const favorite: Favorite = {
+      cardId: entry.cardId,
+      printSlug: entry.printing ?? "",
+      grade,
+      maxPriceCents: typeof entry.maxPriceCents === "number" && Number.isFinite(entry.maxPriceCents) ? entry.maxPriceCents : null,
+    };
+    const key = `${favorite.cardId}::${favorite.printSlug}::${grade ? `${grade.company}${grade.grade}` : ""}::${favorite.maxPriceCents ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(favorite);
@@ -110,7 +245,7 @@ export async function markSeen(userId: string, cardId?: string, printSlug?: stri
   const favorites: Favorite[] =
     cardId === undefined
       ? favoritesFromEntries(await listCollection(userId, "wishlists")).slice(0, MAX_FAVORITES_PER_RUN)
-      : [{ cardId, printSlug: printSlug ?? "" }];
+      : [{ cardId, printSlug: printSlug ?? "", grade: null, maxPriceCents: null }];
   if (favorites.length === 0) return;
   const params: unknown[] = [userId];
   const values = favorites
@@ -124,30 +259,6 @@ export async function markSeen(userId: string, cardId?: string, printSlug?: stri
      VALUES ${values}
      ON CONFLICT (user_id, card_id, print_slug) DO UPDATE SET last_seen_at = now()`,
     params,
-  );
-}
-
-export async function getAlertSettings(userId: string): Promise<AlertSettings | null> {
-  return dbOne<AlertSettings>("SELECT email, enabled FROM user_alerts WHERE user_id = $1", [userId]);
-}
-
-export async function upsertAlertSettings(userId: string, email: string, enabled: boolean): Promise<AlertSettings> {
-  const row = await dbOne<AlertSettings>(
-    `INSERT INTO user_alerts (user_id, email, enabled)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, enabled = EXCLUDED.enabled, updated_at = now()
-     RETURNING email, enabled`,
-    [userId, email, enabled],
-  );
-  if (!row) throw new Error("Alert settings were not saved.");
-  return row;
-}
-
-/** Returns null when the user has no alert email saved yet. */
-export async function setAlertsEnabled(userId: string, enabled: boolean): Promise<AlertSettings | null> {
-  return dbOne<AlertSettings>(
-    "UPDATE user_alerts SET enabled = $2, updated_at = now() WHERE user_id = $1 RETURNING email, enabled",
-    [userId, enabled],
   );
 }
 
@@ -226,6 +337,7 @@ export async function setAlertChannel(userId: string, channel: AlertChannel): Pr
       "UPDATE user_alerts SET channel = $2, discord_dm_failures = 0, updated_at = now() WHERE user_id = $1 RETURNING user_id",
       [userId, channel],
     );
+    if (row) invalidateAlertSettingsCache(userId);
     return row !== null;
   } catch {
     return false;
@@ -250,9 +362,9 @@ export async function clearDiscordDmFailures(userId: string): Promise<void> {
   }
 }
 
-/** Users who opted in to alert emails, oldest-updated first. Capped so one cron run stays bounded. */
-export async function listEnabledAlertUsers(limit = 50): Promise<{ userId: string; email: string }[]> {
-  return dbQuery<{ userId: string; email: string }>(
+/** Users who opted in to alert emails, oldest-updated first. Capped so one cron run stays bounded. Email is null for a Discord-only user (migration 014) — the cron only sends email when an address is on file. */
+export async function listEnabledAlertUsers(limit = 50): Promise<{ userId: string; email: string | null }[]> {
+  return dbQuery<{ userId: string; email: string | null }>(
     `SELECT user_id AS "userId", email FROM user_alerts WHERE enabled = true ORDER BY updated_at ASC LIMIT $1`,
     [Math.max(1, Math.min(50, limit))],
   );
@@ -263,7 +375,7 @@ export async function listRecentActiveListings(cardIds: string[], since: Date, l
   if (cardIds.length === 0) return [];
   return dbQuery<RecentListing>(
     `SELECT id, card_id AS "cardId", print_slug AS "printSlug", price_cents AS "priceCents",
-            seller_name AS "sellerName",
+            seller_name AS "sellerName", company, grade,
             to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
        FROM listings
       WHERE status = 'active' AND card_id = ANY($1) AND created_at >= $2
@@ -299,20 +411,28 @@ export async function recordSentAlerts(userId: string, listingIds: string[]): Pr
  * Pure grouping for the cron job: match recent listings against a user's
  * favorites, keeping only listings created at or after `since` that the
  * user has not already been emailed about (`sentIds`). A favorite with
- * printSlug '' matches every print of its card. Favorites with no match
- * are left out.
+ * printSlug '' matches every print of its card. A grade-scoped favorite
+ * (slice 5) only matches listings graded at that company + grade, and
+ * a max-price favorite only matches listings at or under its cap — a
+ * bare favorite with no grade and no cap matches everything, as before.
+ * Favorites with no match are left out.
  */
 export function matchNewListings(favorites: Favorite[], listings: RecentListing[], sentIds: Set<string>, since: Date): MatchedFavorite[] {
   const sinceMs = since.getTime();
   const matched: MatchedFavorite[] = [];
   for (const favorite of favorites) {
-    const fresh = listings.filter(
-      (listing) =>
-        listing.cardId === favorite.cardId &&
-        (favorite.printSlug === "" || listing.printSlug === favorite.printSlug) &&
-        !sentIds.has(listing.id) &&
-        Date.parse(listing.createdAt) >= sinceMs,
-    );
+    const fresh = listings.filter((listing) => {
+      if (listing.cardId !== favorite.cardId) return false;
+      if (favorite.printSlug !== "" && listing.printSlug !== favorite.printSlug) return false;
+      if (sentIds.has(listing.id)) return false;
+      if (Date.parse(listing.createdAt) < sinceMs) return false;
+      if (favorite.grade) {
+        if ((listing.company ?? "").toUpperCase() !== favorite.grade.company.toUpperCase()) return false;
+        if ((listing.grade ?? "") !== favorite.grade.grade) return false;
+      }
+      if (favorite.maxPriceCents != null && listing.priceCents > favorite.maxPriceCents) return false;
+      return true;
+    });
     if (fresh.length > 0) matched.push({ ...favorite, listings: fresh });
   }
   return matched;

@@ -30,6 +30,8 @@ import type { GeminiResult } from "./gemini";
 import type { SoldCompsResult } from "./soldcomps";
 import type { Print } from "./prints";
 import type { Listing } from "./types";
+import type { CollectionEntry } from "./collection-store";
+import type { AlertStore, WatchStore } from "./discord-watch";
 
 // Discord bot command logic (slice 2: /listings + /card). The resolver
 // tests use the real catalog; the eBay test runs unconfigured so no
@@ -866,5 +868,151 @@ describe("runPriceLookup", () => {
     const result = await runPriceLookup("Charizard", null, deps);
     assert.equal(result.ok, false);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("runAsk favorite intents (slice 5)", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    globalThis.fetch = (async () => {
+      throw new Error("must not fetch when unconfigured");
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  function memoryStores(): {
+    watchStore: WatchStore;
+    alertStore: AlertStore;
+    entries: () => CollectionEntry[];
+    alertsOn: () => boolean;
+  } {
+    let entries: CollectionEntry[] = [];
+    let alertsEnabled = false;
+    let seq = 0;
+    return {
+      watchStore: {
+        list: async () => [...entries],
+        add: async (_userId, entry) => {
+          const match = entries.find(
+            (current) =>
+              current.cardId === entry.cardId &&
+              current.kind === entry.kind &&
+              current.company === entry.company &&
+              current.grade === entry.grade,
+          );
+          if (!match) entries.push({ ...entry, quantity: 1, id: `entry-${++seq}`, addedAt: seq });
+          return [...entries];
+        },
+        remove: async (_userId, id) => {
+          entries = entries.filter((entry) => entry.id !== id);
+          return [...entries];
+        },
+      },
+      alertStore: {
+        get: async () => (alertsEnabled ? { email: null, enabled: true, channel: "discord" as const } : null),
+        ensureEnabled: async () => {
+          alertsEnabled = true;
+          return { email: null, enabled: true, channel: "discord" as const };
+        },
+        set: async (_userId, input) => {
+          alertsEnabled = input.enabled;
+          return { email: null, enabled: input.enabled, channel: input.channel };
+        },
+      },
+      entries: () => entries,
+      alertsOn: () => alertsEnabled,
+    };
+  }
+
+  function mockAsk(seen: { prompt: string | null }): (prompt: string) => Promise<GeminiResult> {
+    return async (prompt: string) => {
+      seen.prompt = prompt;
+      return { ok: true, text: "About $150 based on recent sales." };
+    };
+  }
+
+  it("favorites the card deterministically and never calls the model", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const stores = memoryStores();
+    const result = await runAsk("favorite Karen's Umbreon PSA 8", {
+      ask: mockAsk(seen),
+      userId: "123456789012345678",
+      watchStore: stores.watchStore,
+      alertStore: stores.alertStore,
+    });
+    assert.equal(seen.prompt, null);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.favoriteAction, "favorite");
+      assert.match(result.answer, /Added Karen's Umbreon · PSA 8 to your wishlist/);
+    }
+    assert.equal(stores.entries().length, 1);
+    assert.equal(stores.entries()[0]?.kind, "graded");
+    assert.equal(stores.entries()[0]?.grade, "8");
+  });
+
+  it("watches the card and turns alerts on, still without a model call", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const stores = memoryStores();
+    const result = await runAsk("watch Karen's Umbreon", {
+      ask: mockAsk(seen),
+      userId: "123456789012345678",
+      watchStore: stores.watchStore,
+      alertStore: stores.alertStore,
+    });
+    assert.equal(seen.prompt, null);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.favoriteAction, "watch");
+      assert.match(result.answer, /Watching Karen's Umbreon/);
+    }
+    assert.equal(stores.alertsOn(), true);
+  });
+
+  it("an ambiguous favorite intent asks for the exact name instead of guessing", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const stores = memoryStores();
+    const result = await runAsk("favorite Umbreon", {
+      ask: mockAsk(seen),
+      userId: "123456789012345678",
+      watchStore: stores.watchStore,
+      alertStore: stores.alertStore,
+    });
+    assert.equal(seen.prompt, null);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.reason, "favorite-ambiguous");
+    assert.equal(stores.entries().length, 0);
+  });
+
+  it("a favorite intent with no user cannot be written", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const stores = memoryStores();
+    const result = await runAsk("favorite Karen's Umbreon", {
+      ask: mockAsk(seen),
+      watchStore: stores.watchStore,
+      alertStore: stores.alertStore,
+    });
+    assert.equal(seen.prompt, null);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.reason, "favorite-no-user");
+    assert.equal(stores.entries().length, 0);
+  });
+
+  it("a normal question still reaches the model", async () => {
+    const seen: { prompt: string | null } = { prompt: null };
+    const stores = memoryStores();
+    const result = await runAsk("how much is Karen's Umbreon worth?", {
+      ask: mockAsk(seen),
+      userId: "123456789012345678",
+      watchStore: stores.watchStore,
+      alertStore: stores.alertStore,
+    });
+    assert.equal(result.ok, true);
+    assert.notEqual(seen.prompt, null);
+    assert.equal(stores.entries().length, 0);
   });
 });

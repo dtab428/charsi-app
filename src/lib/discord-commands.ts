@@ -11,6 +11,18 @@ import { resolveText } from "./resolve";
 import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, type SoldCompsResult } from "./soldcomps";
 import { money } from "./format";
 import { withTimeout, TimeoutError } from "./timeout";
+import {
+  detectFavoriteIntent,
+  favoriteCard,
+  favoriteConfirmation,
+  gradeFromQuery,
+  watchCard,
+  watchConfirmation,
+  defaultAlertStore,
+  defaultWatchStore,
+  type AlertStore,
+  type WatchStore,
+} from "./discord-watch";
 import type { Listing, PublicCard } from "./types";
 
 /**
@@ -725,6 +737,11 @@ export function buildAskPrompt(question: string, detail: Extract<BotCardDetail, 
 export type AskDeps = {
   /** Override for tests — defaults to the Gemini client. */
   ask?: (prompt: string) => Promise<GeminiResult>;
+  /** The Discord user asking, for favorite intents — no id means the favorite cannot be written. */
+  userId?: string | null;
+  /** Overrides for tests — defaults to the real wishlist/alert stores. */
+  watchStore?: WatchStore;
+  alertStore?: AlertStore;
 };
 
 export type BotAskResult =
@@ -736,9 +753,13 @@ export type BotAskResult =
       answer: string;
       /** True when Gemini timed out and `answer` is the deterministic data summary below instead of an AI answer. */
       degraded?: boolean;
+      /** Set when the question was a favorite intent that was carried out deterministically — no LLM call was made. */
+      favoriteAction?: "favorite" | "watch";
     }
   | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null }
   | { ok: false; reason: "psa"; psaKind: PsaQuestionKind }
+  | { ok: false; reason: "favorite-ambiguous"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null; action: "favorite" | "watch"; cardQuery: string }
+  | { ok: false; reason: "favorite-no-user" }
   | { ok: false; reason: "missing-key" | "rate-limited" | "failed" };
 
 /**
@@ -800,15 +821,46 @@ export async function runAskForCard(
 
 /**
  * /ask for a free-text question: PSA questions get the deterministic
- * bypass (no LLM call); everything else resolves the card in the
- * question through the same resolver /card uses, then answers from
- * Charsi's own data. Throws RangeError for multi-line input over the
+ * bypass (no LLM call); favorite intents ("favorite X", "watch X",
+ * "add X to my wishlist") are carried out deterministically too —
+ * resolve the card, favorite it, no Gemini call at all (spec §10
+ * middle step). Everything else resolves the card in the question
+ * through the same resolver /card uses, then answers from Charsi's
+ * own data. Throws RangeError for multi-line input over the
  * resolver's line cap — the caller turns that into "keep it to one
  * question".
  */
 export async function runAsk(question: string, deps: AskDeps = {}): Promise<BotAskResult> {
   const psaKind = detectPsaQuestion(question);
   if (psaKind) return { ok: false, reason: "psa", psaKind };
+  const intent = detectFavoriteIntent(question);
+  if (intent) {
+    if (!deps.userId) return { ok: false, reason: "favorite-no-user" };
+    const resolved = resolveCardQuery(intent.cardQuery);
+    if (!resolved.card) {
+      return {
+        ok: false,
+        reason: "favorite-ambiguous",
+        alternatives: resolved.alternatives.map(cardSummary),
+        finish: resolved.finish,
+        action: intent.action,
+        cardQuery: intent.cardQuery,
+      };
+    }
+    const grade = gradeFromQuery(intent.cardQuery, null);
+    const card = cardSummary(resolved.card);
+    const detail = await runCardDetailForCard(resolved.card, resolved.finish);
+    const watchStore = deps.watchStore ?? defaultWatchStore;
+    const alertStore = deps.alertStore ?? defaultAlertStore;
+    if (intent.action === "watch") {
+      const watched = await watchCard(watchStore, alertStore, deps.userId, card, grade, null);
+      const answer = watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn);
+      return { ok: true, question, card, detail, answer, favoriteAction: "watch" };
+    }
+    const favorited = await favoriteCard(watchStore, deps.userId, card, grade);
+    const answer = favoriteConfirmation(favorited.label, card.name, favorited.already);
+    return { ok: true, question, card, detail, answer, favoriteAction: "favorite" };
+  }
   const resolved = resolveCardQuery(cardQueryFromQuestion(question));
   if (!resolved.card) {
     return {
