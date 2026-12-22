@@ -194,8 +194,16 @@ function CardDesk({
   const auctions = shown ? lanes?.auctions ?? emptyLane(shown, "auction") : null;
   const buyNow = shown ? lanes?.buyNow ?? emptyLane(shown, "bin") : null;
 
+  // Jump targets land below the sticky strip, not under it. The old
+  // 224px margin guessed the header height the same way the old top-36
+  // did — and it only ever cleared because the strip itself sat too
+  // high. Once the strip sits at the header's measured height, a
+  // jumped-to card needs header (~180px at 390px) + strip (~66px) ≈
+  // 246px of clearance, more than 224px. The margin now reads the
+  // header's measured height and adds the strip's height (py-2 +
+  // 50px thumb ≈ 66px, rounded to 4.5rem).
   return (
-    <li id={`desk-card-${item.key}`} className="scroll-mt-56 rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5 lg:scroll-mt-36">
+    <li id={`desk-card-${item.key}`} className="scroll-mt-[calc(var(--site-header-height,9rem)+4.5rem)] rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5 lg:scroll-mt-36">
       <div className="flex gap-3 sm:gap-5">
         <div inert={hold} className={`${dim} ${columns === 2 ? "w-24 shrink-0 self-start sm:w-32" : "w-24 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (
