@@ -51,6 +51,19 @@ test("a 1st edition search asks for that printing and rejects Unlimited", () => 
   assert.equal(unlimited.includes("-1st"), true);
 });
 
+test("a Japanese set name searches without 'Card' and without a split accent", () => {
+  const karen = {
+    name: "Karen's Umbreon",
+    setId: "ja-VS1",
+    setName: "Pokémon Card VS",
+    number: "091",
+    printedTotal: 141,
+  } as PublicCard;
+  // "Pokémon Card VS" is listed as "Pokemon VS" — no seller writes
+  // "Card", and the accent must deburr to "Pokemon", never "Poke mon".
+  assert.equal(searchPhrase(karen), "Pokemon Karen's Umbreon Pokemon VS 091/141");
+});
+
 test("a gold-star card searches with the words, never the ★ glyph", () => {
   const star = {
     name: "Rayquaza ★",

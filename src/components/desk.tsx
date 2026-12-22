@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { SiteHeader } from "@/components/account-menu";
 import { MarketFilters } from "@/components/market";
 import { COMPANIES, DEFAULT_FILTERS, GRADES, type Filters } from "@/lib/feed";
+import { marketHasLiveListings, quoteSourceLine } from "@/lib/desk-summary";
 import { asWear, isWear } from "@/lib/wear";
 import { keptAfterChoice, marketAmount, mergePrintings, printingFamily, resolveActive, shownPicture, variantFor } from "@/lib/facts";
 import { printingSlug } from "@/lib/printing";
@@ -184,6 +185,11 @@ export function Desk() {
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [lanes, setLanes] = useState<Record<string, { auctions: ListingLane; buyNow: ListingLane }>>({});
   const [ebayOn, setEbayOn] = useState<boolean | null>(null);
+  // Whether the last market payload actually returned a live lane.
+  // Null until the first market response: configured alone is not
+  // liveness, so the summary must not claim live lanes before (or
+  // without) one.
+  const [ebayLive, setEbayLive] = useState<boolean | null>(null);
   const [ebaySandbox, setEbaySandbox] = useState(false);
   const [pulled, setPulled] = useState<{ q: string; slots: number } | null>(null);
   const [pins, setPins] = useState<Record<string, Pin>>({});
@@ -270,15 +276,7 @@ export function Desk() {
         return;
       }
       setQuotes((current) => ({ ...current, ...(payload.quotes ?? {}) }));
-      setQuoteSource(
-        payload.source === "scrydex"
-          ? "Raw and graded quotes from Scrydex."
-          : payload.source === "tcgdex"
-            ? "TCGplayer market prices and Cardmarket sale averages, with the date they were last refreshed."
-            : payload.source === "pokemon-tcg"
-              ? "TCGplayer and Cardmarket quotes, with the date they were last refreshed."
-              : "No quote came back. The market links still open.",
-      );
+      setQuoteSource(quoteSourceLine(payload.source));
     } catch {
       setQuotes((current) => {
         const next = { ...current };
@@ -293,6 +291,7 @@ export function Desk() {
 
   async function loadMarket(ids: string[]) {
     if (ids.length === 0) return;
+    setEbayLive(null);
     try {
       const response = await fetch("/api/market", {
         method: "POST",
@@ -306,6 +305,7 @@ export function Desk() {
       const payload = await readJson<{ configured: boolean; sandbox?: boolean; results: { id: string; auctions: ListingLane; buyNow: ListingLane }[] }>(response);
       setEbayOn(payload.configured);
       setEbaySandbox(Boolean(payload.sandbox));
+      setEbayLive(marketHasLiveListings(payload.results));
       setLanes((current) => {
         const next = { ...current };
         for (const result of payload.results ?? []) next[result.id] = { auctions: result.auctions, buyNow: result.buyNow };
@@ -313,6 +313,7 @@ export function Desk() {
       });
     } catch {
       setEbayOn(false);
+      setEbayLive(null);
     }
   }
 
@@ -641,7 +642,8 @@ export function Desk() {
                   {quoteSource || "Pictures are ready. Quotes follow."}
                   {ebayOn === false ? " eBay auctions and Buy It Now open as live searches until a key is connected." : ""}
                   {ebayOn === true && ebaySandbox ? " eBay sandbox key is connected. That test site has no live Pokémon auctions." : ""}
-                  {ebayOn === true && !ebaySandbox ? " eBay auctions and Buy It Now are live." : ""}
+                  {ebayOn === true && !ebaySandbox && ebayLive === true ? " eBay auctions and Buy It Now are live." : ""}
+                  {ebayOn === true && !ebaySandbox && ebayLive === false ? " No live eBay listings came back for these cards." : ""}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

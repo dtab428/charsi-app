@@ -192,8 +192,20 @@ describe("marketFor gold-star cards", () => {
 // scanner kept finding the PSA 8 copies. Japanese cards only exist in
 // Japanese, so "Japanese" in the title is the card itself — but the
 // filter still has to drop foreign prints of English cards.
+//
+// That was not the whole story: the query itself was poisoned. The set
+// alias "Pokémon Card VS" normalized to "Poke mon Card VS" — a combining
+// accent turned into a space — and no seller writes "Card", so eBay
+// returned zero exact matches for the holofoil scope (the card page)
+// while the null scope still found the one copy whose title happens to
+// say "Card". The query must be real tokens only:
+// "Pokemon Karen's Umbreon Pokemon VS #91 -reverse".
 describe("marketFor Japanese cards", () => {
   const realFetch = globalThis.fetch;
+  const queries: string[] = [];
+
+  const PSA10_TITLE = "PSA 10 Karen's Umbreon Pokemon Card 2001 Holo VS Series 1st ED Japanese 091/141";
+  const PSA8_TITLE = "2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8";
 
   function item(title: string, price: number, bids?: number): Record<string, unknown> {
     return {
@@ -219,11 +231,12 @@ describe("marketFor Japanese cards", () => {
         return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
       }
       const q = new URL(url).searchParams.get("q") ?? "";
+      queries.push(q);
       const isAuction = url.includes("buyingOptions%3A%7BAUCTION%7D") || url.includes("buyingOptions:{AUCTION}");
       const titles = q.includes("Karen")
         ? isAuction
-          ? [item("2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8", 3000, 1)]
-          : [item("2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8", 3499)]
+          ? [item(PSA10_TITLE, 17700, 2), item(PSA8_TITLE, 3000, 1)]
+          : [item(PSA10_TITLE, 17700), item(PSA8_TITLE, 3499)]
         : [item("Umbreon ex 112/115 Japanese Holo PSA 8", 3000)];
       return { ok: true, status: 200, json: async () => ({ itemSummaries: titles }) };
     }) as unknown as typeof fetch;
@@ -243,14 +256,52 @@ describe("marketFor Japanese cards", () => {
       { card: karen, printing: null, grade: null },
       { card: karen, printing: null, grade: { company: "PSA", grade: "8" } },
     ]);
+    const [all, psa8] = out.results;
     for (const result of out.results) {
       assert.equal(result.auctions.status, "live");
       assert.equal(result.buyNow.status, "live");
-      assert.deepEqual(
-        result.buyNow.listings.map((listing) => listing.title),
-        ["2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8"],
-      );
     }
+    // The null-scope query is real tokens only — the set alias
+    // "Pokémon Card VS" must not reach eBay as "Poke mon Card VS".
+    assert.equal(queries.find((q) => q.includes("Karen") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS #91");
+    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS #91 PSA 8");
+    // Both live copies under "All"; the PSA 10 title carries no PSA 8,
+    // so the PSA 8 scope keeps only the $3,499 copy.
+    assert.deepEqual(
+      all!.buyNow.listings.map((listing) => listing.title),
+      [PSA10_TITLE, PSA8_TITLE],
+    );
+    assert.deepEqual(
+      psa8!.buyNow.listings.map((listing) => listing.title),
+      [PSA8_TITLE],
+    );
+  });
+
+  it("sends real-token queries for Karen's Umbreon and keeps both live copies under holofoil", async () => {
+    const catalog = getCatalog();
+    const karen = toPublic(catalog, catalog.cards.find((card) => card.id === "ja-VS1-091")!);
+    queries.length = 0;
+    const out = await marketFor([
+      { card: karen, printing: "holofoil", grade: null },
+      { card: karen, printing: "holofoil", grade: { company: "PSA", grade: "8" } },
+    ]);
+    // Fresh cache keys here (the null-scope calls in the previous test
+    // are cached), so these are the queries actually sent.
+    assert.equal(queries.find((q) => q.includes("Karen") && q.includes("-reverse") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS #91 -reverse");
+    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS #91 -reverse PSA 8");
+    for (const q of queries) {
+      assert.doesNotMatch(q, /Poke mon/, `set name must not split into "Poke mon": ${q}`);
+      assert.doesNotMatch(q, /\bCard\b/, `set name must not require "Card": ${q}`);
+    }
+    const [holofoilAll, holofoilPsa8] = out.results;
+    assert.deepEqual(
+      holofoilAll!.buyNow.listings.map((listing) => listing.title),
+      [PSA10_TITLE, PSA8_TITLE],
+    );
+    assert.deepEqual(
+      holofoilPsa8!.buyNow.listings.map((listing) => listing.title),
+      [PSA8_TITLE],
+    );
   });
 
   it("still drops a Japanese-titled listing for an English card", async () => {

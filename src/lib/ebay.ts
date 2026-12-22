@@ -1,6 +1,6 @@
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
-import { ebaySearchUrl, searchCardName } from "./links";
+import { asciiWords, ebaySearchUrl, searchCardName, searchSetTerm } from "./links";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -41,16 +41,14 @@ function lane(card: PublicCard, kind: "auction" | "bin", status: ListingLane["st
   return { status, listings, searchUrl: ebaySearchUrl(card, kind, grading, finish, scope.wear ?? null, editionOf(printing)), notice };
 }
 
-function setTerm(name: string): string {
-  const trimmed = name.replace(/\s+base\s+set$/i, "").replace(/\s+(set|series)$/i, "").trim();
-  return trimmed || name;
-}
-
 function searchQuery(card: PublicCard, scope: ListingScope): string {
   // searchCardName swaps the catalog's ★ for the words "Gold Star" — the
   // glyph is then gone before the non-ASCII strip, so no star glyph ever
   // reaches the query. Sellers write the words, not the glyph.
-  const name = searchCardName(card).normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  // The set term is the shared searchSetTerm: "Pokémon Card VS" becomes
+  // "Pokemon VS", never "Poke mon Card VS" — a combining accent turned
+  // into a space matches no token, and no seller writes "Card".
+  const name = asciiWords(searchCardName(card));
   const digits = card.number.trim().replace(/^0+(?=\d)/, "");
   // Nintendo Black Star Promos are numbered 039 on the card, and sellers
   // title them "Black Star Promo" — the catalog set name plus the short
@@ -67,9 +65,7 @@ function searchQuery(card: PublicCard, scope: ListingScope): string {
   // way as the name, so a Japanese card searches on its English alias plus
   // number instead of coming back empty. English set names are ASCII, so
   // this is a no-op for them.
-  const set = nintendoPromo
-    ? ""
-    : setTerm(card.setName).normalize("NFKD").replace(/[^\u0000-\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  const set = nintendoPromo ? "" : searchSetTerm(card.setName);
   const grade = scope.grade && scope.grade !== "raw" ? `${scope.grade.company} ${scope.grade.grade}` : scope.grade === "raw" ? "-PSA -BGS -CGC -SGC -TAG -graded" : "";
   return ["Pokemon", name, set, number, finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
     .filter(Boolean)
