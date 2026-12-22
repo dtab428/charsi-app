@@ -12,6 +12,13 @@ import type {
   CardSummary,
   PsaQuestionKind,
 } from "./discord-commands";
+import {
+  displayGradeLabel,
+  gradeLadder,
+  gradeStats,
+  type BotPopcountResult,
+  type PopGrader,
+} from "./popcount";
 import { money, quoteDate } from "./format";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
 import type { BotSort } from "./discord-commands";
@@ -115,6 +122,26 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     options: [
       { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
       { name: "grade", description: "Grade, e.g. PSA 8 (blank = raw sales)", type: 3, required: false },
+    ],
+  },
+  {
+    name: "popcount",
+    description: "Population count for a Pokémon card by grader",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      {
+        name: "grader",
+        description: "Grader for the population",
+        type: 3,
+        required: false,
+        choices: [
+          { name: "PSA", value: "PSA" },
+          { name: "BGS", value: "BGS" },
+          { name: "CGC", value: "CGC" },
+          { name: "SGC", value: "SGC" },
+        ],
+      },
+      { name: "grade", description: "Grade, e.g. 8 (blank = full ladder)", type: 3, required: false },
     ],
   },
 ];
@@ -284,15 +311,16 @@ export const ASK_FAILED = "Something went wrong answering that. Try again in a m
 
 /**
  * The deterministic reply for a PSA question /ask refuses to send to
- * the LLM: population counts, cert lookups, and slab photos all need
- * the PSA key, and PSA Data may never enter a prompt. No Gemini call
- * is made for these — this is the whole answer.
+ * the LLM: cert lookups and slab photos need the PSA key, and PSA Data
+ * may never enter a prompt. Population counts are answered by the live
+ * /popcount command instead. No Gemini call is made for these — this
+ * is the whole answer.
  */
 export function buildPsaAskBody(kind: PsaQuestionKind): { content: string } {
   if (kind === "popcount") {
     return {
       content:
-        "Population counts need the PSA key — /popcount isn't live yet. Once the PSA Cert API key is stored, /popcount <card> will answer that. /card <card> shows the card, live listings, and recent sales in the meantime.",
+        "Population counts live in /popcount — try /popcount <card> (add a grade, e.g. /popcount Karen's Umbreon 8). /card <card> shows the card, live listings, and recent sales in the meantime.",
     };
   }
   return {
@@ -457,6 +485,78 @@ export function buildPriceEmbed(result: Extract<BotPriceResult, { ok: true }>, o
 }
 
 /**
+ * Embeds for a /popcount answer: the grade asked for — at grade, higher,
+ * share of all graded — or the full ladder when no grade was given. The
+ * matched provider name is shown so a wrong-variety match is visible
+ * ("Karen's Umbreon-Holo, 1st Edition (Pokemon Japanese VS)"), and the
+ * footer attributes the source and dates the cached row. Never present
+ * a partial number as a total: no census means an honest "no report",
+ * never a zero.
+ */
+export function buildPopcountEmbeds(result: Extract<BotPopcountResult, { ok: true }>, origin: string): DiscordEmbed[] {
+  const { card, grader, grade, report } = result;
+  const title = `${card.name} — ${grader} population`;
+  if (!result.configured) {
+    return [
+      {
+        title,
+        description: "Population data isn't connected right now, so I can't check the census.",
+        color: CHARSI_GOLD,
+      },
+    ];
+  }
+  if (!report) {
+    return [
+      {
+        title,
+        url: `${origin}${card.url}`,
+        description: `No ${grader} population report found for ${card.name} — the census has no record for this card yet.`,
+        color: CHARSI_GOLD,
+        fields: [{ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` }],
+      },
+    ];
+  }
+  const asOf = quoteDate(report.fetchedAt.slice(0, 10)) ?? report.fetchedAt.slice(0, 10);
+  const sourceLine = report.source === "compsapi" ? "PSA population via CompsAPI" : `${grader} population via ReefAPI (Alt)`;
+  const footer = `${sourceLine} · as of ${asOf}${report.cached ? " (cached — pops move slowly)" : ""}`;
+  const nameLine = report.matchedName || card.name;
+  const fields: { name: string; value: string }[] = [];
+  if (grade) {
+    const stats = gradeStats(report.grades, grade);
+    const share = stats.total > 0 ? `${stats.sharePct.toFixed(1)}%` : "—";
+    fields.push({
+      name: `${grade.company} ${grade.grade}`,
+      value: `${stats.at.toLocaleString("en-US")} graded · ${stats.higher.toLocaleString("en-US")} higher · ${share} of all graded`,
+    });
+  } else {
+    const ladder = gradeLadder(report.grades);
+    fields.push({
+      name: "By grade",
+      value: ladder.map((row) => `${displayGradeLabel(row.label)}: ${row.total.toLocaleString("en-US")}`).join(" · "),
+    });
+  }
+  fields.push({ name: "Total graded", value: report.totalGraded.toLocaleString("en-US") });
+  if (report.gemRate != null) {
+    fields.push({ name: "Gem rate (PSA 10)", value: `${report.gemRate.toFixed(2)}%` });
+  }
+  const moreValue = report.sourceUrl
+    ? `[View on Charsi](${origin}${card.url}) · [Population source](${report.sourceUrl})`
+    : `[View on Charsi](${origin}${card.url})`;
+  fields.push({ name: "More", value: moreValue });
+  return [
+    {
+      title,
+      url: report.sourceUrl || `${origin}${card.url}`,
+      description: `Population for ${nameLine}`,
+      color: CHARSI_GOLD,
+      image: card.image ? { url: card.image } : undefined,
+      fields,
+      footer: { text: footer },
+    },
+  ];
+}
+
+/**
  * Disambiguation buttons for an ambiguous or unmatched query: up to 3
  * candidates, each a button whose custom_id carries everything the
  * follow-up needs (command, card id, grade, sort, finish). Discord caps
@@ -476,15 +576,15 @@ export function encodeDisambiguationId(
 }
 
 export type DecodedDisambiguationId = {
-  command: "listings" | "card" | "ask" | "lastsold" | "price";
+  command: "listings" | "card" | "ask" | "lastsold" | "price" | "popcount";
   cardId: string;
   grade: GradeAsk | "raw" | null;
   sort: BotSort;
   finish: "normal" | "holo" | "reverse" | null;
   /** The original /ask question, carried on ask buttons only. */
   question?: string;
-  /** The grader filter, carried on lastsold buttons only. */
-  grader?: BotGrader | null;
+  /** The grader filter, carried on lastsold/popcount buttons only. */
+  grader?: BotGrader | PopGrader | null;
 };
 
 function gradePartForId(grade: GradeAsk | "raw" | null): string {
@@ -520,6 +620,16 @@ export function encodePriceDisambiguationId(
   finish: "normal" | "holo" | "reverse" | null,
 ): string {
   return `p:${cardId}:${gradePartForId(grade)}:${finishPartForId(finish)}`;
+}
+
+/** A /popcount disambiguation button: `o:<cardId>:<grade>:<grader>:<finish>`. */
+export function encodePopcountDisambiguationId(
+  cardId: string,
+  grade: GradeAsk | "raw" | null,
+  grader: PopGrader,
+  finish: "normal" | "holo" | "reverse" | null,
+): string {
+  return `o:${cardId}:${gradePartForId(grade)}:${grader}:${finishPartForId(finish)}`;
 }
 
 function decodeGradePart(gradePart: string): GradeAsk | "raw" | null | "invalid" {
@@ -599,6 +709,17 @@ export function decodeDisambiguationId(customId: string): DecodedDisambiguationI
     if (finish === "invalid") return null;
     return { command: "price", cardId: parts[1], grade, sort: "newest", finish, grader: null };
   }
+  if (parts[0] === "o" && parts.length === 5 && parts[1]) {
+    const grade = decodeGradePart(parts[2] ?? "-");
+    if (grade === "invalid") return null;
+    const graderRaw = parts[3] ?? "";
+    const grader: PopGrader | "invalid" =
+      graderRaw === "PSA" || graderRaw === "BGS" || graderRaw === "CGC" || graderRaw === "SGC" ? graderRaw : "invalid";
+    if (grader === "invalid") return null;
+    const finish = decodeFinishPart(parts[4] ?? "-");
+    if (finish === "invalid") return null;
+    return { command: "popcount", cardId: parts[1], grade, sort: "newest", finish, grader };
+  }
   return null;
 }
 
@@ -671,14 +792,15 @@ export function buildNoMatchBody(
     | Extract<BotCardDetail, { ok: false }>
     | Extract<BotAskResult, { ok: false; reason: "ambiguous" | "unmatched" }>
     | Extract<BotLastsoldResult, { ok: false }>
-    | Extract<BotPriceResult, { ok: false }>,
-  command: "listings" | "card" | "ask" | "lastsold" | "price",
+    | Extract<BotPriceResult, { ok: false }>
+    | Extract<BotPopcountResult, { ok: false }>,
+  command: "listings" | "card" | "ask" | "lastsold" | "price" | "popcount",
   grade: GradeAsk | "raw" | null = null,
   sort: BotSort = "newest",
   finish: "normal" | "holo" | "reverse" | null = null,
   origin = "",
   question = "",
-  grader: BotGrader | null = null,
+  grader: BotGrader | PopGrader | null = null,
 ): NoMatchBody {
   const quoted = `“${query}”`;
   if (result.alternatives.length === 0) {
@@ -723,10 +845,12 @@ export function buildNoMatchBody(
         components: result.alternatives.slice(0, 3).map((card) => {
           const customId =
             command === "lastsold"
-              ? encodeLastsoldDisambiguationId(card.id, grade, grader, finish)
+              ? encodeLastsoldDisambiguationId(card.id, grade, grader as BotGrader | null, finish)
               : command === "price"
                 ? encodePriceDisambiguationId(card.id, grade, finish)
-                : encodeDisambiguationId(command, card.id, grade, sort, finish);
+                : command === "popcount"
+                  ? encodePopcountDisambiguationId(card.id, grade, (grader as PopGrader | null) ?? "PSA", finish)
+                  : encodeDisambiguationId(command, card.id, grade, sort, finish);
           return {
             type: 2,
             style: 1,

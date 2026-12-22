@@ -13,6 +13,7 @@ import {
   buildLastsoldEmbeds,
   buildListingsEmbeds,
   buildNoMatchBody,
+  buildPopcountEmbeds,
   buildPriceEmbed,
   buildPsaAskBody,
   decodeDisambiguationId,
@@ -21,6 +22,7 @@ import {
   encodeAskDisambiguationId,
   encodeDisambiguationId,
   encodeLastsoldDisambiguationId,
+  encodePopcountDisambiguationId,
   encodePriceDisambiguationId,
   parseInteractionOptions,
   runWithDeadline,
@@ -68,7 +70,7 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount"],
     );
     const lastsold = SLASH_COMMANDS[3];
     assert.equal(lastsold?.options.find((option) => option.name === "card")?.required, true);
@@ -471,7 +473,7 @@ describe("buildAskBody", () => {
   it("psa renders the deterministic bypass with no model involved", () => {
     const body = buildAskBody({ ok: false, reason: "psa", psaKind: "popcount" }, origin, "what's the popcount?");
     assert.match(body.content ?? "", /\/popcount/);
-    assert.match(body.content ?? "", /PSA key/);
+    assert.doesNotMatch(body.content ?? "", /PSA key/);
   });
 
   it("missing key, rate limit, and failure are plain text", () => {
@@ -532,9 +534,9 @@ describe("buildNoMatchBody for ask", () => {
 });
 
 describe("buildPsaAskBody", () => {
-  it("popcount points at /popcount and the PSA key", () => {
+  it("popcount points at /popcount and needs no PSA key", () => {
     assert.match(buildPsaAskBody("popcount").content, /\/popcount/);
-    assert.match(buildPsaAskBody("popcount").content, /PSA key/);
+    assert.doesNotMatch(buildPsaAskBody("popcount").content, /PSA key/);
   });
 
   it("cert points at /cert and the PSA key", () => {
@@ -616,6 +618,18 @@ describe("lastsold and price disambiguation ids", () => {
     assert.equal(decodeDisambiguationId("s:np-39:XX:-:-"), null);
     assert.equal(decodeDisambiguationId("p:np-39:-:x"), null);
   });
+
+  it("round-trips a popcount button with grade, grader, and finish", () => {
+    const id = encodePopcountDisambiguationId("VS1-091", { company: "BGS", grade: "8" }, "BGS", "holo");
+    assert.deepEqual(decodeDisambiguationId(id), {
+      command: "popcount",
+      cardId: "VS1-091",
+      grade: { company: "BGS", grade: "8" },
+      sort: "newest",
+      finish: "holo",
+      grader: "BGS",
+    });
+  });
 });
 
 describe("buildLastsoldEmbeds", () => {
@@ -680,6 +694,56 @@ describe("buildPriceEmbed", () => {
     assert.match(embed.description ?? "", /No estimate — no recent sales or live listings on file/);
     assert.match(embed.fields?.[0]?.value ?? "", /No recent sales found on eBay/);
     assert.match(embed.fields?.[1]?.value ?? "", /No live listings right now/);
+  });
+});
+
+describe("SLASH_COMMANDS popcount", () => {
+  it("registers popcount after price with the four grader choices", () => {
+    const popcount = SLASH_COMMANDS[5];
+    assert.equal(popcount?.name, "popcount");
+    assert.equal(popcount?.options.find((option) => option.name === "card")?.required, true);
+    assert.deepEqual(
+      popcount?.options.find((option) => option.name === "grader")?.choices?.map((choice) => choice.value),
+      ["PSA", "BGS", "CGC", "SGC"],
+    );
+    assert.equal(popcount?.options.find((option) => option.name === "grade")?.required, false);
+  });
+});
+
+describe("buildPopcountEmbeds", () => {
+  const base = {
+    ok: true as const,
+    card: summary(),
+    grader: "PSA" as const,
+    grade: { company: "PSA", grade: "8" },
+    finish: null,
+    configured: true,
+  };
+  it("shows at / higher / share for a graded ask", () => {
+    const embeds = buildPopcountEmbeds(
+      { ...base, report: { grader: "PSA", matchedName: "Karen's Umbreon-Holo, 1st Edition (Pokemon Japanese VS)", specId: "1798133", totalGraded: 4106, gemRate: 23.89, grades: { "8": 713, "8.5": 5, "9": 1037, "10": 981 }, source: "compsapi", sourceUrl: "https://www.psacard.com/spec/psa/1798133", fetchedAt: "2026-12-22T00:00:00.000Z", cached: false } },
+      "https://charsi-app.vercel.app",
+    );
+    assert.equal(embeds.length, 1);
+    const psa8 = embeds[0]?.fields?.find((field) => field.name === "PSA 8");
+    assert.ok(psa8?.value.includes("713"));
+    assert.ok(psa8?.value.includes("2,023"));
+    assert.ok(embeds[0]?.footer?.text.includes("CompsAPI"));
+  });
+  it("shows the ladder when no grade was given", () => {
+    const embeds = buildPopcountEmbeds(
+      { ...base, grade: null, report: { grader: "PSA", matchedName: "", specId: "1798133", totalGraded: 4106, gemRate: 23.89, grades: { "8": 713, "8.5": 5, "9": 1037, "10": 981 }, source: "compsapi", sourceUrl: null, fetchedAt: "2026-12-22T00:00:00.000Z", cached: true } },
+      "https://charsi-app.vercel.app",
+    );
+    const ladder = embeds[0]?.fields?.find((field) => field.name === "By grade");
+    assert.ok(ladder?.value.includes("10: 981"));
+    assert.ok(embeds[0]?.footer?.text.includes("cached"));
+  });
+  it("is honest when unconfigured or when no census exists", () => {
+    const unconfigured = buildPopcountEmbeds({ ...base, report: null, configured: false }, "https://charsi-app.vercel.app");
+    assert.ok(unconfigured[0]?.description?.includes("isn't connected"));
+    const noReport = buildPopcountEmbeds({ ...base, report: null }, "https://charsi-app.vercel.app");
+    assert.ok(noReport[0]?.description?.includes("No PSA population report"));
   });
 });
 

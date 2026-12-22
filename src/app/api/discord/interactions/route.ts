@@ -26,6 +26,7 @@ import {
   buildLastsoldEmbeds,
   buildListingsEmbeds,
   buildNoMatchBody,
+  buildPopcountEmbeds,
   buildPriceEmbed,
   decodeDisambiguationId,
   editOriginalBestEffort,
@@ -34,6 +35,7 @@ import {
   sendFollowupBestEffort,
   type DiscordInteraction,
 } from "@/lib/discord-interactions";
+import { parsePopGrader, runPopcountForCard, runPopcountLookup, type PopGrader } from "@/lib/popcount";
 import type { GradeAsk } from "@/lib/listing-match";
 import { appOrigin } from "@/lib/session";
 
@@ -329,6 +331,47 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     afterCommand(run, appId, token);
     return Response.json({ type: 5 });
   }
+  if (name === "popcount") {
+    const options = parseInteractionOptions(interaction.data);
+    if (!options.card.trim()) {
+      return Response.json({ type: 4, data: { content: "Tell me which card — /popcount needs a card name." } });
+    }
+    const parsedGrade = parseGradeOption(options.grade);
+    if (parsedGrade.error) return Response.json({ type: 4, data: { content: parsedGrade.error } });
+    const grade = parsedGrade.grade;
+    if (grade === "raw") {
+      return Response.json({ type: 4, data: { content: "Popcount needs a grade like '8', or leave it blank for the full ladder." } });
+    }
+    const grader: PopGrader = parsePopGrader(options.grader) ?? "PSA";
+    const run = async (send: Deliver) => {
+      try {
+        const result = await runPopcountLookup(options.card, grade, grader);
+        const body = result.ok
+          ? { embeds: buildPopcountEmbeds(result, origin) }
+          : buildNoMatchBody(options.card, result, "popcount", grade, "newest", result.finish, origin, "", grader);
+        await send(body);
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one card — /popcount takes a single card name." : LOOKUP_FAILED;
+        await send({ content });
+      }
+    };
+    // Without an interaction token there is no follow-up to send, so
+    // answer inline and accept the wait instead of answering nothing.
+    if (!token) {
+      try {
+        const result = await runPopcountLookup(options.card, grade, grader);
+        const data = result.ok
+          ? { embeds: buildPopcountEmbeds(result, origin) }
+          : buildNoMatchBody(options.card, result, "popcount", grade, "newest", result.finish, origin, "", grader);
+        return Response.json({ type: 4, data });
+      } catch (error) {
+        const content = error instanceof RangeError ? "Keep it to one card — /popcount takes a single card name." : LOOKUP_FAILED;
+        return Response.json({ type: 4, data: { content } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5 });
+  }
   return Response.json({ type: 4, data: { content: "I don't know that command yet." } });
 }
 
@@ -394,7 +437,7 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     // window, and edit the original in after().
     const run = async (send: Deliver) => {
       try {
-        const result = await runLastsoldForCard(pub, decoded.finish, decoded.grade, decoded.grader ?? null);
+        const result = await runLastsoldForCard(pub, decoded.finish, decoded.grade, (decoded.grader as BotGrader | null) ?? null);
         await send({ embeds: buildLastsoldEmbeds(result, origin), components: [] });
       } catch {
         await send({ content: LOOKUP_FAILED, components: [] });
@@ -402,7 +445,7 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     };
     if (!token) {
       try {
-        const result = await runLastsoldForCard(pub, decoded.finish, decoded.grade, decoded.grader ?? null);
+        const result = await runLastsoldForCard(pub, decoded.finish, decoded.grade, (decoded.grader as BotGrader | null) ?? null);
         return Response.json({ type: 4, data: { embeds: buildLastsoldEmbeds(result, origin) } });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
@@ -426,6 +469,29 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
       try {
         const result = await runPriceForCard(pub, decoded.finish, decoded.grade);
         return Response.json({ type: 4, data: { embeds: [buildPriceEmbed(result, origin)] } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterComponent(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
+  if (decoded.command === "popcount") {
+    // Same shape as lastsold: the provider lookup can exceed Discord's
+    // 3-second window, so defer first and edit the original in after().
+    const popGrader = (decoded.grader as PopGrader | null) ?? "PSA";
+    const run = async (send: Deliver) => {
+      try {
+        const result = await runPopcountForCard(pub, decoded.finish, decoded.grade, popGrader);
+        await send({ embeds: buildPopcountEmbeds(result, origin), components: [] });
+      } catch {
+        await send({ content: LOOKUP_FAILED, components: [] });
+      }
+    };
+    if (!token) {
+      try {
+        const result = await runPopcountForCard(pub, decoded.finish, decoded.grade, popGrader);
+        return Response.json({ type: 4, data: { embeds: buildPopcountEmbeds(result, origin) } });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
       }
