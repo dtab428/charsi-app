@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { favoritePrintKeys, MAX_REFRESH_PER_RUN, selectPrintsToRefresh, shortDayLabel, todayString } from "./price-history";
+import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString } from "./price-history";
+import type { SoldSale } from "./soldcomps";
 import type { CollectionEntry } from "./collection-store";
 
 function entry(partial: Partial<CollectionEntry> & { cardId: string }): CollectionEntry {
@@ -53,13 +54,44 @@ test("a graded entry with no company or grade falls back to a raw query", () => 
   assert.equal(prints[0]?.grade, null);
 });
 
-test("the same print favorited raw and graded keeps the first entry seen", () => {
+test("grade scopes are raw or COMPANY-grade, and labels read as words", () => {
+  assert.equal(gradeScope(null), "raw");
+  assert.equal(gradeScope({ company: "PSA", grade: "8" }), "PSA-8");
+  assert.equal(gradeScope({ company: "bgs", grade: "9.5" }), "BGS-9.5");
+  assert.equal(gradeScope({ company: "PSA", grade: "" }), "raw");
+  assert.equal(gradeScope({ company: "", grade: "8" }), "raw");
+  assert.equal(gradeScopeLabel("raw"), "Raw");
+  assert.equal(gradeScopeLabel("PSA-8"), "PSA 8");
+  assert.equal(gradeScopeLabel("BGS-9.5"), "BGS 9.5");
+});
+
+test("scope order is Raw first, then company, then grade numerically", () => {
+  assert.deepEqual(sortGradeScopes(["PSA-9", "raw", "CGC-8", "PSA-8", "BGS-9.5", "BGS-9"]), ["raw", "BGS-9", "BGS-9.5", "CGC-8", "PSA-8", "PSA-9"]);
+});
+
+test("the same print favorited raw and graded is two series, not one", () => {
   const prints = favoritePrintKeys([
     entry({ cardId: "fossil-4", printing: "1st-edition-holo" }),
     entry({ cardId: "fossil-4", printing: "1st-edition-holo", kind: "graded", company: "PSA", grade: "9" }),
   ]);
-  assert.equal(prints.length, 1);
-  assert.equal(prints[0]?.grade, null);
+  assert.equal(prints.length, 2);
+  assert.deepEqual(
+    prints.map((print) => print.gradeScope),
+    ["raw", "PSA-9"],
+  );
+  assert.equal(prints[1]?.grade?.company, "PSA");
+});
+
+test("two graded favorites of one print at different grades are two series", () => {
+  const prints = favoritePrintKeys([
+    entry({ cardId: "fossil-4", printing: "1st-edition-holo", kind: "graded", company: "PSA", grade: "8" }),
+    entry({ cardId: "fossil-4", printing: "1st-edition-holo", kind: "graded", company: "PSA", grade: "9" }),
+    entry({ cardId: "fossil-4", printing: "1st-edition-holo", kind: "graded", company: "PSA", grade: "9" }),
+  ]);
+  assert.deepEqual(
+    prints.map((print) => print.gradeScope),
+    ["PSA-8", "PSA-9"],
+  );
 });
 
 test("refresh selection skips prints refreshed today and caps at two, stalest first", () => {
@@ -70,10 +102,10 @@ test("refresh selection skips prints refreshed today and caps at two, stalest fi
     entry({ cardId: "d", printing: "holo" }),
   ]);
   const latest = new Map<string, string | null>([
-    ["a::holo", "2026-12-01"],
-    ["b::holo", null],
-    ["c::holo", "2026-12-03"],
-    ["d::holo", "2026-11-28"],
+    ["a::holo::raw", "2026-12-01"],
+    ["b::holo::raw", null],
+    ["c::holo::raw", "2026-12-03"],
+    ["d::holo::raw", "2026-11-28"],
   ]);
   assert.deepEqual(
     selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN).map((print) => print.key),
@@ -84,8 +116,8 @@ test("refresh selection skips prints refreshed today and caps at two, stalest fi
 test("refresh selection returns nothing when every print is fresh today", () => {
   const prints = favoritePrintKeys([entry({ cardId: "a" }), entry({ cardId: "b" })]);
   const latest = new Map<string, string | null>([
-    ["a::normal", "2026-12-03"],
-    ["b::normal", "2026-12-03"],
+    ["a::normal::raw", "2026-12-03"],
+    ["b::normal::raw", "2026-12-03"],
   ]);
   assert.deepEqual(selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN), []);
 });
@@ -98,4 +130,50 @@ test("refresh selection keeps first-seen order among equally stale prints and ho
     ["a::normal", "b::normal"],
   );
   assert.deepEqual(selectPrintsToRefresh(prints, latest, "2026-12-03", 0), []);
+});
+
+test("raw and graded series of one print rotate independently", () => {
+  const prints = favoritePrintKeys([
+    entry({ cardId: "a", printing: "holo" }),
+    entry({ cardId: "a", printing: "holo", kind: "graded", company: "PSA", grade: "8" }),
+  ]);
+  const latest = new Map<string, string | null>([
+    ["a::holo::raw", "2026-12-03"],
+    ["a::holo::PSA-8", "2026-12-01"],
+  ]);
+  assert.deepEqual(
+    selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN).map((print) => print.gradeScope),
+    ["PSA-8"],
+  );
+});
+
+function soldSale(partial: Partial<SoldSale>): SoldSale {
+  // Explicit undefined checks, not ?? — the tests pass null on purpose
+  // (no price, no item id) and ?? would swallow those nulls.
+  return {
+    itemId: partial.itemId !== undefined ? partial.itemId : "123",
+    title: partial.title !== undefined ? partial.title : "Fossil Dragonite 1st Edition Holo",
+    priceCents: partial.priceCents !== undefined ? partial.priceCents : 25000,
+    soldAt: partial.soldAt !== undefined ? partial.soldAt : "2026-12-01T12:00:00Z",
+    url: partial.url !== undefined ? partial.url : "https://www.ebay.com/itm/123",
+    flags: partial.flags !== undefined ? partial.flags : [],
+    bestOfferAccepted: partial.bestOfferAccepted !== undefined ? partial.bestOfferAccepted : false,
+  };
+}
+
+test("sale rows keep clean sales and drop junk, priceless, and id-less ones", () => {
+  const row = saleRowFromSold(soldSale({}), "fossil-4::1st-edition-holo", "raw", "fossil-4");
+  assert.equal(row?.itemId, "123");
+  assert.equal(row?.priceCents, 25000);
+  assert.equal(row?.soldAt, "2026-12-01T12:00:00Z");
+  assert.equal(row?.gradeScope, "raw");
+  assert.equal(saleRowFromSold(soldSale({ flags: ["lot"] }), "fossil-4::1st-edition-holo", "raw", "fossil-4"), null);
+  assert.equal(saleRowFromSold(soldSale({ priceCents: null }), "fossil-4::1st-edition-holo", "raw", "fossil-4"), null);
+  assert.equal(saleRowFromSold(soldSale({ itemId: null }), "fossil-4::1st-edition-holo", "raw", "fossil-4"), null);
+});
+
+test("an unparseable sold date keeps the sale but drops the date", () => {
+  const row = saleRowFromSold(soldSale({ soldAt: "yesterday-ish" }), "fossil-4::1st-edition-holo", "PSA-8", "fossil-4");
+  assert.equal(row?.soldAt, null);
+  assert.equal(row?.gradeScope, "PSA-8");
 });
