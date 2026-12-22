@@ -151,6 +151,8 @@ export const ALLOWED_PHOTO_HOSTS = new Set([
   "external-preview.redd.it",
   "i.imgur.com",
   "imgur.com",
+  "cdn.discordapp.com",
+  "media.discordapp.net",
 ]);
 
 export function asPhotoUrls(value: unknown): string[] | null {
@@ -184,13 +186,13 @@ export function mergePhotos(uploaded: string[], inherited: string[]): string[] {
   return merged.slice(0, MAX_LISTING_PHOTOS);
 }
 
-/** A photo counts as the seller's own when it isn't hosted on Reddit, Imgur, or eBay's CDN — i.e. an upload or a grader's slab image. Drafts imported from Reddit or eBay carry only imported photos until the seller adds one. */
-const IMPORTED_PHOTO = /^https:\/\/(?:i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it|i\.imgur\.com|imgur\.com|i\.ebayimg\.com)\//i;
+/** A photo counts as the seller's own when it isn't hosted on Reddit, Imgur, eBay's CDN, or Discord's CDN — i.e. an upload or a grader's slab image. Drafts imported from Reddit, eBay, or Discord carry only imported photos until the seller adds one. */
+const IMPORTED_PHOTO = /^https:\/\/(?:i\.redd\.it|preview\.redd\.it|external-preview\.redd\.it|i\.imgur\.com|imgur\.com|i\.ebayimg\.com|cdn\.discordapp\.com|media\.discordapp\.net)\//i;
 export function hasOwnPhoto(photos: readonly string[] | null | undefined): boolean {
   return (photos ?? []).some((url) => typeof url === "string" && url.length > 0 && !IMPORTED_PHOTO.test(url));
 }
 
-/** True for a photo that came from an import (Reddit, Imgur, or eBay) rather than the seller. */
+/** True for a photo that came from an import (Reddit, Imgur, eBay, or Discord) rather than the seller. */
 export function isImportedPhoto(url: string): boolean {
   return IMPORTED_PHOTO.test(url);
 }

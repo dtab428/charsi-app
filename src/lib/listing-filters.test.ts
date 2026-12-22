@@ -146,3 +146,14 @@ test("type and sort count as active filters", () => {
   assert.equal(hasActiveFilters({ listingType: "auction" }), true);
   assert.equal(hasActiveFilters({ sort: "endingSoonest" }), true);
 });
+
+test("guild: a 17–20 digit Discord server id parses, anything else is dropped", () => {
+  assert.equal(parseListingParams({ guild: "1169678288780804176" }).filters.guildId, "1169678288780804176");
+  assert.equal(parseListingParams({ guild: "12345678901234567" }).filters.guildId, "12345678901234567");
+  assert.equal(parseListingParams({ guild: "123" }).filters.guildId, undefined);
+  assert.equal(parseListingParams({ guild: "not-a-server" }).filters.guildId, undefined);
+  assert.equal(parseListingParams({ guild: "1169678288780804176 " }).filters.guildId, "1169678288780804176");
+  assert.deepEqual(filterParams({ guildId: "1169678288780804176" }), { guild: "1169678288780804176" });
+  assert.equal(listingsHref({ guildId: "1169678288780804176" }, 1, 20), "/listings?guild=1169678288780804176");
+  assert.equal(hasActiveFilters({ guildId: "1169678288780804176" }), true);
+});

@@ -1,7 +1,7 @@
 import { getCatalog } from "@/lib/catalog";
 import { asCertNumber } from "@/lib/cert";
 import { listCollection } from "@/lib/collection-store";
-import { parseListingParams } from "@/lib/listing-filters";
+import { parseGuildId, parseListingParams } from "@/lib/listing-filters";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
@@ -32,6 +32,7 @@ export async function GET(request: Request) {
         printSlug: url.searchParams.get("printSlug") ?? undefined,
         sellerId: url.searchParams.get("seller") ?? undefined,
         status,
+        guildId: parseGuildId(url.searchParams.get("guild") ?? undefined),
         limit: asLimit(url.searchParams.get("limit"), 24),
         offset: asLimit(url.searchParams.get("offset"), 0),
       });

@@ -1,8 +1,59 @@
 import { getCatalog } from "@/lib/catalog";
+import { listViewerDiscordDrafts } from "@/lib/discord-scrape-store";
 import { requireViewer } from "@/lib/guard";
+import { getListing } from "@/lib/marketplace-store";
 import { limited } from "@/lib/rate-limit";
 import { recentTrades } from "@/lib/reddit";
+import { currentUser } from "@/lib/session";
 import { readTrade } from "@/lib/trade-read";
+
+type DiscordRow = {
+  id: string;
+  title: string;
+  author: string;
+  permalink: string;
+  created: number;
+  pictures: string[];
+  matches: { id: string; name: string; setName: string; number: string; printedTotal: number }[];
+  note: string;
+  listingId: string;
+  listingUrl: string;
+  source: "discord";
+};
+
+/**
+ * The viewer's own Discord drafts, newest first — pulled from trade
+ * channels by the discord-pull cron, one draft per matched post. Only
+ * the author ever sees their drafts. A missing migration 011, a
+ * missing listing, or a signed-out viewer all degrade to an empty
+ * section instead of failing the Reddit feed.
+ */
+async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
+  const imports = await listViewerDiscordDrafts(viewerId, 10);
+  const rows: DiscordRow[] = [];
+  for (const item of imports) {
+    if (!item.listingId) continue;
+    const listing = await getListing(item.listingId).catch(() => null);
+    if (!listing || listing.status !== "draft") continue;
+    const card = listing.card;
+    rows.push({
+      id: item.messageId,
+      title: item.messageText || "Discord post",
+      author: listing.sellerName,
+      permalink: `https://discord.com/channels/${item.guildId}/${item.channelId}/${item.messageId}`,
+      created: Number.isFinite(Date.parse(item.createdAt)) ? Math.floor(Date.parse(item.createdAt) / 1000) : 0,
+      pictures: listing.photos,
+      matches: card
+        ? [{ id: card.id, name: card.name, setName: card.setName, number: card.number, printedTotal: card.printedTotal }]
+        : [],
+      note: "Draft from your Discord post — review it before publishing.",
+      listingId: listing.id,
+      listingUrl: `/listings/${listing.id}`,
+      source: "discord",
+    });
+  }
+  return rows;
+}
 
 export async function GET(request: Request) {
   const viewer = await requireViewer(request);
@@ -13,7 +64,16 @@ export async function GET(request: Request) {
     const catalog = getCatalog();
     const posts = await recentTrades();
     const rows = posts.map((post) => ({ ...post, selftext: undefined, ...readTrade(catalog, post) }));
-    return Response.json({ posts: rows, discord: "LowPopping needs a bot invited to that server. A trade post is a listing, so it is not written into a collection." }, { headers: { "cache-control": "private, max-age=120" } });
+    const user = await currentUser().catch(() => null);
+    let discord: DiscordRow[] = [];
+    if (user) {
+      try {
+        discord = await discordRowsFor(user.id);
+      } catch {
+        discord = [];
+      }
+    }
+    return Response.json({ posts: rows, discord }, { headers: { "cache-control": "private, max-age=120" } });
   } catch {
     console.error("trades failed");
     return Response.json({ error: "Trade posts didn’t load." }, { status: 502 });
