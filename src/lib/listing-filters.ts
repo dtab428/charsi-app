@@ -80,6 +80,8 @@ export type ListingFilters = {
   listingType?: ListingTypeFilter;
   /** newest first (default), or auctions ending soonest first. */
   sort?: ListingSort;
+  /** Discord server id — only listings pulled from that server (slice 7). */
+  guildId?: string;
 };
 
 export type ParsedListingParams = {
@@ -159,6 +161,12 @@ function parseSort(value: string | undefined): ListingSort | undefined {
   return trimmed === "ending" ? "endingSoonest" : trimmed === "newest" ? "newest" : undefined;
 }
 
+/** A Discord server id is a 17–20 digit snowflake; anything else is not a server. */
+export function parseGuildId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && /^\d{17,20}$/.test(trimmed) ? trimmed : undefined;
+}
+
 /** Dollars ("12.50") → integer cents. $0 means "no bound" and is dropped. */
 function parseDollarsToCents(value: string | undefined): number | undefined {
   const text = value?.trim();
@@ -198,6 +206,8 @@ export function parseListingParams(input: SearchParamsInput): ParsedListingParam
   if (listingType) filters.listingType = listingType;
   const sort = parseSort(firstValue(input.sort));
   if (sort) filters.sort = sort;
+  const guildId = parseGuildId(firstValue(input.guild));
+  if (guildId) filters.guildId = guildId;
   return {
     filters,
     page: parsePage(firstValue(input.page)),
@@ -232,6 +242,7 @@ export function filterParams(filters: ListingFilters): Record<string, string> {
   if (filters.maxPriceCents !== undefined) params.max = (filters.maxPriceCents / 100).toFixed(2).replace(/\.00$/, "");
   if (filters.listingType) params.type = filters.listingType;
   if (filters.sort) params.sort = filters.sort === "endingSoonest" ? "ending" : "newest";
+  if (filters.guildId) params.guild = filters.guildId;
   return params;
 }
 

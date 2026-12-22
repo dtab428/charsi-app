@@ -13,6 +13,10 @@ describe("asPhotoUrls", () => {
       "https://i.redd.it/photo1.jpg",
       "https://i.imgur.com/photo1.jpg",
     ]);
+    assert.deepEqual(asPhotoUrls(["https://cdn.discordapp.com/attachments/1/2/photo.jpg", "https://media.discordapp.net/attachments/1/2/photo.png"]), [
+      "https://cdn.discordapp.com/attachments/1/2/photo.jpg",
+      "https://media.discordapp.net/attachments/1/2/photo.png",
+    ]);
     assert.equal(asPhotoUrls(["https://evil.example.com/photo.jpg"]), null);
     assert.equal(asPhotoUrls(["https://images.pokemontcg.io/xy8/153.png"]), null);
     assert.equal(asPhotoUrls(["http://public.blob.vercel-storage.com/listings/a.jpg"]), null);
@@ -23,13 +27,15 @@ describe("asPhotoUrls", () => {
 });
 
 describe("hasOwnPhoto", () => {
-  it("counts uploads and slab photos as the seller's own, Reddit/Imgur/eBay photos as imported", () => {
+  it("counts uploads and slab photos as the seller's own, Reddit/Imgur/eBay/Discord photos as imported", () => {
     assert.equal(hasOwnPhoto(["https://public.blob.vercel-storage.com/listings/a.jpg"]), true);
     assert.equal(hasOwnPhoto(["https://images.psacard.com/slab.jpg"]), true);
     assert.equal(hasOwnPhoto(["https://i.redd.it/photo1.jpg"]), false);
     assert.equal(hasOwnPhoto(["https://preview.redd.it/photo1.jpg"]), false);
     assert.equal(hasOwnPhoto(["https://i.imgur.com/photo1.jpg"]), false);
     assert.equal(hasOwnPhoto(["https://i.ebayimg.com/images/g/abc/s-l1600.jpg"]), false);
+    assert.equal(hasOwnPhoto(["https://cdn.discordapp.com/attachments/1/2/photo.jpg"]), false);
+    assert.equal(hasOwnPhoto(["https://media.discordapp.net/attachments/1/2/photo.png"]), false);
     assert.equal(hasOwnPhoto([]), false);
     assert.equal(hasOwnPhoto(null), false);
     assert.equal(hasOwnPhoto(["https://i.redd.it/photo1.jpg", "https://public.blob.vercel-storage.com/listings/a.jpg"]), true);
@@ -52,10 +58,12 @@ describe("mergePhotos", () => {
 });
 
 describe("isImportedPhoto", () => {
-  it("spots Reddit, Imgur, and eBay hosts", () => {
+  it("spots Reddit, Imgur, eBay, and Discord hosts", () => {
     assert.equal(isImportedPhoto("https://i.redd.it/photo1.jpg"), true);
     assert.equal(isImportedPhoto("https://i.imgur.com/photo1.jpg"), true);
     assert.equal(isImportedPhoto("https://i.ebayimg.com/images/g/abc/s-l1600.jpg"), true);
+    assert.equal(isImportedPhoto("https://cdn.discordapp.com/attachments/1/2/photo.jpg"), true);
+    assert.equal(isImportedPhoto("https://media.discordapp.net/attachments/1/2/photo.png"), true);
     assert.equal(isImportedPhoto("https://public.blob.vercel-storage.com/listings/a.jpg"), false);
   });
 });

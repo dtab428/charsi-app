@@ -5,6 +5,7 @@ import { FiltersCollapse } from "@/components/filters-collapse";
 import { DatabaseSetupNotice, ListingGrid, Pagination } from "@/components/listings";
 import { getCatalog } from "@/lib/catalog";
 import { DatabaseUnavailableError } from "@/lib/db";
+import { listDiscordServers } from "@/lib/discord-scrape-store";
 import { releaseYear } from "@/lib/format";
 import { GRADE_OPTIONS, GRADING_COMPANIES, PRINT_SLUG_OPTIONS, hasActiveFilters, listingsHref, parseListingParams, type SearchParamsInput } from "@/lib/listing-filters";
 import { listListingsPage } from "@/lib/marketplace-store";
@@ -19,9 +20,11 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   const parsed = parseListingParams(await searchParams);
   const { filters } = parsed;
   let page = null as Awaited<ReturnType<typeof listListingsPage>> | null;
+  let servers: Awaited<ReturnType<typeof listDiscordServers>> = [];
   let unconfigured = false;
   try {
     page = await listListingsPage({ ...filters, status: "active" }, parsed.page, parsed.pageSize);
+    servers = await listDiscordServers();
   } catch (error) {
     if (error instanceof DatabaseUnavailableError) unconfigured = true;
     else throw error;
@@ -33,7 +36,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   const years = [...new Set([...catalog.sets.values()].map((set) => releaseYear(set.released)).filter(Boolean))].sort((a, b) => Number(b) - Number(a));
   const sets = [...catalog.sets.values()].sort((a, b) => (b.released < a.released ? -1 : b.released > a.released ? 1 : a.name.localeCompare(b.name)));
   const activeFilters = hasActiveFilters(filters);
-  const activeCount = [filters.year, filters.setId, filters.printSlug, filters.kind, filters.company, filters.grade, filters.minPriceCents, filters.maxPriceCents, filters.cardId, filters.listingType, filters.sort].filter(
+  const activeCount = [filters.year, filters.setId, filters.printSlug, filters.kind, filters.company, filters.grade, filters.minPriceCents, filters.maxPriceCents, filters.cardId, filters.listingType, filters.sort, filters.guildId].filter(
     (value) => value !== undefined && value !== null && value !== "",
   ).length;
   const clearHref = listingsHref(filters.cardId ? { cardId: filters.cardId } : {}, 1, 20);
@@ -129,6 +132,21 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                     <option value="ending">Ending soonest</option>
                   </select>
                 </div>
+                {servers.length > 0 ? (
+                  <div>
+                    <label htmlFor="filter-guild" className={LABEL}>
+                      Discord server
+                    </label>
+                    <select id="filter-guild" name="guild" defaultValue={filters.guildId ?? ""} className={FIELD}>
+                      <option value="">Any server</option>
+                      {servers.map((server) => (
+                        <option key={server.guildId} value={server.guildId}>
+                          {server.name || server.guildId}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="filter-company" className={LABEL}>

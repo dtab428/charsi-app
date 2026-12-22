@@ -15,6 +15,10 @@ type Row = {
   pictures: string[];
   matches: TradeMatch[];
   note: string;
+  /** Discord drafts only: the draft listing to review. */
+  listingId?: string;
+  listingUrl?: string;
+  source?: "discord";
 };
 
 function when(created: number): string {
@@ -22,19 +26,64 @@ function when(created: number): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }).format(new Date(created * 1000));
 }
 
+function TradeRows({ rows }: { rows: Row[] }) {
+  return (
+    <ul className="flex flex-col gap-4">
+      {rows.map((row) => (
+        <li key={row.id} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <a href={row.permalink} target="_blank" rel="noreferrer" className="font-medium text-[#f3ecdf] underline decoration-white/20 underline-offset-4">
+              {row.title}
+            </a>
+            <span className="text-xs text-[#b3a694]">
+              {row.author} · {when(row.created)}
+            </span>
+          </div>
+          {row.pictures.length > 0 ? (
+            <div className="mt-3 flex gap-2 overflow-x-auto">
+              {row.pictures.map((src) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={src} src={src} alt="" className="h-28 w-auto rounded-lg bg-black/30 object-contain" />
+              ))}
+            </div>
+          ) : null}
+          {row.matches.length > 0 ? (
+            <ul className="mt-3 flex flex-col gap-1">
+              {row.matches.map((match) => (
+                <li key={match.id}>
+                  <Pressable sameTab href={`/card/${match.id}`} className="text-sm text-[#d4a574] hover:underline">
+                    {match.name} · {match.setName} · {match.number}
+                    {match.printedTotal ? `/${match.printedTotal}` : ""}
+                  </Pressable>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {row.note ? <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{row.note}</p> : null}
+          {row.source === "discord" && row.listingUrl ? (
+            <Pressable sameTab href={row.listingUrl} className="mt-3 inline-block rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e]">
+              Review draft
+            </Pressable>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function TradesView() {
   const [rows, setRows] = useState<Row[] | null>(null);
-  const [discord, setDiscord] = useState("");
+  const [discordRows, setDiscordRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let live = true;
     fetch("/api/trades")
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error("failed"))))
-      .then((payload: { posts?: Row[]; discord?: string }) => {
+      .then((payload: { posts?: Row[]; discord?: Row[] }) => {
         if (!live) return;
         setRows(payload.posts ?? []);
-        setDiscord(payload.discord ?? "");
+        setDiscordRows(Array.isArray(payload.discord) ? payload.discord : []);
       })
       .catch(() => {
         if (live) setError("Trade posts didn’t load.");
@@ -51,11 +100,17 @@ export function TradesView() {
         <div>
           <h1 className="font-serif text-4xl italic">Trades</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#b3a694]">
-            Recent posts from r/pkmntcgtrades. A title that names a card is matched to the catalog. A picture that holds several cards is left as a picture, because splitting ten cards out of one photo is not reliable.
+            Recent posts from r/pkmntcgtrades, plus drafts pulled from Discord trade channels you post in. A title that names a card is matched to the catalog. A picture that holds several cards is left as a picture, because splitting ten cards out of one photo is not reliable.
           </p>
         </div>
-        {discord ? <p className="rounded-2xl border border-dashed border-white/15 px-4 py-3 text-sm leading-relaxed text-[#b3a694]">{discord}</p> : null}
         {error ? <p className="rounded-2xl border border-[#d4654f]/40 bg-[#d4654f]/10 px-4 py-3 text-sm">{error}</p> : null}
+        {discordRows.length > 0 ? (
+          <section aria-label="Your Discord drafts">
+            <h2 className="mb-3 font-serif text-2xl italic">From Discord</h2>
+            <p className="mb-3 text-sm leading-relaxed text-[#b3a694]">Your trade posts, pulled into drafts. Nothing here is listed until you review and publish it.</p>
+            <TradeRows rows={discordRows} />
+          </section>
+        ) : null}
         {rows == null && !error ? (
           <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading trade posts">
             {Array.from({ length: 4 }, (_, index) => (
@@ -64,41 +119,7 @@ export function TradesView() {
           </div>
         ) : null}
         {rows?.length === 0 ? <p className="text-sm text-[#b3a694]">No posts came back.</p> : null}
-        <ul className="flex flex-col gap-4">
-          {rows?.map((row) => (
-            <li key={row.id} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <a href={row.permalink} target="_blank" rel="noreferrer" className="font-medium text-[#f3ecdf] underline decoration-white/20 underline-offset-4">
-                  {row.title}
-                </a>
-                <span className="text-xs text-[#b3a694]">
-                  {row.author} · {when(row.created)}
-                </span>
-              </div>
-              {row.pictures.length > 0 ? (
-                <div className="mt-3 flex gap-2 overflow-x-auto">
-                  {row.pictures.map((src) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={src} src={src} alt="" className="h-28 w-auto rounded-lg bg-black/30 object-contain" />
-                  ))}
-                </div>
-              ) : null}
-              {row.matches.length > 0 ? (
-                <ul className="mt-3 flex flex-col gap-1">
-                  {row.matches.map((match) => (
-                    <li key={match.id}>
-                      <Pressable sameTab href={`/card/${match.id}`} className="text-sm text-[#d4a574] hover:underline">
-                        {match.name} · {match.setName} · {match.number}
-                        {match.printedTotal ? `/${match.printedTotal}` : ""}
-                      </Pressable>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {row.note ? <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">{row.note}</p> : null}
-            </li>
-          ))}
-        </ul>
+        <TradeRows rows={rows ?? []} />
       </main>
     </div>
   );

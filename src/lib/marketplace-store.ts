@@ -84,6 +84,8 @@ export async function listListings(filters: {
   printSlug?: string;
   sellerId?: string;
   status?: ListingStatus | "all";
+  /** Discord server id — only listings pulled from that server (migration 011). */
+  guildId?: string;
   limit?: number;
   offset?: number;
 }): Promise<PublicListing[]> {
@@ -97,6 +99,7 @@ export async function listListings(filters: {
   if (filters.printSlug) push("print_slug = ?", filters.printSlug);
   if (filters.sellerId) push("seller_id = ?", filters.sellerId);
   if (filters.status && filters.status !== "all") push("status = ?", filters.status);
+  if (filters.guildId) push("source_guild_id = ?", filters.guildId);
   const limit = Math.max(1, Math.min(50, filters.limit ?? 24));
   const offset = Math.max(0, filters.offset ?? 0);
   params.push(limit, offset);
@@ -179,6 +182,7 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
   if (filters.printSlug) push("print_slug = ?", filters.printSlug);
   if (filters.sellerId) push("seller_id = ?", filters.sellerId);
   if (filters.status && filters.status !== "all") push("status = ?", filters.status);
+  if (filters.guildId) push("source_guild_id = ?", filters.guildId);
   if (filters.kind) push("kind = ?", filters.kind);
   if (filters.company) push("company = ?", filters.company);
   if (filters.grade) push("grade = ?", filters.grade);
@@ -218,6 +222,10 @@ export async function createListing(input: {
   status?: ListingStatus;
   source?: string;
   originRef?: string | null;
+  /** Discord server the listing was pulled from (slice 7); null for any other source. */
+  sourceGuildId?: string | null;
+  /** Discord message the listing was pulled from (slice 7); null for any other source. */
+  sourceMessageId?: string | null;
   /** 'auction' for a Charsi-native auction (feature 3); 'fixed' is the default. */
   listingType?: ListingType;
   /** Auction duration in days (1|3|5|7); required for auctions, ignored for fixed. */
@@ -274,6 +282,20 @@ export async function createListing(input: {
     ],
   );
   if (!row) throw new Error("Listing was not created.");
+  if (input.sourceGuildId !== undefined || input.sourceMessageId !== undefined) {
+    // Best-effort guild link: discord_imports is the link of record, and
+    // these columns only exist after migration 011. A failure here must
+    // never lose a draft that was just created, so it is swallowed.
+    try {
+      await dbQuery("UPDATE listings SET source_guild_id = $1, source_message_id = $2 WHERE id = $3", [
+        input.sourceGuildId ?? null,
+        input.sourceMessageId ?? null,
+        row.id,
+      ]);
+    } catch {
+      // No guild filter for this listing until the columns exist.
+    }
+  }
   return toPublicListing(row);
 }
 
