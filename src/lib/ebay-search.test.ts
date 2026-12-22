@@ -200,12 +200,21 @@ describe("marketFor gold-star cards", () => {
 // while the null scope still found the one copy whose title happens to
 // say "Card". The query must be real tokens only:
 // "Pokemon Karen's Umbreon Pokemon VS #91 -reverse".
+//
+// That still missed a copy: the $3,499 PSA 8 is titled "#091", and eBay
+// matches numbers as literal tokens — "#91" never returns it (1 result
+// for "#91" vs 166 for "#091" on the live site). Sellers write both
+// styles for the same card, so for a number with a leading zero the
+// number leaves the query entirely and listingMatchesNumber enforces it
+// client-side with zero-aware regexes:
+// "Pokemon Karen's Umbreon Pokemon VS -reverse".
 describe("marketFor Japanese cards", () => {
   const realFetch = globalThis.fetch;
   const queries: string[] = [];
 
   const PSA10_TITLE = "PSA 10 Karen's Umbreon Pokemon Card 2001 Holo VS Series 1st ED Japanese 091/141";
   const PSA8_TITLE = "2001 POKEMON JAPANESE VS 1ST EDITION #091 KAREN'S UMBREON-HOLO PSA 8";
+  const PSA5_TITLE = "Pokemon VS 1st Edition Japanese Karen's Umbreon 91/141 PSA 5";
 
   function item(title: string, price: number, bids?: number): Record<string, unknown> {
     return {
@@ -236,7 +245,7 @@ describe("marketFor Japanese cards", () => {
       const titles = q.includes("Karen")
         ? isAuction
           ? [item(PSA10_TITLE, 17700, 2), item(PSA8_TITLE, 3000, 1)]
-          : [item(PSA10_TITLE, 17700), item(PSA8_TITLE, 3499)]
+          : [item(PSA10_TITLE, 17700), item(PSA8_TITLE, 3499), item(PSA5_TITLE, 2920.95)]
         : [item("Umbreon ex 112/115 Japanese Holo PSA 8", 3000)];
       return { ok: true, status: 200, json: async () => ({ itemSummaries: titles }) };
     }) as unknown as typeof fetch;
@@ -262,14 +271,16 @@ describe("marketFor Japanese cards", () => {
       assert.equal(result.buyNow.status, "live");
     }
     // The null-scope query is real tokens only — the set alias
-    // "Pokémon Card VS" must not reach eBay as "Poke mon Card VS".
-    assert.equal(queries.find((q) => q.includes("Karen") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS #91");
-    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS #91 PSA 8");
-    // Both live copies under "All"; the PSA 10 title carries no PSA 8,
-    // so the PSA 8 scope keeps only the $3,499 copy.
+    // "Pokémon Card VS" must not reach eBay as "Poke mon Card VS" — and
+    // the number is gone: "091" has a leading zero, and no single number
+    // term covers both the "#091" and "91/141" title styles.
+    assert.equal(queries.find((q) => q.includes("Karen") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS");
+    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS PSA 8");
+    // All three live copies under "All"; the PSA 10 and PSA 5 titles
+    // carry no PSA 8, so the PSA 8 scope keeps only the $3,499 copy.
     assert.deepEqual(
       all!.buyNow.listings.map((listing) => listing.title),
-      [PSA10_TITLE, PSA8_TITLE],
+      [PSA10_TITLE, PSA8_TITLE, PSA5_TITLE],
     );
     assert.deepEqual(
       psa8!.buyNow.listings.map((listing) => listing.title),
@@ -287,8 +298,8 @@ describe("marketFor Japanese cards", () => {
     ]);
     // Fresh cache keys here (the null-scope calls in the previous test
     // are cached), so these are the queries actually sent.
-    assert.equal(queries.find((q) => q.includes("Karen") && q.includes("-reverse") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS #91 -reverse");
-    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS #91 -reverse PSA 8");
+    assert.equal(queries.find((q) => q.includes("Karen") && q.includes("-reverse") && !q.includes("PSA")), "Pokemon Karen's Umbreon Pokemon VS -reverse");
+    assert.equal(queries.find((q) => q.includes("PSA 8")), "Pokemon Karen's Umbreon Pokemon VS -reverse PSA 8");
     for (const q of queries) {
       assert.doesNotMatch(q, /Poke mon/, `set name must not split into "Poke mon": ${q}`);
       assert.doesNotMatch(q, /\bCard\b/, `set name must not require "Card": ${q}`);
@@ -296,7 +307,7 @@ describe("marketFor Japanese cards", () => {
     const [holofoilAll, holofoilPsa8] = out.results;
     assert.deepEqual(
       holofoilAll!.buyNow.listings.map((listing) => listing.title),
-      [PSA10_TITLE, PSA8_TITLE],
+      [PSA10_TITLE, PSA8_TITLE, PSA5_TITLE],
     );
     assert.deepEqual(
       holofoilPsa8!.buyNow.listings.map((listing) => listing.title),
