@@ -7,6 +7,7 @@ import {
   effectiveSoldGrade,
   estimatePriceRange,
   fallbackAskAnswer,
+  lastsoldPrintSlug,
   parseBotGrader,
   parseBotSort,
   parseGradeAsk,
@@ -159,6 +160,42 @@ describe("soldPrintSlug", () => {
     assert.equal(soldPrintSlug(prints, null), "normal");
     assert.equal(soldPrintSlug(prints.filter((print) => print.finish !== "reverse"), "reverse"), "normal");
     assert.equal(soldPrintSlug([], "holo"), "normal");
+  });
+});
+
+describe("lastsoldPrintSlug", () => {
+  const holoOnly: Print[] = [
+    { cardId: "ja-VS1-091", variantKey: "Holofoil", slug: "holo", label: "Holo", edition: null, finish: "holo" },
+  ];
+  const withNormal: Print[] = [
+    { cardId: "base1-4", variantKey: "Normal", slug: "normal", label: "Normal", edition: null, finish: "normal" },
+    { cardId: "base1-4", variantKey: "1stEditionHolofoil", slug: "1st-edition-holo", label: "1st Edition Holo", edition: "first", finish: "holo" },
+    { cardId: "base1-4", variantKey: "Holofoil", slug: "holo", label: "Holo", edition: null, finish: "holo" },
+    { cardId: "base1-4", variantKey: "ReverseHolofoil", slug: "reverse-holo", label: "Reverse Holo", edition: null, finish: "reverse" },
+  ];
+
+  it("a holo-only card with no finish asked queries its holo print, never non-holo", () => {
+    assert.equal(lastsoldPrintSlug(holoOnly, null), "holo");
+  });
+
+  it("a card with a normal print keeps the non-holo default, so holo copies do not match", () => {
+    assert.equal(lastsoldPrintSlug(withNormal, null), "normal");
+  });
+
+  it("an explicitly asked finish prefers the plain matching print", () => {
+    assert.equal(lastsoldPrintSlug(withNormal, "holo"), "holo");
+    assert.equal(lastsoldPrintSlug(withNormal, "reverse"), "reverse-holo");
+  });
+
+  it("an explicitly asked finish with no matching print names the finish itself, not another print", () => {
+    assert.equal(lastsoldPrintSlug(holoOnly, "reverse"), "reverse");
+    assert.equal(lastsoldPrintSlug(holoOnly, "normal"), "normal");
+    assert.equal(lastsoldPrintSlug(withNormal.filter((print) => print.finish !== "reverse"), "reverse"), "reverse");
+  });
+
+  it("no prints and no finish asked is null — the query omits the finish term rather than guessing", () => {
+    assert.equal(lastsoldPrintSlug([], null), null);
+    assert.equal(lastsoldPrintSlug([], "holo"), "holo");
   });
 });
 
@@ -590,6 +627,18 @@ describe("soldQueryForLastsold", () => {
     assert.match(query, /-psa -cgc -bgs -lot/);
     assert.doesNotMatch(query, /"BGS"/);
   });
+
+  it("a null print slug omits the finish term instead of asserting one", () => {
+    assert.equal(soldQueryForLastsold(card, null, { company: "PSA", grade: "8" }, null), `Karen's Umbreon Pokémon Card VS 091/141 "PSA 8"`);
+    assert.equal(soldQueryForLastsold(card, null, null, null), "Karen's Umbreon Pokémon Card VS 091/141 -psa -cgc -bgs -lot");
+  });
+
+  it("a holo print slug names holo for the graded Karen's Umbreon query", () => {
+    assert.equal(
+      soldQueryForLastsold(card, "holo", { company: "PSA", grade: "8" }, null),
+      `Karen's Umbreon Pokémon Card VS 091/141 holo "PSA 8"`,
+    );
+  });
 });
 
 describe("estimatePriceRange", () => {
@@ -699,6 +748,38 @@ describe("runLastsoldLookup", () => {
     assert.equal(result.ok, true);
   });
 
+  it("a grade typed in the card text is read when the grade option is blank", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    const result = await runLastsoldLookup("Karen's Umbreon psa 8", null, null, deps);
+    // No prints reach the lookup in tests (the feed is stubbed out),
+    // so the finish term is omitted rather than guessed.
+    assert.equal(calls[0]?.query, `Karen's Umbreon Pokémon Card VS 091/141 "PSA 8"`);
+    assert.doesNotMatch(calls[0]?.query ?? "", /non-holo/);
+    assert.equal(result.ok, true);
+    if (result.ok) assert.deepEqual(result.grade, { company: "PSA", grade: "8" });
+  });
+
+  it("the grade option wins over a grade typed in the card text", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    await runLastsoldLookup("Karen's Umbreon psa 8", { company: "BGS", grade: "9" }, null, deps);
+    assert.match(calls[0]?.query ?? "", /"BGS 9"/);
+    assert.doesNotMatch(calls[0]?.query ?? "", /"PSA 8"/);
+  });
+
+  it("a grader option overrides the company of a grade typed in the card text", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    await runLastsoldLookup("Karen's Umbreon psa 8", null, "BGS", deps);
+    assert.match(calls[0]?.query ?? "", /"BGS 8"/);
+    assert.doesNotMatch(calls[0]?.query ?? "", /"PSA 8"/);
+  });
+
+  it("no grade anywhere is the raw query with no guessed finish term", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    await runLastsoldLookup("Karen's Umbreon", null, null, deps);
+    assert.equal(calls[0]?.query, "Karen's Umbreon Pokémon Card VS 091/141 -psa -cgc -bgs -lot");
+    assert.doesNotMatch(calls[0]?.query ?? "", /non-holo/);
+  });
+
   it("empty solds is an honest empty answer, never a fabricated price", async () => {
     const { deps } = soldMock({ configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] });
     const result = await runLastsoldLookup("Karen's Umbreon", null, null, deps);
@@ -772,6 +853,12 @@ describe("runPriceLookup", () => {
     const result = await runPriceLookup("Karen's Umbreon", null, deps);
     assert.equal(result.ok, true);
     if (result.ok) assert.deepEqual(result.estimate, { kind: "none" });
+  });
+
+  it("a grade typed in the card text reaches the sold lookup", async () => {
+    const { deps, calls } = soldMock(soldResult());
+    await runPriceLookup("Karen's Umbreon psa 8", null, deps);
+    assert.match(calls[0]?.query ?? "", /"PSA 8"/);
   });
 
   it("an ambiguous card never looks anything up", async () => {
