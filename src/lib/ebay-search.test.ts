@@ -324,3 +324,110 @@ describe("marketFor Japanese cards", () => {
     assert.equal(out.results[0]!.buyNow.status, "empty");
   });
 });
+
+// eBay's newlyListed sort keys on the ORIGINAL first-listed date, not
+// itemCreationDate: the $3,499 Karen's Umbreon PSA 8 was first listed
+// Nov 22 and relisted Dec 20, so eBay sorts it at Nov 22 and it fell off
+// the All lane's 24-cap (oldest shown Dec 18) even though it is the
+// newest listing by creation date. The BIN lane now re-sorts by
+// itemCreationDate before the cap, so a relisted copy placed late in
+// eBay's payload order still surfaces — first, newest-first. The
+// auctions lane must keep eBay's endingSoonest order untouched.
+describe("marketFor BIN lane re-sorts by creation date", () => {
+  const realFetch = globalThis.fetch;
+  const limits: string[] = [];
+
+  const RELISTED_TITLE = "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8";
+  const OLD_PSA5_TITLE = "2006 Pokemon Rayquaza ex Black Star Promo 039 PSA 5";
+  const FILLER_TITLE = "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 9";
+
+  function row(title: string, price: number, created: string, id: string): Record<string, unknown> {
+    return {
+      itemId: id,
+      title,
+      itemWebUrl: "https://www.ebay.com/itm/123456789012",
+      price: { value: String(price), currency: "USD" },
+      condition: "Used",
+      thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+      image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+      itemCreationDate: created,
+      itemEndDate: "2026-12-06T18:15:00.000Z",
+    };
+  }
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      const params = new URL(url).searchParams;
+      limits.push(params.get("limit") ?? "");
+      const isAuction = url.includes("buyingOptions%3A%7BAUCTION%7D") || url.includes("buyingOptions:{AUCTION}");
+      if (isAuction) {
+        // Payload order is NOT creation-date order: the auctions lane
+        // must keep eBay's endingSoonest order, not re-sort by creation.
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            itemSummaries: [
+              row("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8", 4300, "2026-12-01T00:00:00.000Z", "a1"),
+              row("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 9", 5200, "2026-11-01T00:00:00.000Z", "a2"),
+              row("2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 10", 9000, "2026-12-10T00:00:00.000Z", "a3"),
+            ],
+          }),
+        };
+      }
+      // 26 fillers first (Nov 1–26), then the genuinely old PSA 5
+      // (Nov 25), then the relisted PSA 8 (Dec 20) dead last — the
+      // shape eBay's newlyListed order gives for a relisted copy.
+      const fillers = Array.from({ length: 26 }, (_, i) =>
+        row(FILLER_TITLE, 5000 + i, `2026-11-${String(i + 1).padStart(2, "0")}T00:00:00.000Z`, `f${i}`),
+      );
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          itemSummaries: [...fillers, row(OLD_PSA5_TITLE, 2920.95, "2026-11-25T00:00:00.000Z", "old5"), row(RELISTED_TITLE, 3499, "2026-12-20T00:00:00.000Z", "relisted")],
+        }),
+      };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  });
+
+  it("surfaces a relisted copy first in the BIN lane and keeps auction order", async () => {
+    const catalog = getCatalog();
+    const ray = toPublic(catalog, catalog.cards.find((card) => card.id === "np-39")!);
+    const out = await marketFor([{ card: ray, printing: null, grade: null }]);
+    assert.deepEqual(limits, ["200", "200"]);
+    const result = out.results[0]!;
+    assert.equal(result.buyNow.status, "live");
+    // The relisted copy was last in eBay's payload and would have been
+    // cut by the old 24-cap; re-sorted by creation date it leads the lane.
+    assert.equal(result.buyNow.listings[0]!.title, RELISTED_TITLE);
+    assert.equal(result.buyNow.listings.length, 28);
+    assert.ok(result.buyNow.listings.some((listing) => listing.title === OLD_PSA5_TITLE));
+    const created = result.buyNow.listings.map((listing) => Date.parse(listing.listedAt ?? ""));
+    assert.ok(
+      created.every((time, i) => i === 0 || time <= created[i - 1]!),
+      "BIN lane must be newest-first by creation date",
+    );
+    // Auctions keep eBay's order: the newest-created copy (Dec 10) stays last.
+    assert.deepEqual(
+      result.auctions.listings.map((listing) => listing.title),
+      [
+        "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8",
+        "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 9",
+        "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 10",
+      ],
+    );
+  });
+});

@@ -111,7 +111,7 @@ describe("searchEbayNew", () => {
     assert.doesNotMatch(rayUrl.searchParams.get("q")!, /PSA|BGS|CGC/, "favorites carry no grade, so no grade filter");
     assert.equal(rayUrl.searchParams.get("sort"), "newlyListed");
     assert.equal(rayUrl.searchParams.get("category_ids"), "183454");
-    assert.equal(rayUrl.searchParams.get("limit"), "100");
+    assert.equal(rayUrl.searchParams.get("limit"), "200");
     assert.equal(rayUrl.searchParams.has("filter"), false, "no buyingOptions filter: auctions and BIN come back mixed");
 
     const draUrl = new URL(seenUrls.find((url) => url.includes("Dragonite"))!);
