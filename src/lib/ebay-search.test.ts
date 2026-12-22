@@ -431,3 +431,94 @@ describe("marketFor BIN lane re-sorts by creation date", () => {
     );
   });
 });
+
+// The 32-cap still cut the genuinely old PSA 5: a popular card's BIN lane
+// carries ~120 live copies, so a copy first listed ~Nov 25 ranks around
+// #100 by creation date. The BIN cap is now 120; the auctions lane stays
+// at 32 and keeps eBay's endingSoonest order.
+describe("BIN lane cap is 120, auctions stay at 32", () => {
+  const realFetch = globalThis.fetch;
+
+  const FILLER_TITLE = "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 9";
+  const OLD_PSA5_TITLE = "2006 Pokemon Rayquaza ex Black Star Promo 039 PSA 5";
+
+  function row(title: string, price: number, created: string, id: string): Record<string, unknown> {
+    return {
+      itemId: id,
+      title,
+      itemWebUrl: "https://www.ebay.com/itm/123456789012",
+      price: { value: String(price), currency: "USD" },
+      condition: "Used",
+      thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+      image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+      itemCreationDate: created,
+      itemEndDate: "2026-12-06T18:15:00.000Z",
+    };
+  }
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      const isAuction = url.includes("buyingOptions%3A%7BAUCTION%7D") || url.includes("buyingOptions:{AUCTION}");
+      if (isAuction) {
+        // 40 auctions in payload order: the lane keeps eBay's order and
+        // caps at 32.
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            itemSummaries: Array.from({ length: 40 }, (_, i) =>
+              row(FILLER_TITLE, 5000 + i, "2026-12-01T00:00:00.000Z", `a${i}`),
+            ),
+          }),
+        };
+      }
+      // 119 fillers newer than the old PSA 5 (Nov 25), the PSA 5 itself
+      // at rank 120, and 11 older fillers that must be cut by the cap.
+      const base = Date.parse("2026-12-21T12:00:00.000Z");
+      const newer = Array.from({ length: 119 }, (_, i) =>
+        row(FILLER_TITLE, 5000 + i, new Date(base - i * 5 * 60 * 60 * 1000).toISOString(), `n${i}`),
+      );
+      const older = Array.from({ length: 11 }, (_, i) =>
+        row(FILLER_TITLE, 5000 + i, `2026-11-${String(24 - i).padStart(2, "0")}T00:00:00.000Z`, `o${i}`),
+      );
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          itemSummaries: [...newer, row(OLD_PSA5_TITLE, 2920.95, "2026-11-25T00:00:00.000Z", "old5"), ...older],
+        }),
+      };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  });
+
+  it("renders the old PSA 5 at rank 120 in the BIN lane and keeps auctions at 32", async () => {
+    const catalog = getCatalog();
+    const ray = toPublic(catalog, catalog.cards.find((card) => card.id === "np-39")!);
+    const out = await marketFor([{ card: ray, printing: "holo", grade: null }]);
+    const result = out.results[0]!;
+    assert.equal(result.buyNow.status, "live");
+    assert.equal(result.buyNow.listings.length, 120);
+    const ids = result.buyNow.listings.map((listing) => listing.itemId);
+    assert.equal(ids[0], "n0");
+    assert.equal(ids[119], "old5");
+    assert.ok(!ids.some((id) => /^o\d+$/.test(id ?? "")), "fillers older than the cap must be cut");
+    // Auctions keep eBay's order and the 32-cap.
+    assert.equal(result.auctions.listings.length, 32);
+    assert.deepEqual(
+      result.auctions.listings.map((listing) => listing.itemId),
+      Array.from({ length: 32 }, (_, i) => `a${i}`),
+    );
+  });
+});

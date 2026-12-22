@@ -33,10 +33,19 @@ export function ebayApi(): string {
 }
 
 const SHOWN = 32;
-// 24 cut off the ~29-listing Karen's Umbreon All lane: the genuinely old
-// PSA 5 copy (first listed ~Nov 25) sat at #27 and never rendered. 32
-// keeps it visible with a little headroom without lengthening every lane
-// much; the lanes render as a vertical list, so more rows only extend it.
+
+// The BIN lane needs a much bigger cap than auctions. A popular card like
+// Karen's Umbreon carries ~120 live Buy It Now copies (eBay's own search
+// for the same keywords returns 166 results in the trading-card category,
+// almost all Buy It Now), and the lane is newest-first by creation date,
+// so a copy first listed ~Nov 25 ranks around #100. 32 cut it even though
+// it is still live on eBay (PSA 5, $2,920.95, item 920184465626, verified
+// live Dec 22, 1:50pm) — the lane showed 32 Buy It Now rows, the oldest
+// ~8 days old. 120 covers the whole live population with headroom; the
+// Browse API returns at most 200 rows, so the cap can never outrun the
+// payload. Auctions stay at 32: only a handful are ever live, and that
+// lane promises ending-soonest, not completeness.
+const BIN_SHOWN = 120;
 
 function lane(card: PublicCard, kind: "auction" | "bin", status: ListingLane["status"], listings: Listing[], notice: string | null, scope: ListingScope = {}): ListingLane {
   const printing = scope.printing;
@@ -257,7 +266,7 @@ async function search(card: PublicCard, kind: "auction" | "bin", scope: ListingS
     if (!response.ok) {
       return lane(card, kind, "error", [], "eBay didn’t return listings.", scope);
     }
-    const listings = listingsFrom(await response.json(), card, scope, SHOWN, kind === "bin");
+    const listings = listingsFrom(await response.json(), card, scope, kind === "bin" ? BIN_SHOWN : SHOWN, kind === "bin");
     const notice = listings.length || !ebaySandbox() ? null : "Sandbox key connected. eBay’s test site has no live Pokémon listings.";
     const result = lane(card, kind, listings.length ? "live" : "empty", listings, notice, scope);
     cache.set(key, { at: Date.now(), lane: result });
