@@ -6,6 +6,7 @@ import {
   parseBotSort,
   parseGradeAsk,
   publicCardForSummary,
+  resolveCardQuery,
   runAsk,
   runAskForCard,
   runCardDetail,
@@ -22,14 +23,22 @@ import {
 import {
   ASK_FAILED,
   buildAskBody,
+  buildAskEmbed,
   buildCardEmbed,
+  buildFavoriteButton,
+  buildFavoritesEmbed,
+  buildHelpBody,
   buildLastsoldEmbeds,
   buildListingsEmbeds,
   buildNoMatchBody,
   buildPopcountEmbeds,
   buildPriceEmbed,
   decodeDisambiguationId,
+  decodeFavoriteButtonId,
+  decodeWatchDisambiguationId,
   editOriginalBestEffort,
+  favoriteButtonIsYours,
+  interactionUserId,
   parseInteractionOptions,
   runWithDeadline,
   sendFollowupBestEffort,
@@ -38,6 +47,30 @@ import {
 import { parsePopGrader, runPopcountForCard, runPopcountLookup, type PopGrader } from "@/lib/popcount";
 import type { GradeAsk } from "@/lib/listing-match";
 import { appOrigin } from "@/lib/session";
+import { getCatalog } from "@/lib/catalog";
+import { cardHref } from "@/lib/printing";
+import { discordLimited } from "@/lib/discord-rate-limit";
+import {
+  alertsStatusLine,
+  applyAlertsSetting,
+  defaultAlertStore,
+  defaultWatchStore,
+  detectFavoriteIntent,
+  favoriteCard,
+  favoriteConfirmation,
+  favoriteEntryLabel,
+  favoriteLabel,
+  gradeFromQuery,
+  listFavorites,
+  parseAlertsSetting,
+  parseMaxPrice,
+  removeConfirmation,
+  removeFavorite,
+  watchCard,
+  watchConfirmation,
+  type WatchAction,
+} from "@/lib/discord-watch";
+import { getAlertSettings } from "@/lib/favorites-store";
 
 /**
  * Discord interactions endpoint (slice 2: /listings + /card, hardened
@@ -127,6 +160,23 @@ function afterComponent(run: (send: Deliver) => Promise<void>, appId: string, to
   );
 }
 
+/**
+ * Same, for button clicks whose reply is a new message instead of an
+ * edit: the Favorite button confirms in a follow-up so the /card or
+ * /ask embed it sits on stays put.
+ */
+function afterComponentFollowup(run: (send: Deliver) => Promise<void>, appId: string, token: string, failedContent: string): void {
+  after(() =>
+    runWithDeadline(
+      run,
+      (body) => sendFollowupBestEffort(appId, token, body),
+      { content: DEFERRED_TIMEOUT },
+      { content: failedContent },
+      DEFERRED_TIMEOUT_MS,
+    ),
+  );
+}
+
 function parseGradeOption(value: string | undefined): { grade: GradeAsk | "raw" | null; error: string | null } {
   if (value === undefined) return { grade: null, error: null };
   const grade = parseGradeAsk(value);
@@ -149,16 +199,27 @@ function parseSortOption(value: string | undefined): { sort: BotSort; error: str
 
 async function handleCommand(interaction: DiscordInteraction, origin: string, appId: string, token: string): Promise<Response> {
   const name = interaction.data?.name ?? "";
+  // Slice 5 commands are per-user rate-limited (discord-rate-limit):
+  // a busy channel's users each get their own budget, and a limited
+  // user costs no lookup or store write. Older commands keep their
+  // existing behavior.
+  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help") {
+    const callerId = interactionUserId(interaction);
+    if (callerId && discordLimited(callerId, name)) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
+    }
+  }
   if (name === "card") {
     const { card } = parseInteractionOptions(interaction.data);
     if (!card.trim()) {
       return Response.json({ type: 4, data: { content: "Tell me which card — /card needs a card name." } });
     }
+    const callerId = interactionUserId(interaction);
     const run = async (send: Deliver) => {
       try {
         const result = await runCardDetail(card);
         const body = result.ok
-          ? { embeds: [buildCardEmbed(result, origin)] }
+          ? { embeds: [buildCardEmbed(result, origin)], components: buildFavoriteButton(result.card, result.finish, callerId) }
           : buildNoMatchBody(card, result, "card", null, "newest", result.finish, origin);
         await send(body);
       } catch (error) {
@@ -172,7 +233,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
       try {
         const result = await runCardDetail(card);
         const data = result.ok
-          ? { embeds: [buildCardEmbed(result, origin)] }
+          ? { embeds: [buildCardEmbed(result, origin)], components: buildFavoriteButton(result.card, result.finish, callerId) }
           : buildNoMatchBody(card, result, "card", null, "newest", result.finish, origin);
         return Response.json({ type: 4, data });
       } catch (error) {
@@ -228,10 +289,11 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     if (!question.trim()) {
       return Response.json({ type: 4, data: { content: "Ask me about a card — /ask needs a question with a card in it." } });
     }
+    const callerId = interactionUserId(interaction);
     const run = async (send: Deliver) => {
       try {
-        const result = await runAsk(question);
-        await send(buildAskBody(result, origin, question));
+        const result = await runAsk(question, { userId: callerId });
+        await send(buildAskBody(result, origin, question, callerId));
       } catch (error) {
         const content = error instanceof RangeError ? "Keep it to one question — /ask takes a single question." : ASK_FAILED;
         await send({ content });
@@ -241,8 +303,8 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     // answer inline and accept the wait instead of answering nothing.
     if (!token) {
       try {
-        const result = await runAsk(question);
-        return Response.json({ type: 4, data: buildAskBody(result, origin, question) });
+        const result = await runAsk(question, { userId: callerId });
+        return Response.json({ type: 4, data: buildAskBody(result, origin, question, callerId) });
       } catch (error) {
         const content = error instanceof RangeError ? "Keep it to one question — /ask takes a single question." : ASK_FAILED;
         return Response.json({ type: 4, data: { content } });
@@ -372,10 +434,276 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     afterCommand(run, appId, token);
     return Response.json({ type: 5 });
   }
+  if (name === "watch" || name === "favorite" || name === "unwatch" || name === "unfavorite") {
+    return handleWatchFamily(name, interaction, origin, appId, token);
+  }
+  if (name === "favorites") {
+    const callerId = interactionUserId(interaction);
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+    }
+    const work = async (): Promise<Record<string, unknown>> => {
+      const entries = await listFavorites(defaultWatchStore, callerId);
+      const catalog = getCatalog();
+      const rows = entries.map((entry) => {
+        const card = catalog.cards.find((candidate) => candidate.id === entry.cardId);
+        return {
+          label: favoriteEntryLabel(entry, card?.name ?? null),
+          url: card ? `${origin}${cardHref(card.id)}` : `${origin}/favorites`,
+        };
+      });
+      return { embeds: [buildFavoritesEmbed(rows, origin)] };
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED });
+      }
+    };
+    // Without an interaction token there is no follow-up to send, so
+    // answer inline and accept the wait instead of answering nothing.
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: await work() });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5 });
+  }
+  if (name === "alerts") {
+    const callerId = interactionUserId(interaction);
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+    }
+    const options = parseInteractionOptions(interaction.data);
+    const setting = parseAlertsSetting(options.setting);
+    if (options.setting !== undefined && !setting) {
+      return Response.json({ type: 4, data: { content: "Setting is off, on, email, discord, or both." } });
+    }
+    // The reply may show the caller's own email, so it is ephemeral:
+    // the deferred response carries flags 64 and the follow-up stays
+    // ephemeral with it. Nothing about alerts ever shows in-channel.
+    const work = async (): Promise<Record<string, unknown>> => {
+      if (!setting) {
+        const settings = await getAlertSettings(callerId);
+        return { content: alertsStatusLine(settings) };
+      }
+      const applied = await applyAlertsSetting(defaultAlertStore, callerId, setting);
+      if (!applied.ok) return { content: applied.error };
+      const note = applied.note ? `\n${applied.note}` : "";
+      return { content: `${alertsStatusLine(applied.settings)}${note}` };
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED });
+      }
+    };
+    // Without an interaction token there is no follow-up to send, so
+    // answer inline (still ephemeral) and accept the wait instead of
+    // answering nothing.
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: { ...(await work()), flags: 64 } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5, data: { flags: 64 } });
+  }
+  if (name === "help") {
+    // Static — no lookup, no store, no defer. The rate limit above is
+    // the only guard, so a help spam costs nothing.
+    return Response.json({ type: 4, data: buildHelpBody() });
+  }
   return Response.json({ type: 4, data: { content: "I don't know that command yet." } });
 }
 
+/**
+ * The four watch-family commands share one handler: resolve the card
+ * (grade from the option, or from the card text when only it names
+ * one), then favorite/unfavorite it. An ambiguous card gets the same
+ * disambiguation buttons the other commands show — the button
+ * completes the same watch/favorite instead of showing the card.
+ * Only the caller's own wishlist is ever read or written.
+ */
+async function handleWatchFamily(
+  action: WatchAction,
+  interaction: DiscordInteraction,
+  origin: string,
+  appId: string,
+  token: string,
+): Promise<Response> {
+  const options = parseInteractionOptions(interaction.data);
+  const callerId = interactionUserId(interaction);
+  if (!callerId) {
+    return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+  }
+  if (!options.card.trim()) {
+    return Response.json({ type: 4, data: { content: `Tell me which card — /${action} needs a card name.` } });
+  }
+  const parsedGrade = parseGradeOption(options.grade);
+  if (parsedGrade.error) return Response.json({ type: 4, data: { content: parsedGrade.error } });
+  const grade = gradeFromQuery(options.card, parsedGrade.grade);
+  let maxPriceCents: number | null = null;
+  if (action === "watch") {
+    const parsedMax = parseMaxPrice(options.maxPrice);
+    if (parsedMax.error) return Response.json({ type: 4, data: { content: parsedMax.error } });
+    maxPriceCents = parsedMax.cents;
+  }
+  const work = async (): Promise<Record<string, unknown>> => {
+    const resolved = resolveCardQuery(options.card);
+    if (!resolved.card) {
+      return buildNoMatchBody(
+        options.card,
+        {
+          ok: false as const,
+          reason: resolved.status === "ambiguous" ? ("ambiguous" as const) : ("unmatched" as const),
+          alternatives: resolved.alternatives.map(cardSummary),
+          finish: resolved.finish,
+        },
+        action,
+        grade,
+        "newest",
+        resolved.finish,
+        origin,
+        "",
+        null,
+        maxPriceCents,
+      );
+    }
+    const card = cardSummary(resolved.card);
+    if (action === "watch") {
+      const watched = await watchCard(defaultWatchStore, defaultAlertStore, callerId, card, grade, maxPriceCents);
+      return { content: watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn) };
+    }
+    if (action === "favorite") {
+      const favorited = await favoriteCard(defaultWatchStore, callerId, card, grade);
+      return { content: favoriteConfirmation(favorited.label, card.name, favorited.already) };
+    }
+    const removed = await removeFavorite(defaultWatchStore, callerId, card.id, grade);
+    return { content: removeConfirmation(favoriteLabel(card.name, grade, null), card.name, removed, action) };
+  };
+  const run = async (send: Deliver) => {
+    try {
+      await send(await work());
+    } catch {
+      await send({ content: LOOKUP_FAILED });
+    }
+  };
+  // Without an interaction token there is no follow-up to send, so
+  // answer inline and accept the wait instead of answering nothing.
+  if (!token) {
+    try {
+      return Response.json({ type: 4, data: await work() });
+    } catch {
+      return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+    }
+  }
+  afterCommand(run, appId, token);
+  return Response.json({ type: 5 });
+}
+
 async function handleComponent(interaction: DiscordInteraction, origin: string, appId: string, token: string): Promise<Response> {
+  const customId = interaction.data?.custom_id ?? "";
+  const callerId = interactionUserId(interaction);
+  // The Favorite button on /card and /ask replies (slice 5): it only
+  // ever writes the original caller's wishlist. Anyone else pressing
+  // it gets the not-yours reply and no write happens. The reply is a
+  // follow-up, not an edit, so the card embed it sits on stays put.
+  const favoriteButton = decodeFavoriteButtonId(customId);
+  if (favoriteButton) {
+    if (!favoriteButtonIsYours(favoriteButton, callerId)) {
+      return Response.json({ type: 4, data: { content: "That button is for the person who ran the command — run /card yourself to favorite it.", flags: 64 } });
+    }
+    if (callerId && discordLimited(callerId, "favorite")) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one.", flags: 64 } });
+    }
+    const pub = publicCardForSummary(favoriteButton.cardId);
+    if (!pub) {
+      return Response.json({ type: 4, data: { content: "That card is gone from the catalog — run the command again." } });
+    }
+    const run = async (send: Deliver) => {
+      try {
+        const favorited = await favoriteCard(defaultWatchStore, callerId as string, cardSummary(pub), null);
+        await send({ content: favoriteConfirmation(favorited.label, pub.name, favorited.already) });
+      } catch {
+        await send({ content: LOOKUP_FAILED });
+      }
+    };
+    if (!token) {
+      try {
+        const favorited = await favoriteCard(defaultWatchStore, callerId as string, cardSummary(pub), null);
+        return Response.json({ type: 4, data: { content: favoriteConfirmation(favorited.label, pub.name, favorited.already) } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterComponentFollowup(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
+  // A watch-family disambiguation button (slice 5): picking a card
+  // completes the same /watch, /favorite, /unwatch, or /unfavorite
+  // instead of showing the card. The presser must be the caller —
+  // the button only ever writes the caller's own wishlist.
+  const watchButton = decodeWatchDisambiguationId(customId);
+  if (watchButton) {
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+    }
+    if (discordLimited(callerId, watchButton.action)) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
+    }
+    const pub = publicCardForSummary(watchButton.cardId);
+    if (!pub) {
+      return Response.json({ type: 4, data: { content: "That card is gone from the catalog — run the command again." } });
+    }
+    const run = async (send: Deliver) => {
+      try {
+        const card = cardSummary(pub);
+        let content: string;
+        if (watchButton.action === "watch") {
+          const watched = await watchCard(defaultWatchStore, defaultAlertStore, callerId, card, watchButton.grade, watchButton.maxPriceCents);
+          content = watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn);
+        } else if (watchButton.action === "favorite") {
+          const favorited = await favoriteCard(defaultWatchStore, callerId, card, watchButton.grade);
+          content = favoriteConfirmation(favorited.label, card.name, favorited.already);
+        } else {
+          const removed = await removeFavorite(defaultWatchStore, callerId, card.id, watchButton.grade);
+          content = removeConfirmation(favoriteLabel(card.name, watchButton.grade, null), card.name, removed, watchButton.action);
+        }
+        await send({ content, components: [] });
+      } catch {
+        await send({ content: LOOKUP_FAILED, components: [] });
+      }
+    };
+    if (!token) {
+      try {
+        const card = cardSummary(pub);
+        let content: string;
+        if (watchButton.action === "watch") {
+          const watched = await watchCard(defaultWatchStore, defaultAlertStore, callerId, card, watchButton.grade, watchButton.maxPriceCents);
+          content = watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn);
+        } else if (watchButton.action === "favorite") {
+          const favorited = await favoriteCard(defaultWatchStore, callerId, card, watchButton.grade);
+          content = favoriteConfirmation(favorited.label, card.name, favorited.already);
+        } else {
+          const removed = await removeFavorite(defaultWatchStore, callerId, card.id, watchButton.grade);
+          content = removeConfirmation(favoriteLabel(card.name, watchButton.grade, null), card.name, removed, watchButton.action);
+        }
+        return Response.json({ type: 4, data: { content } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterComponent(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
   const decoded = decodeDisambiguationId(interaction.data?.custom_id ?? "");
   if (!decoded) {
     return Response.json({ type: 4, data: { content: "That button has expired — run the command again." } });
@@ -388,10 +716,11 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     // A button click updates the "which one?" message — but the full
     // card detail (prints, market, solds) can exceed Discord's
     // 3-second window, so defer first and edit the original in after().
+    // The Favorite button rides along, bound to the presser.
     const run = async (send: Deliver) => {
       try {
         const detail = await runCardDetailForCard(pub, decoded.finish);
-        await send({ embeds: [buildCardEmbed(detail, origin)], components: [] });
+        await send({ embeds: [buildCardEmbed(detail, origin)], components: buildFavoriteButton(detail.card, detail.finish, callerId) });
       } catch {
         await send({ content: LOOKUP_FAILED, components: [] });
       }
@@ -399,7 +728,7 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     if (!token) {
       try {
         const detail = await runCardDetailForCard(pub, decoded.finish);
-        return Response.json({ type: 4, data: { embeds: [buildCardEmbed(detail, origin)] } });
+        return Response.json({ type: 4, data: { embeds: [buildCardEmbed(detail, origin)], components: buildFavoriteButton(detail.card, detail.finish, callerId) } });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
       }
@@ -411,19 +740,52 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
     // The button carries the original question, so picking a card
     // completes the same ask — defer first, the Gemini call can exceed
     // Discord's 3-second window, and edit the original in after().
+    // The Favorite button rides along, bound to the presser. When the
+    // question was a favorite intent, picking the card completes the
+    // favorite deterministically — the question never reaches Gemini.
     const question = decoded.question ?? "";
+    const askIntent = detectFavoriteIntent(question);
     const run = async (send: Deliver) => {
       try {
+        if (askIntent && callerId) {
+          const grade = gradeFromQuery(askIntent.cardQuery, null);
+          const card = cardSummary(pub);
+          const detail = await runCardDetailForCard(pub, decoded.finish);
+          let answer: string;
+          if (askIntent.action === "watch") {
+            const watched = await watchCard(defaultWatchStore, defaultAlertStore, callerId, card, grade, null);
+            answer = watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn);
+          } else {
+            const favorited = await favoriteCard(defaultWatchStore, callerId, card, grade);
+            answer = favoriteConfirmation(favorited.label, card.name, favorited.already);
+          }
+          await send({ embeds: [buildAskEmbed({ ok: true, question, card, detail, answer, favoriteAction: askIntent.action }, origin)] });
+          return;
+        }
         const result = await runAskForCard(pub, decoded.finish, question);
-        await send({ ...buildAskBody(result, origin, question), components: [] });
+        await send(buildAskBody(result, origin, question, callerId));
       } catch {
         await send({ content: ASK_FAILED, components: [] });
       }
     };
     if (!token) {
       try {
+        if (askIntent && callerId) {
+          const grade = gradeFromQuery(askIntent.cardQuery, null);
+          const card = cardSummary(pub);
+          const detail = await runCardDetailForCard(pub, decoded.finish);
+          let answer: string;
+          if (askIntent.action === "watch") {
+            const watched = await watchCard(defaultWatchStore, defaultAlertStore, callerId, card, grade, null);
+            answer = watchConfirmation(watched.label, card.name, watched.already, watched.alertsOn);
+          } else {
+            const favorited = await favoriteCard(defaultWatchStore, callerId, card, grade);
+            answer = favoriteConfirmation(favorited.label, card.name, favorited.already);
+          }
+          return Response.json({ type: 4, data: { embeds: [buildAskEmbed({ ok: true, question, card, detail, answer, favoriteAction: askIntent.action }, origin)] } });
+        }
         const result = await runAskForCard(pub, decoded.finish, question);
-        return Response.json({ type: 4, data: buildAskBody(result, origin, question) });
+        return Response.json({ type: 4, data: buildAskBody(result, origin, question, callerId) });
       } catch {
         return Response.json({ type: 4, data: { content: ASK_FAILED } });
       }

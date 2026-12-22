@@ -17,6 +17,10 @@ export type CollectionEntry = {
   addedAt: number;
   /** The slab's cert number, for graded entries. Never blocks the add. */
   certNumber?: string | null;
+  /** Max price in cents for a watch/favorite, set from Discord (/watch
+   * <card> <max-price>). Null means no cap — the alerts cron only fires
+   * for listings at or under this price when it is set. */
+  maxPriceCents?: number | null;
   /** Official slab photos resolved from the cert (PSA API; see slab.ts),
    *  cached here so the lookup runs once per cert, not on every load. */
   slabPhotos?: string[];

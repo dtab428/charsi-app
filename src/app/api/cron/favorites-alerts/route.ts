@@ -188,7 +188,10 @@ export async function GET(request: Request) {
         // channel is skipped without recording, so the next run retries
         // them. One summary per user per run, whichever channel sends it.
         const preference = channels.get(user.userId) ?? { channel: "email" as const, dmFailures: 0 };
-        const wantEmail = channelSendsEmail(preference.channel) && emailConfigured();
+        // A Discord-only user has no email on file (migration 014) —
+        // email delivery needs an address, so it is not a working
+        // channel for them; the DM branch below still reaches them.
+        const wantEmail = channelSendsEmail(preference.channel) && emailConfigured() && user.email != null;
         const wantDm =
           channelSendsDiscord(preference.channel) && discordConfigured() && preference.dmFailures < DISCORD_DM_MAX_FAILURES;
         if (!wantEmail && !wantDm) {
@@ -207,7 +210,7 @@ export async function GET(request: Request) {
             await recordDiscordDmFailure(user.userId);
           }
         }
-        if (wantEmail) {
+        if (wantEmail && user.email) {
           // The cron caller only knows the Discord id, not the user's name,
           // so the greeting falls back to "Hi there".
           const email = buildAlertEmail("", listings);

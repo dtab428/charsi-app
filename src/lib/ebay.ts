@@ -302,11 +302,16 @@ export type EbayNewSearch = { ok: boolean; listings: Listing[] };
  * call fails, so the caller leaves the favorite unchecked for the next
  * run instead of recording a check that never happened.
  */
-export async function searchEbayNew(card: PublicCard, printing: string | null, since: Date): Promise<EbayNewSearch> {
+export async function searchEbayNew(
+  card: PublicCard,
+  printing: string | null,
+  since: Date,
+  grade: GradeAsk | "raw" | null = null,
+): Promise<EbayNewSearch> {
   if (!ebayConfigured()) return { ok: false, listings: [] };
   const access = await appToken();
   if (!access) return { ok: false, listings: [] };
-  const scope: ListingScope = { printing };
+  const scope: ListingScope = { printing, grade };
   const url = new URL(`${ebayApi()}/buy/browse/v1/item_summary/search`);
   url.searchParams.set("q", searchQuery(card, scope));
   url.searchParams.set("category_ids", "183454");

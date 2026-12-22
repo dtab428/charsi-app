@@ -10,6 +10,9 @@ import {
   buildCardEmbed,
   buildDisambiguationEmbeds,
   buildDisambiguationLabel,
+  buildFavoriteButton,
+  buildFavoritesEmbed,
+  buildHelpBody,
   buildLastsoldEmbeds,
   buildListingsEmbeds,
   buildNoMatchBody,
@@ -17,13 +20,18 @@ import {
   buildPriceEmbed,
   buildPsaAskBody,
   decodeDisambiguationId,
+  decodeFavoriteButtonId,
+  decodeWatchDisambiguationId,
   describeListingTiming,
   editOriginalBestEffort,
   encodeAskDisambiguationId,
   encodeDisambiguationId,
+  encodeFavoriteButtonId,
   encodeLastsoldDisambiguationId,
   encodePopcountDisambiguationId,
   encodePriceDisambiguationId,
+  encodeWatchDisambiguationId,
+  favoriteButtonIsYours,
   parseInteractionOptions,
   runWithDeadline,
   sendFollowupBestEffort,
@@ -70,8 +78,18 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price", "popcount"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites"],
     );
+    const watch = SLASH_COMMANDS.find((command) => command.name === "watch");
+    assert.equal(watch?.options.find((option) => option.name === "card")?.required, true);
+    assert.equal(watch?.options.find((option) => option.name === "max-price")?.required, false);
+    const alerts = SLASH_COMMANDS.find((command) => command.name === "alerts");
+    assert.deepEqual(
+      alerts?.options.find((option) => option.name === "setting")?.choices?.map((choice) => choice.value),
+      ["off", "on", "email", "discord", "both"],
+    );
+    assert.equal(SLASH_COMMANDS.find((command) => command.name === "help")?.options.length, 0);
+    assert.equal(SLASH_COMMANDS.find((command) => command.name === "favorites")?.options.length, 0);
     const lastsold = SLASH_COMMANDS[3];
     assert.equal(lastsold?.options.find((option) => option.name === "card")?.required, true);
     assert.deepEqual(
@@ -102,7 +120,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined },
     );
   });
 
@@ -113,6 +131,8 @@ describe("parseInteractionOptions", () => {
       sort: undefined,
       question: "what's it worth?",
       grader: undefined,
+      setting: undefined,
+      maxPrice: undefined,
     });
   });
 
@@ -125,12 +145,25 @@ describe("parseInteractionOptions", () => {
           { name: "grader", value: "BGS" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS" },
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined },
     );
   });
 
+  it("pulls the alerts setting and watch max price out of the option list", () => {
+    assert.deepEqual(
+      parseInteractionOptions({
+        options: [
+          { name: "card", value: "Karen's Umbreon" },
+          { name: "max-price", value: "$1,200" },
+        ],
+      }),
+      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200" },
+    );
+    assert.equal(parseInteractionOptions({ options: [{ name: "setting", value: "discord" }] }).setting, "discord");
+  });
+
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined });
   });
 });
 
@@ -922,5 +955,93 @@ describe("runWithDeadline", () => {
       { content: "failed" },
       100,
     );
+  });
+});
+
+describe("buildHelpBody (slice 5)", () => {
+  it("lists every live command by name", () => {
+    const body = buildHelpBody();
+    for (const command of SLASH_COMMANDS) {
+      assert.match(body.content, new RegExp(`/${command.name} —`));
+    }
+    assert.match(body.content, /wishlist/);
+  });
+});
+
+describe("Favorite button ids (slice 5)", () => {
+  it("round-trips card, finish, and caller, and rejects other users", () => {
+    const id = encodeFavoriteButtonId("ja-VS1-091", "reverse", "123456789012345678");
+    assert.deepEqual(decodeFavoriteButtonId(id), { cardId: "ja-VS1-091", finish: "reverse", callerId: "123456789012345678" });
+    const decoded = decodeFavoriteButtonId(id);
+    assert.ok(decoded);
+    assert.equal(favoriteButtonIsYours(decoded, "123456789012345678"), true);
+    assert.equal(favoriteButtonIsYours(decoded, "999999999999999999"), false);
+    assert.equal(favoriteButtonIsYours(decoded, null), false);
+    assert.equal(decodeFavoriteButtonId("f:ja-VS1-091:-:not-a-snowflake"), null);
+    assert.equal(decodeFavoriteButtonId("garbage"), null);
+  });
+
+  it("builds a bound button, and none without a caller", () => {
+    const components = buildFavoriteButton(summary(), "reverse", "123456789012345678");
+    assert.equal(components?.[0]?.components[0]?.custom_id, "f:ja-VS1-091:r:123456789012345678");
+    assert.equal(buildFavoriteButton(summary(), null, null), undefined);
+  });
+});
+
+describe("watch-family disambiguation ids (slice 5)", () => {
+  it("round-trips all four actions with grade, max price, and finish", () => {
+    for (const action of ["watch", "favorite", "unwatch", "unfavorite"] as const) {
+      const id = encodeWatchDisambiguationId(action, "ja-VS1-091", { company: "PSA", grade: "8" }, 120000, "reverse");
+      assert.deepEqual(decodeWatchDisambiguationId(id), {
+        action,
+        cardId: "ja-VS1-091",
+        grade: { company: "PSA", grade: "8" },
+        maxPriceCents: 120000,
+        finish: "reverse",
+      });
+    }
+    const bare = encodeWatchDisambiguationId("favorite", "ja-VS1-091", null, null, null);
+    assert.deepEqual(decodeWatchDisambiguationId(bare), {
+      action: "favorite",
+      cardId: "ja-VS1-091",
+      grade: null,
+      maxPriceCents: null,
+      finish: null,
+    });
+    assert.equal(decodeWatchDisambiguationId("w:z:ja-VS1-091:-:-:-"), null);
+    assert.equal(decodeWatchDisambiguationId("garbage"), null);
+  });
+
+  it("buildNoMatchBody for /watch carries watch buttons, not card buttons", () => {
+    const body = buildNoMatchBody(
+      "Umbreon",
+      { ok: false, reason: "ambiguous", alternatives: [summary()], finish: null },
+      "watch",
+      { company: "PSA", grade: "8" },
+      "newest",
+      null,
+      "",
+      "",
+      null,
+      120000,
+    );
+    const customId = body.components?.[0]?.components[0]?.custom_id ?? "";
+    assert.ok(customId.startsWith("w:w:ja-VS1-091:PSA8:120000:"));
+  });
+});
+
+describe("buildFavoritesEmbed (slice 5)", () => {
+  it("shows the empty state and the list with a count", () => {
+    const empty = buildFavoritesEmbed([], "https://charsi-app.vercel.app");
+    assert.match(empty.description ?? "", /Nothing on your wishlist yet/);
+    const full = buildFavoritesEmbed(
+      [
+        { label: "Karen's Umbreon · PSA 8", url: "https://charsi-app.vercel.app/card/ja-VS1-091" },
+        { label: "Rayquaza ex", url: "https://charsi-app.vercel.app/card/np-39" },
+      ],
+      "https://charsi-app.vercel.app",
+    );
+    assert.equal(full.title, "Your wishlist (2)");
+    assert.match(full.description ?? "", /Karen's Umbreon · PSA 8/);
   });
 });

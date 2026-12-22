@@ -87,14 +87,17 @@ export function selectEbayChecks(candidates: EbayFavoriteCheck[], maxTotal: numb
 /**
  * Pure: keep only candidates that count as new for this user — a real
  * eBay item id, created inside `since`, not already emailed to this
- * user, and not already seen once in this run (two favorites of one
- * user can match the same listing).
+ * user, not already seen once in this run (two favorites of one user
+ * can match the same listing), and at or under the favorite's max
+ * price when it has one (slice 5). A grade-scoped favorite's rows
+ * were already filtered by grade in the search itself.
  */
 export function filterNewEbayListings(candidates: EbayCandidate[], sentIds: Set<string>, since: Date): EbayCandidate[] {
   const seen = new Set<string>();
-  return candidates.filter(({ listing }) => {
+  return candidates.filter(({ favorite, listing }) => {
     if (!listing.itemId || seen.has(listing.itemId) || sentIds.has(listing.itemId)) return false;
     if (!isFreshEbayListing(listing, since)) return false;
+    if (favorite.maxPriceCents != null && (listing.price == null || Math.round(listing.price * 100) > favorite.maxPriceCents)) return false;
     seen.add(listing.itemId);
     return true;
   });
@@ -160,7 +163,9 @@ export async function recordSentEbayAlerts(userId: string, rows: EbaySentRow[]):
  * alert-email lines. One Browse call per favorite; a favorite whose
  * search fails is left unchecked for the next run, and a favorite with
  * no catalog card is skipped. A failed search never throws — the caller
- * still sends whatever the Charsi pass found.
+ * still sends whatever the Charsi pass found. A grade-scoped favorite
+ * (slice 5) searches with its grade, so its rows are already filtered;
+ * a max-price favorite drops rows over its cap in filterNewEbayListings.
  */
 export async function findNewEbayListings(
   userId: string,
@@ -173,7 +178,7 @@ export async function findNewEbayListings(
   for (const favorite of favorites) {
     const raw = catalog.cards.find((card) => card.id === favorite.cardId);
     if (!raw) continue;
-    const result = await searchEbayNew(toPublic(catalog, raw), favorite.printSlug || null, since);
+    const result = await searchEbayNew(toPublic(catalog, raw), favorite.printSlug || null, since, favorite.grade);
     checked += 1;
     if (!result.ok) continue;
     await recordEbayCheck(userId, favorite.cardId, favorite.printSlug);
