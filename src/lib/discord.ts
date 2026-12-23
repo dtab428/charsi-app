@@ -146,6 +146,39 @@ export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], comp
 }
 
 /**
+ * Post embeds as a message in a Discord channel (slice 13: drop
+ * announcements). Same contract as sendDiscordDM — returns
+ * { configured: false } when the bot token is unset and never throws,
+ * so one failed post cannot fail a whole cron run. `components`
+ * (slice 13: the Claim button on a go-live announcement) ride on the
+ * same message when given.
+ */
+export async function sendChannelMessage(channelId: string, embeds: DiscordEmbed[], components?: DiscordComponent[]): Promise<DiscordSendResult> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false };
+  if (!/^[0-9]{5,25}$/.test(channelId)) return { configured: true, ok: false, error: "Not a Discord channel id." };
+  if (embeds.length === 0 && (components ?? []).length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  const headers = { authorization: `Bot ${token}`, "content-type": "application/json" };
+  try {
+    const send = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ embeds, ...(components ? { components } : {}) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!send.ok) {
+      if (send.status === 403) return { configured: true, ok: false, error: "Discord would not let the bot post in that channel (no permission)." };
+      if (send.status === 404) return { configured: true, ok: false, error: "Discord does not know that channel." };
+      if (send.status === 429) return { configured: true, ok: false, error: "Discord is rate-limiting messages right now." };
+      return { configured: true, ok: false, error: "Discord did not accept the message." };
+    }
+    return { configured: true, ok: true };
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+}
+
+/**
  * Pure: verify a Discord interaction request signature (Ed25519 over
  * timestamp + raw body). Discord sends the signature and timestamp as
  * x-signature-ed25519 / x-signature-timestamp headers. Node's crypto

@@ -136,6 +136,12 @@ export async function createOrder(input: {
   stripeCheckoutSessionId: string;
   /** 'unpaid' when the session is created; 'paid' when the webhook creates the order as a fallback. */
   status?: "unpaid" | "paid";
+  /**
+   * The drop claim this order pays for (slice 13, one unit). Stored
+   * best-effort — a pre-021 database swallows the UPDATE and the
+   * webhook still reads the claim from the session metadata.
+   */
+  dropClaimId?: string | null;
 }): Promise<string | null> {
   try {
     const row = await dbOne<{ id: string }>(
@@ -145,13 +151,39 @@ export async function createOrder(input: {
        RETURNING id`,
       [input.listingId, input.buyerId, input.buyerName, input.sellerId, input.finalCents, input.feeCents, input.sellerReceivesCents, input.status ?? "unpaid", input.stripeCheckoutSessionId],
     );
-    if (row) return row.id;
-    // Conflict: the order already exists — return its id.
-    const existing = await getOrderBySessionId(input.stripeCheckoutSessionId);
-    return existing?.id ?? null;
+    let id: string | null = null;
+    if (row) id = row.id;
+    else {
+      // Conflict: the order already exists — return its id.
+      const existing = await getOrderBySessionId(input.stripeCheckoutSessionId);
+      id = existing?.id ?? null;
+    }
+    if (id && input.dropClaimId) {
+      try {
+        await dbQuery(`UPDATE orders SET drop_claim_id = $2 WHERE id = $1`, [id, input.dropClaimId]);
+      } catch {
+        // No drop_claim_id column until migration 021 is applied.
+      }
+    }
+    return id;
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return null;
     throw error;
+  }
+}
+
+/**
+ * The drop claim an order pays for (slice 13), or null when there is
+ * none / migration 021 is not applied. The webhook uses this on the
+ * payment_intent.succeeded path, where the session metadata is not in
+ * hand — checkout.session.completed reads the metadata directly.
+ */
+export async function getOrderDropClaimId(orderId: string): Promise<string | null> {
+  try {
+    const row = await dbOne<{ drop_claim_id: string | null }>(`SELECT drop_claim_id FROM orders WHERE id = $1`, [orderId]);
+    return typeof row?.drop_claim_id === "string" ? row.drop_claim_id : null;
+  } catch {
+    return null;
   }
 }
 

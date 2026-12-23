@@ -7,6 +7,7 @@ import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
+import { dropView, getDropInfo } from "@/lib/drops";
 
 type Params = Promise<{ id: string }>;
 
@@ -37,6 +38,11 @@ export default async function ListingPage({ params }: { params: Params }) {
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   const stripe = stripeStatus();
   const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
+  // Live drop (slice 13): the drop's status + the viewer's own live
+  // claim, best-effort — a pre-021 database reads as "no drop" and
+  // the page renders the ordinary listing.
+  const dropInfo = await getDropInfo(listing.id, user?.id).catch(() => null);
+  const drop = dropInfo ? dropView(dropInfo, listing.status) : null;
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -47,6 +53,7 @@ export default async function ListingPage({ params }: { params: Params }) {
           paymentMode={paymentMode}
           canPayNow={canPayNow}
           orderUnpaid={orderUnpaid}
+          drop={drop}
           verification={
             verification
               ? {

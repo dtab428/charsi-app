@@ -26,6 +26,7 @@ import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
 import type { PriceQuote } from "@/lib/types";
+import type { DropView } from "@/lib/drops";
 
 /**
  * The seller's photos of the actual card: thumbnails with remove, plus
@@ -135,6 +136,7 @@ export function ListingDetail({
   paymentMode = "unconfigured",
   canPayNow = false,
   orderUnpaid = false,
+  drop = null,
 }: {
   listing: PublicListing;
   viewerId: string | null;
@@ -145,6 +147,8 @@ export function ListingDetail({
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
   orderUnpaid?: boolean;
+  /** Live drop state (slice 13) — null when this listing is not a drop. */
+  drop?: DropView | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -170,6 +174,13 @@ export function ListingDetail({
   const [inquirySent, setInquirySent] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  // Slice 13: the drop claim — one unit held for an hour, then paid
+  // for through the same checkout with the claim id. The server's
+  // drop view carries the viewer's live claim when one exists.
+  const [myClaim, setMyClaim] = useState<{ id: string; expiresAt: string } | null>(drop?.myClaim ?? null);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimMessage, setClaimMessage] = useState<string | null>(null);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
@@ -380,6 +391,43 @@ export function ListingDetail({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ listingId: listing.id }),
+    });
+    const payload = (await response.json()) as { error?: string; url?: string };
+    if (!response.ok || !payload.url) {
+      setCheckoutError(payload.error ?? "Checkout couldn’t start.");
+      setCheckoutBusy(false);
+      return;
+    }
+    window.location.href = payload.url;
+  }
+
+  /** Slice 13: claim one unit of this drop — first come first served, one per buyer, held for an hour. */
+  async function claimOne() {
+    setClaimBusy(true);
+    setClaimError(null);
+    setClaimMessage(null);
+    const response = await fetch(`/api/drops/${listing.id}/claim`, { method: "POST" });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; claim?: { id: string; expiresAt: string }; message?: string };
+    setClaimBusy(false);
+    if (!response.ok || !payload.claim) {
+      setClaimError(payload.error ?? "That claim didn’t go through.");
+      return;
+    }
+    setMyClaim(payload.claim);
+    setClaimMessage(payload.message ?? "Claimed — one unit is held for you for an hour.");
+    router.refresh();
+  }
+
+  /** Slice 13: pay for the claimed unit — the same checkout, with the claim id, for exactly one unit. */
+  async function payClaim() {
+    const claim = myClaim ?? drop?.myClaim;
+    if (!claim) return;
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    const response = await fetch("/api/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ listingId: listing.id, dropClaimId: claim.id }),
     });
     const payload = (await response.json()) as { error?: string; url?: string };
     if (!response.ok || !payload.url) {
@@ -695,6 +743,10 @@ export function ListingDetail({
 
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
+  // Slice 13: a drop sells one unit per claim, never through the
+  // normal Buy-everything path or an offer.
+  const isDrop = drop !== null;
+  const activeClaim = myClaim ?? drop?.myClaim ?? null;
   const isImported = listing.source === "reddit" || listing.source === "ebay";
   const sourceName = listing.source === "ebay" ? "eBay" : listing.source === "discord" ? "Discord" : "Reddit";
   // Slice 9: the timestamp-photo badge — a published listing whose draft
@@ -834,6 +886,11 @@ export function ListingDetail({
           <p className="text-sm text-[#b3a694]">
             Sold by {listing.sellerName}
             {listing.quantity > 1 ? ` · ${listing.quantity} copies` : " · 1 copy"}
+            {isDrop && drop ? (
+              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">
+                {drop.status === "live" ? "🔴 LIVE DROP" : drop.status === "sold-out" ? "Drop · sold out" : "Drop"}
+              </span>
+            ) : null}
             {verify?.status === "verified" ? (
               <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">✓ Verified owner</span>
             ) : null}
@@ -851,6 +908,26 @@ export function ListingDetail({
             </div>
           ) : isMine ? (
             <section className="flex flex-col gap-5">
+              {isDrop && drop ? (
+                <div className="rounded-2xl border border-[#d4a574]/50 bg-[#2a2216] p-4">
+                  <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your drop</h3>
+                  {drop.status === "scheduled" && isDraft ? (
+                    <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                      Drop scheduled for {new Date(drop.startsAt).toLocaleString()} — publish this listing with photos before then or it won’t go live.
+                    </p>
+                  ) : drop.status === "scheduled" ? (
+                    <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                      Goes live {new Date(drop.startsAt).toLocaleString()} · {drop.stock} units at {money(listing.priceCents / 100, "USD")} each.
+                    </p>
+                  ) : drop.status === "live" ? (
+                    <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                      Live now · {drop.unitsLeft} of {drop.stock} left · {drop.activeClaims} claimed and unpaid. Sold out closes automatically.
+                    </p>
+                  ) : (
+                    <p className="text-sm leading-relaxed text-[#f3ecdf]">Sold out — all {drop.stock} units claimed.</p>
+                  )}
+                </div>
+              ) : null}
               {isDraft ? (
                 <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                   <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Review this draft</h3>
@@ -1281,31 +1358,73 @@ export function ListingDetail({
                 </>
               ) : (
                 <>
-                  <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{canPayNow ? "Pay for this copy" : "Buy this copy"}</h3>
-                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
-                      {checkoutBusy
-                        ? "Starting checkout…"
-                        : canPayNow
-                          ? "Pay now"
-                          : paymentMode === "live"
-                            ? "Buy"
-                            : "Buy — test checkout"}
-                    </Button>
-                    <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                      {paymentMode === "unconfigured"
-                        ? "Checkout isn’t set up yet."
-                        : canPayNow
-                          ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
-                          : paymentMode === "live"
-                            ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
-                            : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
-                    </p>
-                    {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
-                  </div>
+                  {isDrop && drop ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                      <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Live drop</h3>
+                      {drop.status === "scheduled" ? (
+                        <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                          This drop goes live {new Date(drop.startsAt).toLocaleString()} — {drop.stock} units at {money(listing.priceCents / 100, "USD")}{" "}
+                          each. Claims open when it goes live.
+                        </p>
+                      ) : drop.status === "sold-out" ? (
+                        <p className="text-sm leading-relaxed text-[#f3ecdf]">This drop is sold out.</p>
+                      ) : activeClaim ? (
+                        <>
+                          <p className="mb-2 text-sm leading-relaxed text-[#f3ecdf]">
+                            You claimed one unit — pay before {new Date(activeClaim.expiresAt).toLocaleString()} or the hold releases.
+                          </p>
+                          <Button type="button" disabled={checkoutBusy || paymentMode === "unconfigured"} onClick={() => void payClaim()}>
+                            {checkoutBusy ? "Starting checkout…" : "Pay now"}
+                          </Button>
+                          <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                            {paymentMode === "unconfigured"
+                              ? "Checkout isn’t set up yet."
+                              : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
+                          </p>
+                          {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+                        </>
+                      ) : (
+                        <>
+                          <p className="mb-2 text-sm leading-relaxed text-[#f3ecdf]">
+                            {drop.unitsLeft} of {drop.stock} left — one per buyer, first come first served. Your claim holds a unit for an hour.
+                          </p>
+                          <Button type="button" disabled={claimBusy || drop.unitsLeft <= 0} onClick={() => void claimOne()}>
+                            {claimBusy ? "Claiming…" : "Claim one"}
+                          </Button>
+                          <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">Test mode only: Stripe opens a test Checkout page and no real money moves.</p>
+                          {claimError ? <p className="mt-2 text-sm text-[#e8a0a0]">{claimError}</p> : null}
+                          {claimMessage ? <p className="mt-2 text-sm text-[#f3ecdf]">{claimMessage}</p> : null}
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                      <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{canPayNow ? "Pay for this copy" : "Buy this copy"}</h3>
+                      <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
+                        {checkoutBusy
+                          ? "Starting checkout…"
+                          : canPayNow
+                            ? "Pay now"
+                            : paymentMode === "live"
+                              ? "Buy"
+                              : "Buy — test checkout"}
+                      </Button>
+                      <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                        {paymentMode === "unconfigured"
+                          ? "Checkout isn’t set up yet."
+                          : canPayNow
+                            ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
+                            : paymentMode === "live"
+                              ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                              : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
+                      </p>
+                      {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+                    </div>
+                  )}
 
                   <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                     <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
+                    {isDrop ? <p className="text-sm text-[#b3a694]">Drops sell by claim — offers aren’t taken on a drop.</p> : null}
                     <label className="flex items-center gap-2 text-sm">
                       <span className="text-[#b3a694]">$</span>
                       <input
@@ -1313,7 +1432,7 @@ export function ListingDetail({
                         onChange={(event) => setOfferAmount(event.target.value)}
                         inputMode="decimal"
                         placeholder="10.00"
-                        disabled={!forSale}
+                        disabled={!forSale || isDrop}
                         className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
                       />
                     </label>
@@ -1322,14 +1441,14 @@ export function ListingDetail({
                       onChange={(event) => setOfferMessage(event.target.value)}
                       rows={2}
                       maxLength={1000}
-                      disabled={!forSale}
+                      disabled={!forSale || isDrop}
                       placeholder="A short note for the seller (optional)."
                       className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
                     />
                     {offerError ? <p className="text-sm text-[#e8a0a0]">{offerError}</p> : null}
                     {offerSent ? <p className="text-sm text-[#f3ecdf]">Offer sent. The seller sees it on this listing.</p> : null}
                     <div>
-                      <Button type="submit" disabled={!forSale}>
+                      <Button type="submit" disabled={!forSale || isDrop}>
                         Send offer
                       </Button>
                     </div>

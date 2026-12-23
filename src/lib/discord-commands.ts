@@ -293,8 +293,8 @@ export function soldPrintSlug(prints: Print[], finish: "normal" | "holo" | "reve
   return "normal";
 }
 
-/** The prints the price feed reports for one card. A feed failure degrades to no prints — never fails a /card answer. */
-async function printsForBotCard(card: PublicCard): Promise<Print[]> {
+/** The prints the price feed reports for one card. A feed failure degrades to no prints — never fails a /card answer. Exported for /drop, which needs the same print for the listing it creates. */
+export async function printsForBotCard(card: PublicCard): Promise<Print[]> {
   try {
     const quotes = await quotesFor([card.id]);
     const quote = quotes[card.id];
