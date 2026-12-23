@@ -28,6 +28,7 @@ import { getStripe } from "./stripe";
 import { recordCharsiSale } from "./sale-sync";
 import { payDropClaim, releaseDropClaim } from "./drops";
 import { announceSale, saleCardLabel } from "./sales-announcements";
+import { deliverProductPurchase } from "./product-delivery";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -263,8 +264,17 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
         // seller's collection drops by the listing quantity automatically.
         // Gated on the status transition itself — a redelivered webhook
         // sees 'paid' and skips, so the same sale never decrements twice.
-        if (soldListing) await recordCharsiSale(sellerId, soldListing);
+        // Cards only (slice 14): a non-card sale has no collection entry
+        // to move.
+        if (soldListing && soldListing.productType === "card") await recordCharsiSale(sellerId, soldListing);
       }
+      // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed —
+      // deliverProductPurchase is the ONE place a paid sale's product
+      // delivery is created (a file for a download, a key for a license
+      // key). It no-ops for cards, physical items, and services, and it
+      // never delivers before this paid transition. Drops are cards, so
+      // it no-ops for them too.
+      if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
       // Slice 10: same gate, same reason — the sale is announced only
       // on the first confirmed payment, never on a redelivery. A drop
       // sale announces too: it is a confirmed sale, for one unit.
@@ -315,15 +325,21 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
       // decrements. A drop claim order (slice 13) pays one unit
       // through payDropClaim instead of marking the listing sold.
       const dropClaimId = await getOrderDropClaimId(order.id);
+      const soldListing = await getListing(order.listingId).catch(() => null);
       if (dropClaimId) {
         await payDropClaim(dropClaimId, origin);
-        const soldListing = await getListing(order.listingId).catch(() => null);
         if (soldListing) await recordCharsiSale(order.sellerId, soldListing, { quantity: 1 });
       } else {
         await markListingSold(order.listingId);
-        const soldListing = await getListing(order.listingId).catch(() => null);
-        if (soldListing) await recordCharsiSale(order.sellerId, soldListing);
+        // Cards only (slice 14: a non-card sale has no collection entry
+        // to move).
+        if (soldListing && soldListing.productType === "card") await recordCharsiSale(order.sellerId, soldListing);
       }
+      // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed — the
+      // same single delivery funnel as checkout.session.completed
+      // above; a redelivered event hits the same order and the
+      // delivery's ON CONFLICT guard means it is recorded once.
+      if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
       // Slice 10: same gate — the sale is announced only on the first
       // confirmed payment. The origin is the request origin (the
       // dispatch passes it); the announcement link just needs the

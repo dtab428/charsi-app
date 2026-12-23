@@ -1,8 +1,10 @@
 import { getCatalog } from "./catalog";
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
 import { isPaymentsNotSetupError } from "./connect";
+import { getProductInfo } from "./marketplace-store";
 import type { Order, OrderRole, OrderStatus } from "./orders";
 import { printLabel } from "./prints";
+import { getProductDeliveryForOrder } from "./product-delivery";
 import { WEAR_LABEL, isWear } from "./wear";
 
 /**
@@ -197,7 +199,23 @@ export async function getDbOrder(id: string, viewerId: string): Promise<Order | 
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   try {
     const row = await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.id = $1 AND (o.buyer_id = $2 OR o.seller_id = $2)`, [id, viewerId]);
-    return row ? toOrder(row, viewerId) : null;
+    if (!row) return null;
+    const order = toOrder(row, viewerId);
+    // Slice 14 (§16.3): product type + title + delivery, best-effort —
+    // a pre-022 database answers null and the order renders as a card.
+    // A non-card order is named by its title, and a paid download/key
+    // order carries its delivery for the order page.
+    const product = await getProductInfo(row.listingId).catch(() => null);
+    if (product && product.productType !== "card") {
+      order.cardName = product.title ?? "Item";
+      order.condition = null;
+      order.productType = product.productType;
+      order.title = product.title;
+      if (order.status === "paid" || order.status === "shipped" || order.status === "delivered") {
+        order.delivery = await getProductDeliveryForOrder(order.id).catch(() => null);
+      }
+    }
+    return order;
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return null;
     throw error;

@@ -312,6 +312,10 @@ function fakeListing() {
     sellerAvatar: null,
     cardId: "karens-umbreon",
     printSlug: "holo",
+    // Merge resolution (PR #33 onto slice 13): ListingRow gained these
+    // required fields in slice 14 (migration 022); drops are cards.
+    productType: "card" as const,
+    title: null,
     kind: "graded" as const,
     company: "PSA",
     grade: "8",
