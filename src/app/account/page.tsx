@@ -146,6 +146,13 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
                 ? "the Stripe key doesn’t match this environment. Production needs a live key (sk_live_…); everywhere else needs a test key (sk_test_…)."
                 : "not connected. Set STRIPE_SECRET_KEY in Vercel to try checkout."}
         </p>
+        <p className="mt-2 text-sm text-[#b3a694]">
+          Selling?{" "}
+          <Link href="/account/seller" className="text-[#ecd0ab] hover:underline">
+            Open your seller dashboard
+          </Link>{" "}
+          — revenue, coupons, your referral link, and giveaways.
+        </p>
       </section>
 
       <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />

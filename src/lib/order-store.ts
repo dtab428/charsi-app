@@ -156,6 +156,36 @@ export async function createOrder(input: {
 }
 
 /**
+ * Record coupon + referral attribution on an order (slice 15,
+ * migration 023). Best-effort: a pre-023 database has no such columns,
+ * so the update fails and this returns false — checkout never fails
+ * for it, the order simply carries no attribution. Callers pass only
+ * the fields they have; omitted fields are left alone.
+ */
+export async function recordOrderAttribution(
+  orderId: string,
+  input: { couponCode?: string | null; discountCents?: number | null; referrerId?: string | null },
+): Promise<boolean> {
+  const sets: string[] = [];
+  const params: unknown[] = [orderId];
+  const push = (column: string, value: unknown) => {
+    params.push(value);
+    sets.push(`${column} = $${params.length}`);
+  };
+  if (input.couponCode !== undefined) push("coupon_code", input.couponCode);
+  if (input.discountCents !== undefined) push("discount_cents", input.discountCents);
+  if (input.referrerId !== undefined) push("referrer_id", input.referrerId);
+  if (sets.length === 0) return false;
+  try {
+    const rows = await dbQuery<{ id: string }>(`UPDATE orders SET ${sets.join(", ")} WHERE id = $1 RETURNING id`, params);
+    return rows.length > 0;
+  } catch {
+    // Pre-023 database (or payments not set up): no attribution columns.
+    return false;
+  }
+}
+
+/**
  * One order by id, for a participant only — a buyer or seller who is not
  * a party to the order gets null. Returns the public Order shape, or
  * null when the order is missing, 009 is not applied, or the viewer is

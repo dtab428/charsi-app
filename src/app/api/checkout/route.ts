@@ -4,8 +4,10 @@ import { getListing } from "@/lib/marketplace-store";
 import { appOrigin } from "@/lib/session";
 import { getStripe, stripeStatus } from "@/lib/stripe";
 import { getConnectAccount, getOrCreateStripeCustomer, refreshConnectAccount } from "@/lib/connect";
+import { applyCouponToPrice, getCouponForSeller, normalizeCouponCode, releaseCouponUse, reserveCouponUse } from "@/lib/coupons";
 import { computeFee } from "@/lib/fees";
-import { createOrder, extendAuctionPaymentWindow, releaseReservation, reserveListing } from "@/lib/order-store";
+import { createOrder, extendAuctionPaymentWindow, recordOrderAttribution, releaseReservation, reserveListing } from "@/lib/order-store";
+import { normalizeReferrerId, referrerFromCookieHeader } from "@/lib/referrals";
 
 /**
  * Real checkout for one listing (design Q1/Q3/Q5). Creates a Stripe
@@ -30,6 +32,12 @@ export async function POST(request: Request) {
   const input = await readBody(request);
   const listingId = typeof input?.listingId === "string" ? input.listingId : "";
   if (!listingId) return Response.json({ error: "Pick a listing first." }, { status: 400 });
+  // Slice 15: an optional coupon code (the seller's own coupon) and an
+  // optional referral code (whoever shared the link that brought the
+  // buyer — /r/<sellerId> remembers it in a cookie, a listing link can
+  // carry it as ?ref=). Neither is required; both are validated below.
+  const couponCode = typeof input?.couponCode === "string" ? input.couponCode : null;
+  const referralCode = typeof input?.referralCode === "string" ? input.referralCode : null;
   const status = stripeStatus();
   if (status === "unconfigured" || status === "mismatched") {
     return Response.json(
@@ -68,11 +76,43 @@ export async function POST(request: Request) {
     if (!connect || connect.onboardingStatus !== "ready") {
       return Response.json({ error: "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon." }, { status: 409 });
     }
+    // Slice 15 — coupons: only the listing seller's coupons, only on
+    // fixed-price listings (an auction's amount is the winning bid, not
+    // a price a coupon can cut). The use is reserved here, atomically,
+    // before the listing is reserved, so a bad coupon never locks the
+    // listing — and so the last use cannot be spent twice. The order
+    // records the code + discount below; that record is the §25
+    // `coupon.used` event's single creation point (see coupons.ts).
+    let discountCents = 0;
+    let appliedCouponCode: string | null = null;
+    let appliedCouponId: string | null = null;
+    let couponReserved = false;
+    if (couponCode) {
+      if (isAuction) return Response.json({ error: "Coupons apply to fixed-price listings, not auctions." }, { status: 400 });
+      const coupon = await getCouponForSeller(listing.sellerId, couponCode);
+      if (!coupon) return Response.json({ error: "That coupon code doesn’t match this seller." }, { status: 400 });
+      const applied = applyCouponToPrice(coupon, amountCents);
+      if ("error" in applied) return Response.json({ error: applied.error }, { status: 400 });
+      if (!(await reserveCouponUse(coupon.id))) return Response.json({ error: "That coupon has been used up." }, { status: 400 });
+      couponReserved = true;
+      appliedCouponId = coupon.id;
+      appliedCouponCode = normalizeCouponCode(coupon.code);
+      discountCents = applied.discountCents;
+      amountCents = applied.finalCents;
+    }
+    // Slice 15 — referrals: the referrer is whoever shared the link
+    // (usually the seller themself). A buyer referring themself is not
+    // attribution. Recorded on the order below, shown on the dashboard.
+    const referrerId = normalizeReferrerId(referralCode ?? referrerFromCookieHeader(request.headers.get("cookie")), checked.user.id);
     const fee = computeFee({ finalCents: amountCents, buyerId: checked.user.id, sellerId: listing.sellerId });
     const reserved = isAuction
       ? await extendAuctionPaymentWindow(listing.id, checked.user.id)
       : await reserveListing(listing.id, checked.user.id);
-    if (!reserved) return Response.json({ error: "Someone else is paying for that listing right now." }, { status: 409 });
+    if (!reserved) {
+      // Someone else is paying — give the coupon use back too.
+      if (couponReserved && appliedCouponId) await releaseCouponUse(appliedCouponId).catch(() => undefined);
+      return Response.json({ error: "Someone else is paying for that listing right now." }, { status: 409 });
+    }
     const origin = appOrigin(request);
     const name = `${listing.card?.name ?? listing.cardId} — ${listing.printLabel}`;
     let session;
@@ -106,8 +146,10 @@ export async function POST(request: Request) {
       });
     } catch (error) {
       // The session didn't start: release the reservation right away
-      // instead of leaving the listing locked for an hour.
+      // instead of leaving the listing locked for an hour — and give
+      // the coupon use back, since no checkout is in flight.
       await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
+      if (couponReserved && appliedCouponId) await releaseCouponUse(appliedCouponId).catch(() => undefined);
       throw error;
     }
     const orderId = await createOrder({
@@ -122,16 +164,25 @@ export async function POST(request: Request) {
     });
     if (!orderId) {
       await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
+      if (couponReserved && appliedCouponId) await releaseCouponUse(appliedCouponId).catch(() => undefined);
       return Response.json(
         { error: "Payments aren’t set up yet. Apply db/migrations/009_payments.sql in the Neon SQL Editor, then redeploy.", unconfigured: true },
         { status: 503 },
       );
     }
+    // Slice 15: record the coupon + referral on the order (best-effort
+    // — a pre-023 database answers false and checkout still succeeds).
+    await recordOrderAttribution(orderId, {
+      couponCode: appliedCouponCode ?? undefined,
+      discountCents: discountCents > 0 ? discountCents : undefined,
+      referrerId: referrerId ?? undefined,
+    }).catch(() => undefined);
     return Response.json(
       {
         url: session.url,
         orderId,
         testMode,
+        ...(discountCents > 0 ? { discountCents, couponCode: appliedCouponCode } : {}),
         note: testMode
           ? "Test mode — no real money moves. The order appears in Order history once the webhook confirms payment."
           : "The order appears in Order history once the payment is confirmed.",

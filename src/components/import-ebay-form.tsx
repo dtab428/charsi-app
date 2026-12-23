@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ImportPreviewSkeleton } from "@/components/skeletons";
 import { money } from "@/lib/format";
+import { affiliateUrl } from "@/lib/links";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 
 type Preview = {
@@ -114,7 +115,8 @@ export function ImportEbayForm() {
             <p className="font-serif text-xl leading-tight text-[#f3ecdf]">{preview.item.title}</p>
             <p className="mt-1 text-xs text-[#b3a694]">
               {preview.item.seller ? `Sold by ${preview.item.seller} · ` : ""}
-              <a href={preview.item.itemWebUrl} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+              {/* §24: the outbound eBay link carries the affiliate tag, same as the TCGplayer links. */}
+              <a href={affiliateUrl(preview.item.itemWebUrl)} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
                 Open the listing on eBay
               </a>
             </p>
