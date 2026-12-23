@@ -9,7 +9,9 @@ import { handleStripeEvent, isAllowedStripeEvent } from "@/lib/stripe-webhook";
  * subscribed to exactly: checkout.session.completed,
  * checkout.session.expired, payment_intent.succeeded,
  * payment_intent.payment_failed, charge.refunded, charge.dispute.created,
- * charge.dispute.closed, account.updated, payout.paid, payout.failed.
+ * charge.dispute.closed, account.updated, payout.paid, payout.failed,
+ * customer.subscription.deleted, invoice.payment_succeeded (slice 16:
+ * recorded only, for the outbound subscription webhooks).
  *
  * Signature verification needs the raw body, so this route reads text,
  * never json. A missing STRIPE_WEBHOOK_SECRET answers 503 with setup

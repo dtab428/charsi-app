@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isAllowedStripeEvent, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession } from "./stripe-webhook";
+import { charsiSubscriptionEvent, isAllowedStripeEvent, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession } from "./stripe-webhook";
 import type Stripe from "stripe";
 
 describe("isAllowedStripeEvent", () => {
@@ -9,9 +9,49 @@ describe("isAllowedStripeEvent", () => {
     assert.equal(isAllowedStripeEvent("charge.dispute.created"), true);
     assert.equal(isAllowedStripeEvent("payout.paid"), true);
     assert.equal(isAllowedStripeEvent("account.updated"), true);
+    assert.equal(isAllowedStripeEvent("customer.subscription.deleted"), true);
+    assert.equal(isAllowedStripeEvent("invoice.payment_succeeded"), true);
     assert.equal(isAllowedStripeEvent("customer.created"), false);
     assert.equal(isAllowedStripeEvent("invoice.paid"), false);
     assert.equal(isAllowedStripeEvent(""), false);
+  });
+});
+
+// Slice 16: Stripe billing events map onto Charsi outbound webhooks —
+// record-only, never a charge or a subscription of Charsi's own.
+describe("charsiSubscriptionEvent", () => {
+  it("maps a deleted subscription to subscription.cancelled", () => {
+    const event = {
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_123", status: "canceled", metadata: { guild_id: "guild-1" } } },
+    } as unknown as Stripe.Event;
+    assert.deepEqual(charsiSubscriptionEvent(event), {
+      type: "subscription.cancelled",
+      dedupeKey: "subscription-cancelled:sub_123",
+      data: { stripeSubscriptionId: "sub_123", guildId: "guild-1", status: "canceled" },
+    });
+  });
+
+  it("maps a paid invoice with a subscription to subscription.renewed", () => {
+    const event = {
+      type: "invoice.payment_succeeded",
+      data: { object: { id: "in_123", subscription: "sub_123", amount_paid: 1900, metadata: {} } },
+    } as unknown as Stripe.Event;
+    assert.deepEqual(charsiSubscriptionEvent(event), {
+      type: "subscription.renewed",
+      dedupeKey: "subscription-renewed:in_123",
+      data: { stripeSubscriptionId: "sub_123", guildId: null, amountCents: 1900 },
+    });
+  });
+
+  it("ignores a paid invoice with no subscription, and any other event", () => {
+    const noSub = {
+      type: "invoice.payment_succeeded",
+      data: { object: { id: "in_124", subscription: null, amount_paid: 500, metadata: {} } },
+    } as unknown as Stripe.Event;
+    assert.equal(charsiSubscriptionEvent(noSub), null);
+    const other = { type: "customer.subscription.updated", data: { object: { id: "sub_1" } } } as unknown as Stripe.Event;
+    assert.equal(charsiSubscriptionEvent(other), null);
   });
 });
 
