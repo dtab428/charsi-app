@@ -15,6 +15,7 @@ import { dropView, getDropInfo } from "@/lib/drops";
 type Params = Promise<{ id: string }>;
 import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
 import { feeFramingLine } from "@/lib/server-billing";
+import { refreshRoleBadgesIfStale, roleBadgeDisplay } from "@/lib/role-badges";
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -60,6 +61,12 @@ export default async function ListingPage({
   // it. The badge label + line are computed here so the client component
   // never imports a server-only module.
   const sellerBadge = await getSellerBadge(listing.sellerId).catch(() => null);
+  // Role badges (§30 Half 3): the seller's Discord server roles, read
+  // from Discord and snapshotted per server. The refresh only calls
+  // Discord when a server's last check is over an hour old, and it
+  // never throws — a failure leaves the last snapshot in place and
+  // the page still renders. Reads as "none" until migration 029.
+  const roleBadges = await refreshRoleBadgesIfStale(listing.sellerId).catch(() => []);
   const orderUnpaid = order?.status === "unpaid";
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   // Slice 15: an open giveaway for this listing, if the seller runs
@@ -109,6 +116,7 @@ export default async function ListingPage({
               : null
           }
           sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
+          roleBadges={roleBadges.map(roleBadgeDisplay)}
           feeFraming={user?.id === listing.sellerId ? feeFramingLine() : null}
         />
       </main>
