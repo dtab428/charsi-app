@@ -26,11 +26,11 @@ ALTER TABLE listings ADD COLUMN IF NOT EXISTS drop_sold_out_announced_at TIMESTA
 -- The drop claim an order is paying for (one unit). Read best-effort
 -- by the webhook — a pre-021 database answers "no claim" and the
 -- order follows the ordinary fixed-price path.
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS drop_claim_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS drop_claim_id UUID;
 
 CREATE TABLE IF NOT EXISTS drop_claims (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  listing_id TEXT NOT NULL REFERENCES listings(id),
+  listing_id UUID NOT NULL REFERENCES listings(id),
   buyer_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'claimed'
     CHECK (status IN ('claimed', 'paid', 'released', 'expired')),
