@@ -223,6 +223,14 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                     {page.total} {page.total === 1 ? "listing" : "listings"}
                     {page.totalPages > 1 ? ` · page ${page.page} of ${page.totalPages}` : ""}
                     {filters.cardId && page.items[0]?.card ? ` for ${page.items[0].card.name}` : ""}
+                    {filters.guildId ? (
+                      <>
+                        {" · "}
+                        <Link href={`/servers/${filters.guildId}`} className="text-[#ecd0ab] hover:underline">
+                          Visit {servers.find((server) => server.guildId === filters.guildId)?.name || "this server"}&apos;s storefront →
+                        </Link>
+                      </>
+                    ) : null}
                   </p>
                   <ListingGrid listings={page.items} />
                   <Pagination total={page.total} page={page.page} pageSize={page.pageSize} totalPages={page.totalPages} filters={filters} />

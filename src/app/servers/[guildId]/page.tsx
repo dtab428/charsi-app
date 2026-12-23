@@ -1,0 +1,124 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { SiteHeader } from "@/components/account-menu";
+import { DatabaseSetupNotice, ListingGrid } from "@/components/listings";
+import { DatabaseUnavailableError } from "@/lib/db";
+import { categoryLabel, getGuildConfig, resolveCategories, storefrontStyle } from "@/lib/guild-config";
+import { listListingsPage, type ListingPage } from "@/lib/marketplace-store";
+
+type Params = Promise<{ guildId: string }>;
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const { guildId } = await params;
+  const config = await getGuildConfig(guildId).catch(() => null);
+  if (!config) return { title: "Storefront · Charsi" };
+  return {
+    title: `${config.name} storefront · Charsi`,
+    description: `Cards listed by members of ${config.name} on Charsi — ${resolveCategories(config).map(categoryLabel).join(", ")}.`,
+  };
+}
+
+/**
+ * Per-server storefront (slice 11, spec §16.3): a branded store page for
+ * one enlisted server — banner, icon, colors, theme — showing that
+ * server's live listings. It is a per-server view over the same listings
+ * data as /listings (same rows, same ListingGrid), not a second
+ * marketplace, and it is for ALL members, not mods-only. Listings are
+ * crawlable server-rendered HTML (spec §19.3 web visibility).
+ */
+export default async function StorefrontPage({
+  params,
+  searchParams,
+}: {
+  params: Params;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { guildId } = await params;
+  const query = await searchParams;
+  const pageParam = Number.parseInt(Array.isArray(query.page) ? (query.page[0] ?? "") : (query.page ?? ""), 10);
+  const pageNumber = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+
+  let config: Awaited<ReturnType<typeof getGuildConfig>> = null;
+  let page: ListingPage | null = null;
+  let unconfigured = false;
+  try {
+    config = await getGuildConfig(guildId);
+    if (config && config.enabled && config.storefrontEnabled) {
+      page = await listListingsPage({ guildId, status: "active" }, pageNumber, 20);
+    }
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) unconfigured = true;
+    else throw error;
+  }
+  if (!config || !config.enabled || !config.storefrontEnabled) notFound();
+
+  const categories = resolveCategories(config);
+  const style = storefrontStyle(config.branding);
+  const baseHref = `/servers/${config.guildId}`;
+
+  return (
+    <div className="min-h-screen" style={style}>
+      <SiteHeader />
+      <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
+        <div aria-hidden="true" className="h-1 w-full rounded-full" style={{ backgroundColor: "var(--store-primary, #d4a574)" }} />
+        {config.branding.bannerUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={config.branding.bannerUrl} alt="" className="h-36 w-full rounded-2xl object-cover sm:h-48" />
+        ) : null}
+        <div className="flex flex-wrap items-start gap-4">
+          {config.branding.iconUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={config.branding.iconUrl} alt={`${config.name} server icon`} className="h-16 w-16 rounded-2xl object-cover" />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              A Charsi storefront — cards listed by members of this Discord server. Prices are in USD.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {categories.map((category) => (
+                <span key={category} className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#ecd0ab]">
+                  {categoryLabel(category)}
+                </span>
+              ))}
+              <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">{config.vertical}</span>
+            </div>
+          </div>
+          <Link href={`/listings?guild=${config.guildId}`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#ecd0ab] hover:underline">
+            All listings in the marketplace →
+          </Link>
+        </div>
+        {unconfigured ? (
+          <DatabaseSetupNotice />
+        ) : page && page.total > 0 ? (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-[#b3a694]">
+              {page.total} {page.total === 1 ? "listing" : "listings"}
+              {page.totalPages > 1 ? ` · page ${page.page} of ${page.totalPages}` : ""}
+            </p>
+            <ListingGrid listings={page.items} />
+            {page.totalPages > 1 ? (
+              <nav aria-label="Storefront pages" className="flex items-center gap-3 text-sm">
+                {page.page > 1 ? (
+                  <Link href={`${baseHref}?page=${page.page - 1}`} className="text-[#ecd0ab] hover:underline">
+                    ← Prev
+                  </Link>
+                ) : null}
+                {page.page < page.totalPages ? (
+                  <Link href={`${baseHref}?page=${page.page + 1}`} className="text-[#ecd0ab] hover:underline">
+                    Next →
+                  </Link>
+                ) : null}
+              </nav>
+            ) : null}
+          </div>
+        ) : (
+          <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
+            Nothing listed from this server yet. Members list cards from their collection, or post in the server&apos;s trade channels and the bot drafts a listing.
+          </p>
+        )}
+      </main>
+    </div>
+  );
+}
