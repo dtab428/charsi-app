@@ -4,7 +4,7 @@ import { matchCollectionEntry, prefillFromCollection } from "@/lib/collection-ma
 import { buildCompsSnapshot } from "@/lib/comps-snapshot";
 import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM } from "@/lib/discord";
 import { discordScrapeConfigured, fetchChannelMessages, messageToTradePost, newestMessageId } from "@/lib/discord-scrape";
-import { listEnabledChannels, listImportedMessageIds, markChannelSeen, recordImport } from "@/lib/discord-scrape-store";
+import { buildPullRunStats, listEnabledChannels, listImportedMessageIds, markChannelSeen, recordImport, recordPullRun } from "@/lib/discord-scrape-store";
 import { wishlistMatchesForDrafts, type DraftedPostListing } from "@/lib/discord-wishlist";
 import { listAllInBucket } from "@/lib/collection-store";
 import {
@@ -81,6 +81,8 @@ type ChannelSummary = {
   failed: number;
   collectionMatched: number;
   error?: string;
+  /** The channel fetch threw (Discord did not answer in time) rather than replying with an error. */
+  timeout?: boolean;
 };
 
 export async function GET(request: Request) {
@@ -89,11 +91,16 @@ export async function GET(request: Request) {
   if (!discordScrapeConfigured()) {
     return Response.json({ ok: false, unconfigured: true, error: "Discord bot is not configured. Set DISCORD_BOT_TOKEN in Vercel, then redeploy." }, { status: 503 });
   }
+  // Per-run stats (spec §15.1, migration 028): the row is recorded
+  // on both paths below — success and the outer catch — so a run that
+  // fails partway still leaves a row with partial counts + errors.
+  // `summary` lives outside the try so the catch can see it.
+  const startedAt = Date.now();
+  const summary: ChannelSummary[] = [];
   try {
     const catalog = getCatalog();
     const origin = appOrigin(request);
     const channels = await listEnabledChannels();
-    const summary: ChannelSummary[] = [];
     let contentEmpty = false;
     const draftedListings: DraftedPostListing[] = [];
     for (const channel of channels) {
@@ -113,6 +120,7 @@ export async function GET(request: Request) {
         fetched = await fetchChannelMessages(channel.channelId, { after: channel.lastMessageId ?? undefined });
       } catch {
         channelSummary.error = "Discord did not answer in time.";
+        channelSummary.timeout = true;
         continue;
       }
       if (!fetched.ok) {
@@ -335,6 +343,10 @@ export async function GET(request: Request) {
         // The wishlist DM phase never fails the pull itself.
       }
     }
+    // Per-run stats (spec §15.1): one row per run in
+    // discord_pull_runs. Best-effort — recordPullRun never throws,
+    // so the stats insert can never fail the pull itself.
+    await recordPullRun(buildPullRunStats(summary, Date.now() - startedAt));
     return Response.json(
       {
         ok: true,
@@ -350,6 +362,9 @@ export async function GET(request: Request) {
       { headers: noStore },
     );
   } catch (error) {
+    // A run that fails partway still leaves a row (partial counts +
+    // errors) before the error response goes out.
+    await recordPullRun(buildPullRunStats(summary, Date.now() - startedAt));
     return dbErrorResponse(error);
   }
 }

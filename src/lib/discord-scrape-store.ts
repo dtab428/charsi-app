@@ -147,6 +147,114 @@ export async function markChannelSeen(channelId: string, lastMessageId: string):
   }
 }
 
+/**
+ * Per-run stats — the capacity trail (spec §15.1, migration 028).
+ * One row per pull run in `discord_pull_runs`, written best-effort at
+ * the end of every run — including a run that fails partway, with
+ * partial counts + errors — so the free-tier limits are watchable as
+ * servers join. The row is the queryable trail; the cron output stays
+ * the structured log. No dashboard yet — a weekly watch job reads
+ * this table.
+ */
+
+/** One channel's contribution to a run, as the pull route accumulates it. */
+export type PullRunChannel = {
+  guildId: string;
+  channelId: string;
+  fetched: number;
+  drafted: number;
+  skipped: number;
+  skippedNoPrice: number;
+  failed: number;
+  /** Set when the channel fetch failed; `timeout` says it was a timeout rather than a Discord error reply. */
+  error?: string;
+  timeout?: boolean;
+};
+
+/** One problem channel, as stored in the `errors` JSONB column. */
+export type PullRunError = {
+  guild_id: string;
+  channel_id: string;
+  error: string;
+  timeout: boolean;
+};
+
+/** One run's stats, as stored in `discord_pull_runs`. */
+export type PullRunStats = {
+  serversPulled: number;
+  channelsPulled: number;
+  messagesFetched: number;
+  draftsCreated: number;
+  /** All skip reasons combined, including no-price skips. */
+  skipped: number;
+  failed: number;
+  durationMs: number;
+  errors: PullRunError[];
+};
+
+/** Fold per-channel summaries into one run's stats. Pure — no DB, no Discord. */
+export function buildPullRunStats(channels: PullRunChannel[], durationMs: number): PullRunStats {
+  const guilds = new Set<string>();
+  const errors: PullRunError[] = [];
+  let messagesFetched = 0;
+  let draftsCreated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const channel of channels) {
+    guilds.add(channel.guildId);
+    messagesFetched += channel.fetched;
+    draftsCreated += channel.drafted;
+    skipped += channel.skipped + channel.skippedNoPrice;
+    failed += channel.failed;
+    if (channel.error) {
+      errors.push({ guild_id: channel.guildId, channel_id: channel.channelId, error: channel.error, timeout: channel.timeout ?? false });
+    }
+  }
+  return {
+    serversPulled: guilds.size,
+    channelsPulled: channels.length,
+    messagesFetched,
+    draftsCreated,
+    skipped,
+    failed,
+    durationMs,
+    errors,
+  };
+}
+
+/**
+ * Write one run's stats row. Best-effort by design: it never throws,
+ * so a stats failure can never fail the pull itself. A missing table
+ * (migration 028 not applied yet — Dan pastes migrations himself) is
+ * swallowed silently; any other failure is logged and swallowed.
+ * `deps.insert` exists so tests can observe the row without Postgres.
+ */
+export async function recordPullRun(
+  stats: PullRunStats,
+  deps: { insert?: (text: string, params: unknown[]) => Promise<unknown> } = {},
+): Promise<void> {
+  const insert = deps.insert ?? ((text: string, params: unknown[]) => dbOne(text, params));
+  try {
+    await insert(
+      `INSERT INTO discord_pull_runs (servers_pulled, channels_pulled, messages_fetched, drafts_created, skipped, failed, duration_ms, errors)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+      [
+        stats.serversPulled,
+        stats.channelsPulled,
+        stats.messagesFetched,
+        stats.draftsCreated,
+        stats.skipped,
+        stats.failed,
+        stats.durationMs,
+        JSON.stringify(stats.errors),
+      ],
+    );
+  } catch (error) {
+    if (isDbNotSetupError(error)) return;
+    console.error("[discord-pull] failed to record pull run stats", error);
+  }
+}
+
 /** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
   const capped = Math.max(1, Math.min(50, limit));
   const toRow = (row: {
