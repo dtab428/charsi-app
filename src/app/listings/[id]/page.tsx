@@ -1,3 +1,4 @@
+import { isRegisteredSeller } from "@/lib/seller-loop";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
@@ -5,7 +6,6 @@ import { ListingDetail } from "@/components/listing-detail";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
-import { isRegisteredSeller } from "@/lib/seller-loop";
 import { getSellerReputation, reputationLine } from "@/lib/reputation";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";

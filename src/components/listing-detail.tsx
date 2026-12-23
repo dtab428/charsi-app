@@ -129,17 +129,23 @@ function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; starti
 }
 
 export function ListingDetail({
+  highlightOfferId = null,
+  pendingPurchase = false,
+  sellerUnclaimed = false,
   listing,
   viewerId,
   verification,
   paymentMode = "unconfigured",
   canPayNow = false,
   orderUnpaid = false,
-  highlightOfferId = null,
-  pendingPurchase = false,
-  sellerUnclaimed = false,
   sellerReputation = null,
 }: {
+  /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
+  highlightOfferId?: string | null;
+  /** Slice 17: a buyer tried to check out — banner for the seller. */
+  pendingPurchase?: boolean;
+  /** Slice 17: this Discord draft's seller has never signed in — buyers may offer on it, and the bot DMs the seller. */
+  sellerUnclaimed?: boolean;
   listing: PublicListing;
   viewerId: string | null;
   verification?: ListingVerification | null;
@@ -149,12 +155,6 @@ export function ListingDetail({
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
   orderUnpaid?: boolean;
-  /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
-  highlightOfferId?: string | null;
-  /** Slice 17: a buyer tried to check out — banner for the seller. */
-  pendingPurchase?: boolean;
-  /** Slice 17: this Discord draft's seller has never signed in — buyers may offer on it, and the bot DMs the seller. */
-  sellerUnclaimed?: boolean;
   /** Slice 10: the seller's unified reputation line (spec §19.3), computed by the page. Null when it could not be read. */
   sellerReputation?: string | null;
 }) {
