@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/button";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
+import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
 import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
+import { listSharedServers } from "@/lib/seller-loop";
 import type { Order } from "@/lib/orders";
 import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
@@ -30,11 +32,6 @@ const ALERT_NOTICES: Record<string, string> = {
   error: "Alerts live in the database, which isn’t configured yet.",
 };
 
-const PAYOUT_NOTICES: Record<string, string> = {
-  done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
-  refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
-};
-
 const BADGE_NOTICES: Record<string, string> = {
   granted: "Seller badge granted — it shows on your listings and in Discord alerts.",
   already: "You already have the Seller badge.",
@@ -44,9 +41,27 @@ const BADGE_NOTICES: Record<string, string> = {
   error: "The Seller badge needs the database update (migration 020) before it can be granted.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; badge?: string }> }) {
+
+
+const PAYOUT_NOTICES: Record<string, string> = {
+  done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
+  refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
+};
+
+const ANNOUNCE_NOTICES: Record<string, string> = {
+  saved: "Saved. Your name will be shown on sale announcements from now on.",
+  "saved-off": "Saved. Sale announcements will name the card and price only, never you.",
+  "needs-update": "That choice needs the database update (migration 017) before it can be saved.",
+  error: "That didn’t save right now.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts, badge } = (await searchParams) ?? {};
+  const { alerts, payouts, announce } = (await searchParams) ?? {};
+  // Slice 12: the badge param is read separately — the signature above is
+  // shared with slice 10's announce param, so it cannot carry both.
+  const badge = ((await searchParams) as { badge?: string } | undefined)?.badge;
+  const badgeNotice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
 
   return (
     <div className="min-h-screen">
@@ -56,13 +71,14 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Account</h1>
           <p className="mt-2 text-sm text-[#b3a694]">Your listings, your offers, and your order history.</p>
         </div>
+        {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} badgeNotice={badge ? (BADGE_NOTICES[badge] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
         )}
       </main>
     </div>
@@ -99,30 +115,22 @@ async function saveAlertEmail(formData: FormData) {
   redirect(`/account?alerts=${outcome}`);
 }
 
-/** Slice 12: grant the Seller badge — Discord account 30+ days old + a one-click attestation. The grant itself goes through the single funnel grantSellerBadge (seller-badge.ts). */
-async function verifySellerBadge(formData: FormData) {
+/** Save the sales-announcement name consent (slice 10): off by default, the seller opts in. */
+async function saveAnnouncementConsent(formData: FormData) {
   "use server";
   const user = await currentUser();
-  if (!user) redirect("/account?badge=error");
-  const attested = formData.get("attested") === "on";
+  if (!user) redirect("/account?announce=error");
+  const consented = formData.get("announce_seller_name") === "on";
   try {
-    const result = await grantSellerBadge(user.id, { attested });
-    if (result.granted) redirect("/account?badge=granted");
-    if (result.badge) redirect("/account?badge=already");
-    if (!result.eligibility.eligible) {
-      const reason = result.eligibility.reasons[0];
-      redirect(`/account?badge=${reason === "account-too-new" ? "too-new" : reason === "unknown-account-age" ? "unknown-age" : "attestation"}`);
-    }
-    // Eligible but no badge came back: the badge table is not there
-    // yet (migration 020 not applied).
-    redirect("/account?badge=error");
+    const saved = await setAnnounceSellerName(user.id, consented);
+    redirect(`/account?announce=${saved ? (consented ? "saved" : "saved-off") : "needs-update"}`);
   } catch (error) {
-    if (error instanceof DatabaseUnavailableError) redirect("/account?badge=error");
+    if (error instanceof DatabaseUnavailableError) redirect("/account?announce=error");
     throw error;
   }
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badgeNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; badgeNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -143,6 +151,13 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
   }
   // Channel choice reads as 'email' until migration 010 is applied.
   const alertChannel = await getAlertChannel(userId);
+  // Slice 10: announcement consent reads as off until migration 017 is applied.
+  let announceSellerName = false;
+  try {
+    announceSellerName = await getAnnounceSellerName(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
   // Payouts (migration 009) and real orders: both read as "not set up"
   // when the tables aren't there yet, never an error page.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
@@ -175,6 +190,15 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
+  // Slice 17 (§26 B4): the enlisted Discord servers this user shares
+  // with Charsi, refreshed at every sign-in. A member in several
+  // servers sees all of them. Empty before migration 018.
+  let sharedServers: Awaited<ReturnType<typeof listSharedServers>> = [];
+  try {
+    sharedServers = await listSharedServers(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -195,6 +219,28 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
         </p>
       </section>
 
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
+        {sharedServers.length > 0 ? (
+          <>
+            <ul className="flex flex-col gap-1">
+              {sharedServers.map((server) => (
+                <li key={server.guildId} className="text-sm text-[#f3ecdf]">
+                  {server.name}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              Servers you share with Charsi. Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-[#b3a694]">
+            You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
+          </p>
+        )}
+      </section>
+
       <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -203,7 +249,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
           <div className="flex flex-col gap-2">
             <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
             <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; members never pay for roles or the badge.</p>
-            {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
           </div>
         ) : (
           <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
@@ -214,7 +259,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
             <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
               <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
             </label>
-            {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
             <Button type="submit">Verify me as a seller</Button>
           </form>
         )}
@@ -264,6 +308,21 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
             <Button type="submit">Save alerts</Button>
           </form>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Sales announcements</h3>
+        <form action={saveAnnouncementConsent} className="flex flex-col items-start gap-3">
+          <p className="text-sm text-[#b3a694]">
+            When one of your cards sells on Charsi, the bot posts it to the announcements channel — card and price. Your name is only shown if you opt in here.
+          </p>
+          <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
+            <input type="checkbox" name="announce_seller_name" defaultChecked={announceSellerName} />
+            Show my name on sale announcements
+          </label>
+          {announceNotice ? <p className="text-sm text-[#ecd0ab]">{announceNotice}</p> : null}
+          <Button type="submit">Save announcements</Button>
+        </form>
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -364,4 +423,27 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badg
       </section>
     </div>
   );
+}
+
+/** Slice 12: grant the Seller badge — Discord account 30+ days old + a one-click attestation. The grant itself goes through the single funnel grantSellerBadge (seller-badge.ts). */
+async function verifySellerBadge(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?badge=error");
+  const attested = formData.get("attested") === "on";
+  try {
+    const result = await grantSellerBadge(user.id, { attested });
+    if (result.granted) redirect("/account?badge=granted");
+    if (result.badge) redirect("/account?badge=already");
+    if (!result.eligibility.eligible) {
+      const reason = result.eligibility.reasons[0];
+      redirect(`/account?badge=${reason === "account-too-new" ? "too-new" : reason === "unknown-account-age" ? "unknown-age" : "attestation"}`);
+    }
+    // Eligible but no badge came back: the badge table is not there
+    // yet (migration 020 not applied).
+    redirect("/account?badge=error");
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?badge=error");
+    throw error;
+  }
 }
