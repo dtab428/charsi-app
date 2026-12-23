@@ -144,13 +144,17 @@ export function RowView({ row }: { row: FeedRow }) {
   const [photoOk, setPhotoOk] = useState(true);
   const photo = row.image && photoOk ? row.image : null;
   // A link row standing in for absent listings collapses to one quiet
-  // line — it is not a listing, so it must not look like a card.
+  // line — it is not a listing, so it must not look like a card. Below
+  // sm the label and the link share the first line and the message
+  // drops to a full-width second line, in full: in the desk panel's
+  // ~190px column the old single line squeezed the message to "No li…".
+  // At sm+ it is the same single line as before.
   if (row.quiet) {
     const inner = (
-      <span className="flex min-w-0 flex-1 items-baseline gap-2 px-1 py-1 text-xs">
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1 py-1 text-xs">
         <span className="shrink-0 font-medium text-[#d4a574]">{row.label}</span>
-        {row.sub ? <span className="min-w-0 truncate text-[#b3a694]">{row.sub}</span> : null}
-        <span className="ml-auto shrink-0 whitespace-nowrap text-[#d4a574]">{row.value} ↗</span>
+        {row.sub ? <span className="order-3 min-w-0 basis-full text-[#b3a694] sm:order-none sm:basis-auto sm:truncate">{row.sub}</span> : null}
+        <span className="order-2 ml-auto shrink-0 whitespace-nowrap text-[#d4a574] sm:order-none">{row.value} ↗</span>
       </span>
     );
     return (
@@ -172,14 +176,18 @@ export function RowView({ row }: { row: FeedRow }) {
   // title instead of crushing the title into a sliver beside it: the
   // title gets nearly the full row (badge aside), the price keeps its own
   // right-aligned line. At sm+ the row is the same three-across layout.
+  // Below sm the badge also drops above the title: beside it, the badge
+  // eats a third of the desk panel's ~190px row and even three lines
+  // could not fit "2007 POKEMON ESPEON GOLD STAR PSA 8 POP SERIES 5
+  // 16/17" — the "16/17" was still cut.
   const body = (
     <>
-      <span className="flex min-w-0 flex-1 items-start gap-3">
+      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1">
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-medium tracking-[0.08em] whitespace-nowrap uppercase ${BADGE_STYLE[row.source]}`}>
           {row.badge ?? BADGE[row.source]}
         </span>
-        <span className="min-w-0 flex-1 text-left">
-          <span className="line-clamp-2 overflow-hidden text-sm leading-snug text-[#f3ecdf]">{row.label}</span>
+        <span className="min-w-0 basis-full text-left sm:flex-1">
+          <span className="line-clamp-3 overflow-hidden text-sm leading-snug text-[#f3ecdf] sm:line-clamp-2">{row.label}</span>
           {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
         </span>
       </span>
@@ -283,13 +291,19 @@ export function MarketStrip({ summary, notice }: { summary: FeedSummary; notice?
           {marketCaption ? <div className="mt-1 text-[11px] leading-tight text-[#b3a694]">{marketCaption}</div> : null}
         </div>
       ) : summary.marketNote ? (
-        <div className="min-w-0 shrink-0 sm:border-r sm:border-white/10 sm:pr-6">
+        // The no-graded-quote note is the widest thing in the strip: at
+        // its old max-w-xs (320px) with shrink-0 it pinned the strip to
+        // 320px, which is wider than the desk panel's ~224px column at
+        // 390px — the whole page went 474px wide and every row clipped
+        // on both edges. Below sm the block takes the full row and the
+        // note wraps inside it; sm+ keeps the old capped width.
+        <div className="w-full min-w-0 sm:w-auto sm:border-r sm:border-white/10 sm:pr-6">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Market</span>
             <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
           </div>
           <div className="mt-1 font-serif text-3xl leading-none text-[#d4a574]">—</div>
-          <div className="mt-1 max-w-xs text-[11px] leading-snug text-[#b3a694]">{summary.marketNote}</div>
+          <div className="mt-1 max-w-full text-[11px] leading-snug text-[#b3a694] sm:max-w-xs">{summary.marketNote}</div>
         </div>
       ) : (
         <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
