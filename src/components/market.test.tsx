@@ -364,7 +364,8 @@ test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, an
   // "—" for Market with the raw number cited inline (labelled raw,
   // stale-dated), the TCGplayer row under "Reference prices" saying what
   // it is, no "Ended recently" section (no sales rows), and eBay
-  // click-throughs whose _nkw carries #16 — never the 16/17 fraction.
+  // click-throughs whose _nkw carries #16 and the PSA 8 grade words —
+  // the same words as the lane query — never the 16/17 fraction.
   const espeon: PublicCard = {
     ...card,
     id: "pop5-16",
@@ -410,7 +411,7 @@ test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, an
   assert.ok(html.includes("raw, Near Mint, from TCGplayer sales"), "TCGplayer row states scope and source");
   assert.ok(!html.includes("not PSA 8"), "no grade disclaimer inside a TCGplayer-badged row");
   assert.equal(html.indexOf("Ended recently"), -1, "no sales rows, so no Ended recently section");
-  assert.ok(html.includes("_nkw=Pokemon+Espeon+Gold+Star+POP+Series+5+%2316"), "eBay link queries #16");
+  assert.ok(html.includes("_nkw=Pokemon+Espeon+Gold+Star+POP+Series+5+%2316+PSA+8"), "eBay link queries #16 PSA 8 — the lane's words");
   assert.ok(!html.includes("16%2F17"), "no 16/17 fraction in any eBay link");
   assert.ok(!html.includes("16/17"), "no raw 16/17 fraction anywhere on the page");
 });

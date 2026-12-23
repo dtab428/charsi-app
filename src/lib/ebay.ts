@@ -1,6 +1,6 @@
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
-import { ebayKeywordTerms, ebaySearchUrl } from "./links";
+import { ebayKeywordTerms, ebaySearchUrl, gradeKeywordTerms } from "./links";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -51,17 +51,17 @@ function lane(card: PublicCard, kind: "auction" | "bin", status: ListingLane["st
   const printing = scope.printing;
   const grading = scope.grade && scope.grade !== "raw" ? scope.grade : null;
   const finish = finishOf(printing) === "reverse" ? "reverse holo" : finishOf(printing) === "holo" ? "holo" : "";
-  return { status, listings, searchUrl: ebaySearchUrl(card, kind, grading, finish, scope.wear ?? null, editionOf(printing)), notice };
+  return { status, listings, searchUrl: ebaySearchUrl(card, kind, grading, finish, scope.wear ?? null, editionOf(printing), scope.grade === "raw"), notice };
 }
 
-function searchQuery(card: PublicCard, scope: ListingScope): string {
+/** Exported for the link/lane agreement test: the lane query words. */
+export function searchQuery(card: PublicCard, scope: ListingScope): string {
   // The keyword tokens are the shared ebayKeywordTerms (links.ts) — the
   // same tokens the "Open eBay" link puts in _nkw, so the lane and the
-  // link can never disagree. Grade keywords stay in q (the Browse API
-  // lane query): the lane query "Pokemon Espeon Gold Star POP #16 PSA 8"
-  // returns exact matches, and the client matchers still enforce grade.
-  // _nkw never carries grade — there it travels only as aspect params.
-  const grade = scope.grade && scope.grade !== "raw" ? `${scope.grade.company} ${scope.grade.grade}` : scope.grade === "raw" ? "-PSA -BGS -CGC -SGC -TAG -graded" : "";
+  // link can never disagree. The grade words are the shared
+  // gradeKeywordTerms (links.ts) — the link's _nkw carries the same
+  // words, so a click-through shows what the lane shows.
+  const grade = gradeKeywordTerms(scope.grade && scope.grade !== "raw" ? scope.grade : null, scope.grade === "raw");
   return [ebayKeywordTerms(card), finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
     .filter(Boolean)
     .join(" ")

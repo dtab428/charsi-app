@@ -132,10 +132,13 @@ function time(value: string | null): number {
 }
 
 function listingRow(listing: Listing, kind: "auction" | "bin", index: number, show: MoneyFormat): FeedRow {
+  // Dec 22 (live page check): the $35,000 PSA 8 sat under one "LIVE
+  // NOW" heading with no format label — Dan could not tell it was Buy
+  // It Now. Every live row says which format it is, first in its sub.
   const parts =
     kind === "auction"
-      ? [listing.bids != null ? `${listing.bids} ${listing.bids === 1 ? "bid" : "bids"}` : null, listing.shipping, listing.condition]
-      : [listing.shipping, listing.condition];
+      ? ["Auction", listing.bids != null ? `${listing.bids} ${listing.bids === 1 ? "bid" : "bids"}` : null, listing.shipping, listing.condition]
+      : ["Buy It Now", listing.shipping, listing.condition];
   return {
     id: `${kind}-${listing.url}`,
     source: "ebay",
@@ -151,8 +154,32 @@ function listingRow(listing: Listing, kind: "auction" | "bin", index: number, sh
   };
 }
 
-function laneLinkRow(card: PublicCard, lane: ListingLane, kind: "auction" | "bin", grading: Grading | null, order: number, finish = "", wear?: Wear, edition?: Edition | null): FeedRow {
+function laneLinkRow(card: PublicCard, lane: ListingLane, kind: "auction" | "bin", grading: Grading | null, order: number, finish = "", wear?: Wear, edition?: Edition | null, raw = false): FeedRow {
   const graded = grading ? ` · ${grading.company} ${grading.grade}` : "";
+  // An empty auction lane is a true empty lane, not a broken search.
+  // Dec 22, live: no PSA 8 Espeon Gold Star auction is live, so the
+  // auction search returns 0 results — but the page linked out to it as
+  // if it were a live lane. Say so plainly and point at the Buy It Now
+  // search instead, where the live copies are. Only when eBay actually
+  // answered with nothing (status "empty", no notice): while the lane
+  // is still loading the caller passes the "Checking eBay" notice, and
+  // unconfigured/error lanes keep their fallback link below.
+  if (kind === "auction" && lane.status === "empty" && !lane.notice) {
+    const gradeWords = grading ? ` ${grading.company} ${grading.grade}` : "";
+    return {
+      id: `auction-link${graded}`,
+      source: "ebay",
+      label: `Auctions${graded}`,
+      sub: `No live${gradeWords} auctions right now — see Buy It Now.`,
+      value: "Open eBay",
+      when: null,
+      href: ebaySearchUrl(card, "bin", grading, finish, wear, edition, raw),
+      link: true,
+      quiet: true,
+      at: 0,
+      order,
+    };
+  }
   let sub = kind === "auction" ? "Ending soonest first" : "Newest listings first";
   if (lane.status === "unconfigured") sub += ". Live listings appear here once an eBay key is connected.";
   else if (lane.status === "empty") sub = lane.notice ?? "No live listings right now. Open eBay to check.";
@@ -164,7 +191,7 @@ function laneLinkRow(card: PublicCard, lane: ListingLane, kind: "auction" | "bin
     sub,
     value: "Open eBay",
     when: null,
-    href: grading || finish || wear || edition ? ebaySearchUrl(card, kind, grading, finish, wear, edition) : lane.searchUrl || ebaySearchUrl(card, kind),
+    href: grading || finish || wear || edition ? ebaySearchUrl(card, kind, grading, finish, wear, edition, raw) : lane.searchUrl || ebaySearchUrl(card, kind),
     link: true,
     // This row stands in for absent listings — a quiet line, not a card.
     quiet: true,
@@ -463,8 +490,8 @@ export function buildFeed(input: {
       const asked = finishTerm(variant?.key);
       const edition = editionOf(variant?.key);
       const listedWear = openWear ? undefined : wear;
-      live.push(...(auctionRows.length > 0 ? auctionRows : [laneLinkRow(card, auctions, "auction", null, 0, asked, listedWear, edition)]));
-      live.push(...(binRows.length > 0 ? binRows : [laneLinkRow(card, buyNow, "bin", null, 1, asked, listedWear, edition)]));
+      live.push(...(auctionRows.length > 0 ? auctionRows : [laneLinkRow(card, auctions, "auction", null, 0, asked, listedWear, edition, filters.condition === "raw")]));
+      live.push(...(binRows.length > 0 ? binRows : [laneLinkRow(card, buyNow, "bin", null, 1, asked, listedWear, edition, filters.condition === "raw")]));
       if (filters.condition === "all") notice = "Live listings include raw cards and graded slabs. Choose Raw or a grade to narrow them.";
       else if (!openWear && auctionRows.length + binRows.length === 0) notice = `No ${WEAR_LABEL[wear]} listing stated that condition. The eBay link searches it.`;
     }

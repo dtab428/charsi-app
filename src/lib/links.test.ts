@@ -37,7 +37,8 @@ test("a played raw link asks TCGplayer and eBay for that wear", () => {
   const damaged = ebaySearchUrl(umbreon, "sold", null, "", "DMG");
   assert.equal(new URL(damaged).searchParams.get("_nkw")?.includes("damaged"), true);
   assert.equal(damaged.includes("Card%2520Condition"), false);
-  // The number is the bare catalog number, never the n/total fraction.
+  // The number is the bare catalog number — the default format for an
+  // alphanumeric number is the number itself, with no fraction.
   const keywords = new URL(ebay).searchParams.get("_nkw") ?? "";
   assert.equal(keywords.includes("BW93"), true);
   assert.equal(keywords.includes("BW93/101"), false);
@@ -75,10 +76,13 @@ test("a Japanese set name searches without 'Card' and without a split accent", (
 
 test("Gold Star Espeon searches #16, never the 16/17 fraction", () => {
   // The Espeon bug (Dec 22): searchPhrase built "Pokemon Espeon Gold
-  // Star POP Series 5 16/17" and eBay exact-match failed on the
-  // fraction, so the click-through returned "no exact matches found"
-  // while the lane query "Pokemon Espeon Gold Star POP #16 PSA 8"
-  // returned exact matches. One shared builder now serves both.
+  // Star POP Series 5 16/17" and the fraction token matched nothing —
+  // eBay matches search words against the words in listing titles, and
+  // POP Series 5 sellers write "#16", never "16/17", so the $35,000
+  // PSA 8 dropped under "Results matching fewer words" while the lane
+  // query "Pokemon Espeon Gold Star POP #16 PSA 8" returned exact
+  // matches. One shared builder now serves both. The rule is per-card,
+  // not a blanket ban on fractions — see the 4/113 test below.
   const espeon = {
     name: "Espeon ★",
     setId: "pop5",
@@ -91,10 +95,13 @@ test("Gold Star Espeon searches #16, never the 16/17 fraction", () => {
   const href = ebaySearchUrl(espeon, "bin", { company: "PSA", grade: "8" });
   const url = new URL(href);
   const keywords = url.searchParams.get("_nkw") ?? "";
-  assert.equal(keywords, "Pokemon Espeon Gold Star POP Series 5 #16");
+  // Dec 22 follow-up: the link's _nkw carries the same words as the
+  // lane query — "#16 PSA 8" — so a click-through shows what the lane
+  // shows. The grade filters stay as aspect params too.
+  assert.equal(keywords, "Pokemon Espeon Gold Star POP Series 5 #16 PSA 8");
   assert.doesNotMatch(keywords, /\d+\/\d+/, "no set-total fraction in _nkw");
   assert.doesNotMatch(keywords, /[()]/, "no parentheses in _nkw");
-  assert.equal(keywords.includes("PSA"), false, "grade is never a keyword in _nkw");
+  assert.equal(keywords.includes("PSA 8"), true, "grade words ride in _nkw, the same words the lane query carries");
   // Grade travels only as aspect params.
   assert.equal(url.searchParams.get("Graded"), "Yes");
   assert.equal(url.searchParams.get("Grade"), "8");
@@ -105,6 +112,56 @@ test("Gold Star Espeon searches #16, never the 16/17 fraction", () => {
   assert.equal(new URL(fanaticsSearchUrl(espeon)).searchParams.get("q"), "site:fanaticscollect.com Pokemon Espeon Gold Star POP Series 5 #16");
   assert.equal(new URL(altSearchUrl(espeon)).searchParams.get("q"), "site:alt.xyz Pokemon Espeon Gold Star POP Series 5 #16");
   assert.equal(new URL(facebookSearchUrl(espeon)).searchParams.get("query"), "Pokemon Espeon Gold Star POP Series 5 #16");
+});
+
+test("Espeon 4/113 searches the fraction its sellers write", () => {
+  // The Dec 22 correction to the Espeon fix: the rule is the number
+  // format sellers actually write for that card, not a blanket ban on
+  // fractions. POP Series 5 sellers write "#16", but EX Delta Species
+  // sellers write "4/113" — Dan's live re-test returned 160 eBay
+  // results for "Espeon 4/113". A card whose sellers write the
+  // fraction overrides the default via sellerNumberFormat, and the
+  // fraction passes through the shared builder and every outbound link.
+  const espeon = {
+    name: "Espeon",
+    setId: "ex1",
+    setName: "EX Delta Species",
+    number: "4",
+    printedTotal: 113,
+    sellerNumberFormat: "fraction",
+  } as PublicCard;
+  assert.equal(ebayKeywordTerms(espeon), "Pokemon Espeon EX Delta Species 4/113");
+  assert.equal(searchPhrase(espeon), "Pokemon Espeon EX Delta Species 4/113");
+  const href = ebaySearchUrl(espeon, "bin", { company: "PSA", grade: "8" });
+  // The graded link carries the lane's words: fraction + grade.
+  assert.equal(new URL(href).searchParams.get("_nkw"), "Pokemon Espeon EX Delta Species 4/113 PSA 8");
+  assert.equal(new URL(goldinSearchUrl(espeon)).searchParams.get("q"), "Pokemon Espeon EX Delta Species 4/113");
+  // Without the override the same card defaults to #4.
+  const plain = {
+    name: "Espeon",
+    setId: "ex1",
+    setName: "EX Delta Species",
+    number: "4",
+    printedTotal: 113,
+  } as PublicCard;
+  assert.equal(ebayKeywordTerms(plain), "Pokemon Espeon EX Delta Species #4");
+});
+
+test("a raw eBay link excludes graded keywords, like the raw lane query", () => {
+  // The lane query for a raw view carries "-PSA -BGS -CGC -SGC -TAG
+  // -graded"; the link's _nkw carries the same words, so a raw
+  // click-through shows raw copies, not slabs.
+  const espeon = {
+    name: "Espeon ★",
+    setId: "pop5",
+    setName: "POP Series 5",
+    number: "16",
+    printedTotal: 17,
+  } as PublicCard;
+  const keywords = new URL(ebaySearchUrl(espeon, "bin", null, "", null, null, true)).searchParams.get("_nkw") ?? "";
+  assert.equal(keywords, "Pokemon Espeon Gold Star POP Series 5 #16 -PSA -BGS -CGC -SGC -TAG -graded");
+  // Without the raw flag the exclusions stay out.
+  assert.equal(new URL(ebaySearchUrl(espeon, "bin")).searchParams.get("_nkw"), "Pokemon Espeon Gold Star POP Series 5 #16");
 });
 
 test("a gold-star card searches with the words, never the ★ glyph", () => {
@@ -129,7 +186,7 @@ test("a graded eBay search uses Graded, Grade, and Professional Grader", () => {
   assert.equal(url.searchParams.get("Professional%20Grader"), "Professional%20Sports%20Authenticator%20%28PSA%29");
   assert.equal(href.includes("Professional%2520Grader=Professional%2520Sports%2520Authenticator%2520%2528PSA%2529"), true);
   const keywords = url.searchParams.get("_nkw") ?? "";
-  assert.equal(keywords.includes("PSA"), false);
+  assert.equal(keywords.includes("PSA 7"), true, "grade words ride in _nkw");
   assert.equal(keywords.includes("Umbreon"), true);
   assert.equal(keywords.includes("BW93"), true);
   assert.equal(keywords.includes("BW93/101"), false);

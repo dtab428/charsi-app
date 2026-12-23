@@ -240,6 +240,73 @@ test("graded view with no graded quote shows — for Market and cites the raw pr
   assert.doesNotMatch(result.notice ?? "", /market number above is the raw card/);
 });
 
+// An empty auction lane is a true empty lane, not a broken search
+// (Dec 22 follow-up): no PSA 8 Espeon Gold Star auction is live, so the
+// auction search returns 0 results. The feed must say so plainly and
+// point at the Buy It Now search instead of linking out to the dead
+// auction search — and the live BIN row still renders.
+test("empty auction lane says so honestly and points at Buy It Now", () => {
+  const quote = makeQuote([variant("holofoil", 1900)], null, []);
+  const result = feed(quote, lane("empty", []), lane("live", [listing(35000)]), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  const row = result.live.find((entry) => entry.id === "auction-link · PSA 8");
+  assert.ok(row, "empty auction lane renders a row");
+  assert.equal(row.label, "Auctions · PSA 8");
+  assert.equal(row.sub, "No live PSA 8 auctions right now — see Buy It Now.");
+  assert.equal(row.value, "Open eBay");
+  assert.equal(row.quiet, true);
+  const href = new URL(row.href ?? "");
+  assert.equal(href.searchParams.get("LH_BIN"), "1", "the row points at the Buy It Now search");
+  assert.equal(href.searchParams.has("LH_Auction"), false, "no link to the 0-result auction search");
+  assert.equal(href.searchParams.get("_nkw"), "Pokemon Umbreon ex Unseen Forces #112 PSA 8", "the BIN link carries the lane's words");
+  assert.equal(result.live.some((entry) => (entry.href ?? "").includes("LH_Auction")), false, "no live row links to an auction search");
+  // (b) The section's only "Open eBay" link is the empty-auction row —
+  // it must be the BIN search, not the dead auction search.
+  const openEbay = result.live.filter((entry) => entry.value === "Open eBay");
+  assert.equal(openEbay.length, 1, "one Open eBay link in the live section");
+  assert.equal(new URL(openEbay[0]!.href ?? "").searchParams.get("LH_BIN"), "1");
+  const bin = result.live.find((entry) => entry.id.startsWith("bin-"));
+  assert.ok(bin, "the live Buy It Now listing still renders");
+  assert.equal(bin.value, "$35,000");
+  // (a) The fixed-price listing says Buy It Now on its face.
+  assert.match(bin.sub ?? "", /^Buy It Now/);
+});
+
+// Live rows say which format they are: a fixed-price listing is
+// labelled Buy It Now, an auction is labelled Auction.
+test("live rows label their format — Buy It Now and Auction", () => {
+  const quote = makeQuote([variant("holofoil", 250)]);
+  const auctionListing = { ...listing(3200), bids: 3, endsAt: "2026-12-25T00:00:00.000Z" };
+  const result = feed(quote, lane("live", [auctionListing]), lane("live", [listing(4000)]), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  const auction = result.live.find((entry) => entry.id.startsWith("auction-"));
+  assert.ok(auction, "the live auction listing renders");
+  assert.match(auction.sub ?? "", /^Auction/);
+  assert.match(auction.sub ?? "", /3 bids/);
+  const bin = result.live.find((entry) => entry.id.startsWith("bin-"));
+  assert.ok(bin, "the live Buy It Now listing renders");
+  assert.match(bin.sub ?? "", /^Buy It Now/);
+});
+
+// Same honest empty state in the raw/all view: no grade words, same
+// Buy It Now pointer.
+test("empty auction lane in the raw view points at Buy It Now too", () => {
+  const result = feed(makeQuote([variant("holofoil", 250)]), lane("empty", []), lane("live", [listing(300)]));
+  const row = result.live.find((entry) => entry.id === "auction-link");
+  assert.ok(row, "empty auction lane renders a row");
+  assert.equal(row.sub, "No live auctions right now — see Buy It Now.");
+  assert.equal(new URL(row.href ?? "").searchParams.get("LH_BIN"), "1");
+  assert.equal(result.live.some((entry) => (entry.href ?? "").includes("LH_Auction")), false);
+});
+
+// While the lanes are still loading the feed holds the "Checking eBay"
+// placeholder — the honest empty state must not flash in its place.
+test("empty auction lane still loading keeps the checking placeholder", () => {
+  const checking: ListingLane = { status: "empty", listings: [], searchUrl: "https://www.ebay.com/sch/i.html", notice: "Checking eBay for this card." };
+  const result = feed(makeQuote([variant("holofoil", 250)]), checking, lane("live", [listing(300)]), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  const row = result.live.find((entry) => entry.id === "auction-link · PSA 8");
+  assert.ok(row);
+  assert.equal(row.sub, "Checking eBay for this card.");
+});
+
 // Upstream dates more than 30 days old are stale, never current.
 test("a fresh quote is Refreshed and an old one is Stale since", () => {
   const freshDate = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);

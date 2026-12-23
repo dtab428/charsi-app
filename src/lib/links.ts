@@ -55,10 +55,16 @@ export function searchSetTerm(name: string): string {
 // The ONE eBay keyword builder (Dec 22 Espeon fix): the "Open eBay" link
 // (ebaySearchUrl) and the live lane query (ebay.ts searchQuery) build
 // _nkw/q from the same tokens, so a click-through can never disagree
-// with the lane. Rules: name + set term + `#<digits>` — never the
-// `n/total` fraction (eBay exact-match fails on "16/17"), never
-// parentheses. Grade travels ONLY as aspect params, never as keywords
-// in _nkw.
+// with the lane. Rules: name + set term + the number in the format
+// sellers actually write in titles for that card — `#<digits>` by
+// default (POP Series 5 sellers write "#16", never "16/17", so the
+// fraction token did not match the $35,000 PSA 8), the `n/total`
+// fraction when the card's sellers write it that way (Espeon 4/113
+// sellers write "4/113" — 160 eBay results, Dec 22 — via
+// card.sellerNumberFormat). No blanket ban either way: match the
+// sellers. Never parentheses. Grade travels as keywords in _nkw (the
+// same words the lane query carries — "PSA 8") AND as aspect params,
+// so the link and the lane can never disagree about the grade either.
 export function ebayKeywordTerms(card: PublicCard): string {
   // searchCardName swaps the catalog's ★ for the words "Gold Star" — the
   // glyph is then gone before the non-ASCII strip, so no star glyph ever
@@ -88,7 +94,19 @@ export function ebayKeywordTerms(card: PublicCard): string {
   // write #039 and never 39/40, so the lane came back empty. Plain terms
   // let eBay relax; the client matchers still enforce the exact number,
   // printing and grade.
-  const number = nintendoPromo ? digits.padStart(3, "0") : leadingZero ? "" : /^\d+$/.test(digits) ? `#${digits}` : card.number;
+  // The number term uses the format sellers actually write in titles
+  // for this card. eBay matches search words against the words in
+  // listing titles: POP Series 5 sellers write "#16", never "16/17",
+  // so the fraction token did not match the $35,000 PSA 8 (it dropped
+  // under "Results matching fewer words"). The default is therefore
+  // `#<digits>`. But a fraction is fine when sellers write it — Espeon
+  // 4/113 sellers write "4/113" — so a card can override the format
+  // with sellerNumberFormat: "fraction", which builds `n/total` from
+  // the catalog number and printed total. The override only applies
+  // where the default `#<digits>` would: the Nintendo promo and
+  // leading-zero branches above are untouched.
+  const sellerFraction = card.sellerNumberFormat === "fraction" && /^\d+$/.test(digits) && Number.isFinite(card.printedTotal) && card.printedTotal > 0;
+  const number = nintendoPromo ? digits.padStart(3, "0") : leadingZero ? "" : sellerFraction ? `${digits}/${card.printedTotal}` : /^\d+$/.test(digits) ? `#${digits}` : card.number;
   // A Japanese set name is not a term eBay sellers use — strip it the same
   // way as the name, so a Japanese card searches on its English alias plus
   // number instead of coming back empty. English set names are ASCII, so
@@ -100,11 +118,23 @@ export function ebayKeywordTerms(card: PublicCard): string {
 export function searchPhrase(card: PublicCard): string {
   // Every outbound search link (Goldin, Fanatics Collect, ALT, Facebook
   // Marketplace, Google site search) shares the one eBay keyword
-  // builder, so the `16/17` fraction can never poison a link again.
+  // builder, so the number term can never drift from the lane again.
   return ebayKeywordTerms(card);
 }
 
 export type Grading = { company: string; grade: string };
+
+// The grade words in a search query — shared by the lane query
+// (ebay.ts searchQuery) and the click-through link (ebaySearchUrl),
+// so the two can never disagree about the grade. Dec 22 follow-up:
+// the Espeon page's link carried "#16" but not "PSA 8" while the lane
+// query carried both, so link and lane disagreed. A graded view
+// searches "PSA 8"; a raw view excludes graded keywords, the same
+// exclusions the lane query uses.
+export function gradeKeywordTerms(grading: Grading | null | undefined, raw: boolean): string {
+  if (raw) return "-PSA -BGS -CGC -SGC -TAG -graded";
+  return grading ? `${grading.company} ${grading.grade}` : "";
+}
 
 export function finishTerm(variantKey: string | null | undefined): string {
   if (!variantKey) return "";
@@ -121,13 +151,14 @@ const EBAY_GRADER: Record<string, string> = {
   TAG: "Technical Authentication & Grading (TAG)",
 };
 
-export function ebaySearchUrl(card: PublicCard, lane: "auction" | "bin" | "sold", grading?: Grading | null, finish?: string, wear?: Wear | null, edition?: Edition | null): string {
+export function ebaySearchUrl(card: PublicCard, lane: "auction" | "bin" | "sold", grading?: Grading | null, finish?: string, wear?: Wear | null, edition?: Edition | null, raw?: boolean): string {
   const url = new URL("https://www.ebay.com/sch/183454/i.html");
   // _nkw is the shared keyword builder — the same tokens the live lane
-  // query uses, so the link and the lane can never disagree. Grade is
-  // never a keyword here: it travels only as the Graded/Grade aspect
-  // params below.
-  const parts = [ebayKeywordTerms(card), finish ?? "", editionClause(edition ?? null), wear === "DMG" ? "damaged" : ""];
+  // query uses, so the link and the lane can never disagree. The grade
+  // words ride in _nkw (gradeKeywordTerms, the same words the lane
+  // query carries) AND as the Graded/Grade aspect params below: the
+  // aspects filter, the keywords keep the exact-match section honest.
+  const parts = [ebayKeywordTerms(card), finish ?? "", editionClause(edition ?? null), wear === "DMG" ? "damaged" : "", gradeKeywordTerms(grading, raw ?? false)];
   url.searchParams.set("_nkw", parts.filter(Boolean).join(" "));
   url.searchParams.set("_sacat", "183454");
   if (lane === "auction") {
