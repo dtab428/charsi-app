@@ -6,6 +6,7 @@ import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
 import { asPriceCents, hasOwnPhoto } from "./marketplace";
+import { onListingCreated } from "./listing-verification";
 import { printLabel } from "./prints";
 import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
 import { isWear } from "./wear";
@@ -132,7 +133,42 @@ export async function getListing(id: string): Promise<PublicListing | null> {
     listing.timestampVerified = timestamp.timestampVerified;
     listing.timestampCheckedAt = timestamp.timestampCheckedAt;
   }
+  // Slice 19 columns (migration 026) read best-effort the same way: a
+  // pre-026 database answers null and the listing renders exactly as
+  // before, with no verification state. Nothing reads these fields
+  // for display — there is no detector yet.
+  const verification = await getVerificationInfo(id);
+  if (verification) {
+    listing.verificationStatus = verification.verificationStatus;
+    listing.verificationScore = verification.verificationScore;
+  }
   return listing;
+}
+
+/**
+ * A listing's counterfeit-detection state (slice 19, spec §18.3 +
+ * §19.3) — the future detector's status and score, both null until a
+ * detector writes them. Null when the columns are not there yet
+ * (migration 026) or the row is missing: pre-migration reads as
+ * unverified/unscored, never an error, and never a verdict.
+ */
+export async function getVerificationInfo(id: string): Promise<{
+  verificationStatus: string | null;
+  verificationScore: number | null;
+} | null> {
+  try {
+    const row = await dbOne<{
+      verification_status: string | null;
+      verification_score: number | null;
+    }>(`SELECT verification_status, verification_score FROM listings WHERE id = $1`, [id]);
+    if (!row) return null;
+    return {
+      verificationStatus: typeof row.verification_status === "string" ? row.verification_status : null,
+      verificationScore: typeof row.verification_score === "number" ? row.verification_score : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -488,6 +524,12 @@ export async function createListing(input: {
   const listing = toPublicListing(row);
   if (input.origin !== undefined) listing.origin = input.origin;
   if (input.compsSnapshot !== undefined) listing.compsSnapshot = input.compsSnapshot;
+  // Slice 19 seam (spec §18.3 + §19.3): the single listing-creation
+  // hook. Every creation path funnels through createListing, so this
+  // one call covers manual web, Discord pull drafts, API, drops, and
+  // imports. Gated OFF by default (CHARSI_CV_DETECTION_ENABLED) and
+  // never throws, so it cannot change creation behavior today.
+  onListingCreated(listing);
   return listing;
 }
 
