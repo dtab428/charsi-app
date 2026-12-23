@@ -24,6 +24,7 @@ import {
 } from "./order-store";
 import { getStripe } from "./stripe";
 import { recordCharsiSale } from "./sale-sync";
+import { billingStatusForStripeSubscription, getServerBilling, setBillingStatus } from "./server-billing";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -41,7 +42,9 @@ import type { OrderStatus } from "./orders";
  * per environment): checkout.session.completed, checkout.session.expired,
  * payment_intent.succeeded, payment_intent.payment_failed,
  * charge.refunded, charge.dispute.created, charge.dispute.closed,
- * account.updated, payout.paid, payout.failed.
+ * account.updated, payout.paid, payout.failed, plus the subscription
+ * events below (slice 12, test mode only — they only record billing
+ * state; no subscription is ever created from this code).
  */
 
 export const ALLOWED_WEBHOOK_EVENTS = [
@@ -55,6 +58,9 @@ export const ALLOWED_WEBHOOK_EVENTS = [
   "account.updated",
   "payout.paid",
   "payout.failed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
 ] as const;
 
 export type AllowedWebhookEvent = (typeof ALLOWED_WEBHOOK_EVENTS)[number];
@@ -98,6 +104,45 @@ export function shippingAddressForSession(session: Stripe.Checkout.Session): str
   if (!address) return null;
   const parts = [address.line1, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean);
   return parts.length > 0 ? parts.join(", ") : null;
+}
+
+export type CompletedSaleOrderInput = {
+  listingId: string;
+  buyerId: string;
+  buyerName: string | null;
+  sellerId: string;
+  finalCents: number;
+  feeCents: number;
+  sellerReceivesCents: number;
+  stripeCheckoutSessionId: string;
+};
+
+/**
+ * Pure: the order row for a completed sale — the 1% per-sale take
+ * (fees.ts, decided Dec 22) recorded on the order at creation, so the
+ * seller's take and Charsi's fee are on the record from the start.
+ * The checkout route and the webhook fallback below both build the
+ * order this way; the fee is never recomputed anywhere else.
+ */
+export function orderInputForCompletedSale(input: {
+  listingId: string;
+  buyerId: string;
+  buyerName: string | null;
+  sellerId: string;
+  amountCents: number;
+  sessionId: string;
+}): CompletedSaleOrderInput {
+  const fee = computeFee({ finalCents: input.amountCents, buyerId: input.buyerId, sellerId: input.sellerId });
+  return {
+    listingId: input.listingId,
+    buyerId: input.buyerId,
+    buyerName: input.buyerName,
+    sellerId: input.sellerId,
+    finalCents: input.amountCents,
+    feeCents: fee.feeCents,
+    sellerReceivesCents: fee.sellerReceivesCents,
+    stripeCheckoutSessionId: input.sessionId,
+  };
 }
 
 export type WebhookHandleResult = { handled: boolean; skipped?: boolean; reason?: string };
@@ -144,18 +189,18 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
     // The checkout route normally creates the order first; this is the
     // fallback for a session created before this code existed. Created
     // unpaid, then the shared path below marks it paid with the payment
-    // details.
-    const fee = computeFee({ finalCents: amountCents, buyerId, sellerId });
-    const id = await createOrder({
-      listingId,
-      buyerId,
-      buyerName: session.customer_details?.name ?? null,
-      sellerId,
-      finalCents: amountCents,
-      feeCents: fee.feeCents,
-      sellerReceivesCents: fee.sellerReceivesCents,
-      stripeCheckoutSessionId: session.id,
-    });
+    // details. The 1% per-sale take is recorded on the order here, the
+    // same way the checkout route records it (orderInputForCompletedSale).
+    const id = await createOrder(
+      orderInputForCompletedSale({
+        listingId,
+        buyerId,
+        buyerName: session.customer_details?.name ?? null,
+        sellerId,
+        amountCents,
+        sessionId: session.id,
+      }),
+    );
     if (!id) return { handled: false, skipped: true, reason: "payments-not-setup" };
     order = await getOrderBySessionId(session.id);
     if (!order) return { handled: false, reason: "order-missing" };
@@ -281,6 +326,34 @@ async function handleAccountUpdated(event: Stripe.Event): Promise<WebhookHandleR
   return { handled: true };
 }
 
+/**
+ * Slice 12 — subscription state from Stripe (TEST MODE ONLY). A
+ * customer.subscription.* event carries the server in
+ * metadata.guild_id (set when the subscription is created — in the
+ * Stripe dashboard in test mode, or a later slice's Checkout/portal
+ * flow). This handler only RECORDS the state Stripe reports; it never
+ * creates a subscription, a charge, or a payout, and it never assumes
+ * a charge pattern — the §17.4 dispute/chargeback design is still
+ * open, so no live payments move on the back of this. Idempotent: a
+ * redelivered event for a status already recorded is a no-op. The
+ * status change itself goes through the single funnel
+ * setBillingStatus (server-billing.ts), the `server.billing_status_changed`
+ * event for slice 22.
+ */
+async function handleSubscriptionEvent(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const subscription = event.data.object as Stripe.Subscription;
+  const guildId = typeof subscription.metadata?.guild_id === "string" ? subscription.metadata.guild_id : "";
+  if (!guildId) return { handled: false, reason: "missing-guild" };
+  const target = billingStatusForStripeSubscription(subscription.status);
+  if (!target) return { handled: false, reason: "no-transition" };
+  const current = await getServerBilling(guildId).catch(() => null);
+  if (current && current.billingStatus === target && current.stripeSubscriptionId === subscription.id) {
+    return { handled: true, reason: "duplicate" };
+  }
+  const ok = await setBillingStatus(guildId, target, { stripeSubscriptionId: subscription.id });
+  return ok ? { handled: true } : { handled: false, skipped: true, reason: "billing-not-setup" };
+}
+
 async function handlePayout(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
   const payout = event.data.object as Stripe.Payout;
   const failed = event.type === "payout.failed";
@@ -323,6 +396,10 @@ export async function handleStripeEvent(event: Stripe.Event, origin: string = de
     case "payout.paid":
     case "payout.failed":
       return handlePayout(event, origin);
+    case "customer.subscription.created":
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+      return handleSubscriptionEvent(event);
     default:
       return { handled: false, reason: "not-subscribed" };
   }

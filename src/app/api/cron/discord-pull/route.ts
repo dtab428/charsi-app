@@ -242,6 +242,9 @@ export async function GET(request: Request) {
             printSlug,
             priceCents: parsed.priceCents,
             sellerName: normalized.authorName,
+            // Slice 12: a draft's seller is its post author — the same
+            // id the badge lookup reads in the favorites cron.
+            sellerId: normalized.authorId,
             company,
             grade,
             createdAt: new Date().toISOString(),

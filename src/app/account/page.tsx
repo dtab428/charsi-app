@@ -13,6 +13,9 @@ import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
 import type { Order } from "@/lib/orders";
+import { discordAccountAgeDays } from "@/lib/reputation";
+import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
+import { feeFramingLine } from "@/lib/server-billing";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
@@ -32,9 +35,18 @@ const PAYOUT_NOTICES: Record<string, string> = {
   refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string }> }) {
+const BADGE_NOTICES: Record<string, string> = {
+  granted: "Seller badge granted — it shows on your listings and in Discord alerts.",
+  already: "You already have the Seller badge.",
+  "too-new": "Your Discord account needs to be at least 30 days old before the Seller badge is available.",
+  "unknown-age": "Charsi could not read your Discord account age, so the Seller badge is not available yet.",
+  attestation: "Confirm the attestation to get the Seller badge.",
+  error: "The Seller badge needs the database update (migration 020) before it can be granted.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; badge?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts } = (await searchParams) ?? {};
+  const { alerts, payouts, badge } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -50,7 +62,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} badgeNotice={badge ? (BADGE_NOTICES[badge] ?? null) : null} />
         )}
       </main>
     </div>
@@ -87,7 +99,30 @@ async function saveAlertEmail(formData: FormData) {
   redirect(`/account?alerts=${outcome}`);
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null }) {
+/** Slice 12: grant the Seller badge — Discord account 30+ days old + a one-click attestation. The grant itself goes through the single funnel grantSellerBadge (seller-badge.ts). */
+async function verifySellerBadge(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?badge=error");
+  const attested = formData.get("attested") === "on";
+  try {
+    const result = await grantSellerBadge(user.id, { attested });
+    if (result.granted) redirect("/account?badge=granted");
+    if (result.badge) redirect("/account?badge=already");
+    if (!result.eligibility.eligible) {
+      const reason = result.eligibility.reasons[0];
+      redirect(`/account?badge=${reason === "account-too-new" ? "too-new" : reason === "unknown-account-age" ? "unknown-age" : "attestation"}`);
+    }
+    // Eligible but no badge came back: the badge table is not there
+    // yet (migration 020 not applied).
+    redirect("/account?badge=error");
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?badge=error");
+    throw error;
+  }
+}
+
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, badgeNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; badgeNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -112,6 +147,18 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
   // when the tables aren't there yet, never an error page.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
   let realOrders: Order[] = [];
+  // Slice 12: the Seller badge. Reads as "no badge" until migration
+  // 020 is applied — never an error page. Account age comes from the
+  // Discord snowflake itself (reputation.ts), so no lookup is needed.
+  let sellerBadge = null as Awaited<ReturnType<typeof getSellerBadge>> | null;
+  let sellerAccountAgeDays: number | null = null;
+  try {
+    sellerBadge = await getSellerBadge(userId);
+    sellerAccountAgeDays = discordAccountAgeDays(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
+  const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
   try {
     const connect = await getConnectAccount(userId);
     if (connect) {
@@ -149,6 +196,29 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
       </section>
 
       <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Seller badge</h3>
+        {sellerBadge ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
+            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; members never pay for roles or the badge.</p>
+            {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
+          </div>
+        ) : (
+          <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">
+              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — members never pay for roles or the badge — and it is a trust signal, not a guarantee.
+            </p>
+            <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
+            <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
+              <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
+            </label>
+            {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
+            <Button type="submit">Verify me as a seller</Button>
+          </form>
+        )}
+      </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>

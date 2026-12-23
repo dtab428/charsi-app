@@ -135,6 +135,9 @@ export function ListingDetail({
   paymentMode = "unconfigured",
   canPayNow = false,
   orderUnpaid = false,
+  sellerBadge = null,
+  sellerReputationLine = null,
+  feeFraming = null,
 }: {
   listing: PublicListing;
   viewerId: string | null;
@@ -145,6 +148,12 @@ export function ListingDetail({
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
   orderUnpaid?: boolean;
+  /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
+  sellerBadge?: { label: string; line: string } | null;
+  /** Slice 12: the seller's reputation line (reputation.ts), or null when it could not be read. */
+  sellerReputationLine?: string | null;
+  /** Slice 12: the fee framing line, only for the seller themself. */
+  feeFraming?: string | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -840,8 +849,15 @@ export function ListingDetail({
             {showTimestampBadge ? (
               <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{TIMESTAMP_BADGE_LABEL}</span>
             ) : null}
+            {sellerBadge ? (
+              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]" title={sellerBadge.line}>
+                {sellerBadge.label}
+              </span>
+            ) : null}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
+          {sellerReputationLine ? <p className="text-sm text-[#b3a694]">{sellerReputationLine}</p> : null}
+          {feeFraming ? <p className="text-sm leading-relaxed text-[#b3a694]">{feeFraming}</p> : null}
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">

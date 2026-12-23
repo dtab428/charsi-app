@@ -5,6 +5,9 @@ import { ListingDetail } from "@/components/listing-detail";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
+import { getSellerReputation, reputationLine } from "@/lib/reputation";
+import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
+import { feeFramingLine } from "@/lib/server-billing";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -37,6 +40,12 @@ export default async function ListingPage({ params }: { params: Params }) {
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   const stripe = stripeStatus();
   const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
+  // Slice 12: the Seller badge + reputation for this listing's seller.
+  // Both read as "none" until migration 020 is applied — the page
+  // never errors for it. The badge label + line are computed here so
+  // the client component never imports a server-only module.
+  const sellerBadge = await getSellerBadge(listing.sellerId).catch(() => null);
+  const sellerReputation = await getSellerReputation(listing.sellerId).catch(() => null);
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -47,6 +56,9 @@ export default async function ListingPage({ params }: { params: Params }) {
           paymentMode={paymentMode}
           canPayNow={canPayNow}
           orderUnpaid={orderUnpaid}
+          sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
+          sellerReputationLine={sellerReputation ? reputationLine(sellerReputation) : null}
+          feeFraming={user?.id === listing.sellerId ? feeFramingLine() : null}
           verification={
             verification
               ? {

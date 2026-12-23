@@ -164,6 +164,8 @@ export type RecentListing = {
   printSlug: string;
   priceCents: number;
   sellerName: string;
+  /** Slice 12: the seller's user id — the favorites cron reads the Seller badge off it for the DM embed. */
+  sellerId: string;
   createdAt: string;
   /** Grading on the Charsi listing, null for a raw copy (slice 5: grade-scoped favorites only match listings at their grade). */
   company: string | null;
@@ -375,7 +377,7 @@ export async function listRecentActiveListings(cardIds: string[], since: Date, l
   if (cardIds.length === 0) return [];
   return dbQuery<RecentListing>(
     `SELECT id, card_id AS "cardId", print_slug AS "printSlug", price_cents AS "priceCents",
-            seller_name AS "sellerName", company, grade,
+            seller_name AS "sellerName", seller_id AS "sellerId", company, grade,
             to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
        FROM listings
       WHERE status = 'active' AND card_id = ANY($1) AND created_at >= $2

@@ -90,6 +90,15 @@ describe("buildAlertDMEmbeds", () => {
     assert.doesNotMatch(embed.description ?? "", /Timestamp photo/);
     assert.doesNotMatch(embed.footer?.text ?? "", /Timestamp photo/);
   });
+
+  // Slice 12: the Seller badge in Discord embeds — a trust signal,
+  // never a guarantee, and never shown for an unbadged seller.
+  it("marks a badged seller's listing and shows nothing for an unbadged one", () => {
+    const [embed] = buildAlertDMEmbeds([listing({ sellerBadged: true })]) as [DiscordEmbed];
+    assert.match(embed.description ?? "", /✓ Seller badge/);
+    const [plain] = buildAlertDMEmbeds([listing()]) as [DiscordEmbed];
+    assert.doesNotMatch(plain.description ?? "", /Seller badge/);
+  });
 });
 
 describe("sendDiscordDM", () => {

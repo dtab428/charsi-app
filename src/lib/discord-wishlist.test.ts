@@ -17,6 +17,7 @@ function draft(overrides: Partial<DraftedPostListing> = {}): DraftedPostListing 
     printSlug: "holo",
     priceCents: 200_000,
     sellerName: "Dan",
+    sellerId: "111111111111111111",
     createdAt: NOW.toISOString(),
     company: "PSA",
     grade: "8",
