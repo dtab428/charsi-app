@@ -17,10 +17,10 @@ import {
 /**
  * Real checkout for one listing (design Q1/Q3/Q5). Creates a Stripe
  * Checkout Session on the seller's Connect account (destination charge,
- * fee as application_fee_amount — zero until the fee model lands),
- * soft-reserves the listing for one hour, and records the order as
- * unpaid. The webhook flips the order to paid and the listing to sold
- * when the payment completes.
+ * fee as application_fee_amount — 1% per sale, decided Dec 22, spec
+ * §17.3), soft-reserves the listing for one hour, and records the order
+ * as unpaid. The webhook flips the order to paid and the listing to
+ * sold when the payment completes.
  *
  * Fixed-price: the listing must be active (or reserved for this buyer —
  * an accepted offer, or a session already in flight). Auctions: the

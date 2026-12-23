@@ -136,6 +136,8 @@ export function ListingDetail({
   viewerId,
   verification,
   paymentMode = "unconfigured",
+  sellerBadge = null,
+  feeFraming = null,
   canPayNow = false,
   orderUnpaid = false,
   sellerReputation = null,
@@ -151,6 +153,10 @@ export function ListingDetail({
   verification?: ListingVerification | null;
   /** Stripe mode for this environment: test, live, or unconfigured. Drives the Buy button copy. */
   paymentMode?: "test" | "live" | "unconfigured";
+  /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
+  sellerBadge?: { label: string; line: string } | null;
+  /** Slice 12: the fee framing line, only for the seller themself. */
+  feeFraming?: string | null;
   /** The viewer is the buyer of an unpaid order on this listing — show Pay now. */
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
@@ -868,6 +874,7 @@ export function ListingDetail({
             ) : null}
           </div>
           {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
+          {feeFraming ? <p className="text-sm leading-relaxed text-[#b3a694]">{feeFraming}</p> : null}
           <p className="text-sm text-[#b3a694]">
             Sold by {listing.sellerName}
             {listing.quantity > 1 ? ` · ${listing.quantity} copies` : " · 1 copy"}
@@ -876,6 +883,11 @@ export function ListingDetail({
             ) : null}
             {showTimestampBadge ? (
               <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{TIMESTAMP_BADGE_LABEL}</span>
+            ) : null}
+            {sellerBadge ? (
+              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]" title={sellerBadge.line}>
+                {sellerBadge.label}
+              </span>
             ) : null}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}

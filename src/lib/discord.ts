@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { AlertListing } from "./email";
+import { SELLER_BADGE_LABEL } from "./seller-badge";
 import { TIMESTAMP_BADGE_LABEL, TIMESTAMP_BADGE_NOTE_SHORT } from "./timestamp-photo";
 
 /**
@@ -63,7 +64,9 @@ function alertLine(listing: AlertListing): string {
   // Slice 9: the timestamp-photo badge, in the same honest words as the
   // web listing page — "photo included", never "verified" or a guarantee.
   const badge = listing.timestampPhotoIncluded ? ` · ${TIMESTAMP_BADGE_LABEL}` : "";
-  return `- [${label}](${listing.url}) — ${price}${badge}`;
+  // Slice 12: the Seller badge — a trust signal, never a guarantee.
+  const sellerBadge = listing.sellerBadged ? ` · ${SELLER_BADGE_LABEL}` : "";
+  return `- [${label}](${listing.url}) — ${price}${badge}${sellerBadge}`;
 }
 
 /**

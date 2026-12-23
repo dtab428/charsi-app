@@ -35,6 +35,7 @@ function recent(overrides: Partial<RecentListing> = {}): RecentListing {
     printSlug: "1st-edition-holo",
     priceCents: 30000,
     sellerName: "Seller",
+    sellerId: "seller-1",
     createdAt: "2026-12-02T18:00:00.000Z",
     company: null,
     grade: null,

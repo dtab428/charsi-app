@@ -13,6 +13,7 @@ import {
 } from "@/lib/ebay-alerts";
 import { buildAlertEmail, emailConfigured, sendEmail, type AlertListing } from "@/lib/email";
 import { getTimestampPhotoUrls } from "@/lib/marketplace-store";
+import { getSellerBadges } from "@/lib/seller-badge";
 import { hasTimestampPhoto } from "@/lib/timestamp-photo";
 import {
   MAX_FAVORITES_PER_RUN,
@@ -123,6 +124,10 @@ export async function GET(request: Request) {
     // batched read. Best-effort — an empty map pre-migration 016, so
     // the embeds simply show no badge until Dan applies it.
     const timestampPhotos = await getTimestampPhotoUrls(recent.map((listing) => listing.id));
+    // Slice 12: live Seller badges for this run's sellers, one batched
+    // read. Best-effort — an empty map pre-migration 020, so the
+    // embeds simply show no badge until Dan applies it.
+    const sellerBadges = await getSellerBadges(recent.map((listing) => listing.sellerId));
     const catalog = getCatalog();
     // eBay pass setup: pick the stalest favorites across all alert
     // users. A missing ebay_favorite_checks table (migration 006 not
@@ -172,6 +177,10 @@ export async function GET(request: Request) {
             // badge for published Discord listings with an attested
             // photo. The email builder ignores this field.
             timestampPhotoIncluded: hasTimestampPhoto({ timestampPhotoUrl: timestampPhotos.get(listing.id) ?? null }),
+            // Slice 12: the Discord DM embed carries the Seller badge
+            // for listings whose seller holds a live badge. The email
+            // builder ignores this field.
+            sellerBadged: sellerBadges.has(listing.sellerId),
           })),
         );
         // eBay pass for this user: only the favorites this run selected,

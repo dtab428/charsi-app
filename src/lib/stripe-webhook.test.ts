@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isAllowedStripeEvent, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession } from "./stripe-webhook";
+import { isAllowedStripeEvent, orderInputForCompletedSale, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession } from "./stripe-webhook";
 import type Stripe from "stripe";
 
 describe("isAllowedStripeEvent", () => {
@@ -9,9 +9,43 @@ describe("isAllowedStripeEvent", () => {
     assert.equal(isAllowedStripeEvent("charge.dispute.created"), true);
     assert.equal(isAllowedStripeEvent("payout.paid"), true);
     assert.equal(isAllowedStripeEvent("account.updated"), true);
+    // Slice 12: subscription events only record billing state (test mode).
+    assert.equal(isAllowedStripeEvent("customer.subscription.created"), true);
+    assert.equal(isAllowedStripeEvent("customer.subscription.updated"), true);
+    assert.equal(isAllowedStripeEvent("customer.subscription.deleted"), true);
     assert.equal(isAllowedStripeEvent("customer.created"), false);
     assert.equal(isAllowedStripeEvent("invoice.paid"), false);
     assert.equal(isAllowedStripeEvent(""), false);
+  });
+});
+
+describe("orderInputForCompletedSale", () => {
+  it("records the 1% per-sale take on a completed sale — fee and seller's take on the order from the start", () => {
+    const input = orderInputForCompletedSale({
+      listingId: "listing-1",
+      buyerId: "buyer-1",
+      buyerName: "Buyer",
+      sellerId: "seller-1",
+      amountCents: 120000,
+      sessionId: "cs_test_123",
+    });
+    assert.equal(input.finalCents, 120000);
+    assert.equal(input.feeCents, 1200);
+    assert.equal(input.sellerReceivesCents, 118800);
+    assert.equal(input.stripeCheckoutSessionId, "cs_test_123");
+  });
+
+  it("a small sale rounds the same way as computeFee", () => {
+    const input = orderInputForCompletedSale({
+      listingId: "listing-2",
+      buyerId: "b",
+      buyerName: null,
+      sellerId: "s",
+      amountCents: 50,
+      sessionId: "cs_test_456",
+    });
+    assert.equal(input.feeCents, 1);
+    assert.equal(input.sellerReceivesCents, 49);
   });
 });
 

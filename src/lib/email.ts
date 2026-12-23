@@ -22,6 +22,12 @@ export type AlertListing = {
    * The DM embed marks the line with it; the email builder ignores it.
    */
   timestampPhotoIncluded?: boolean;
+  /**
+   * Seller badge (slice 12, spec §16.3): the seller holds a live
+   * Seller badge (Discord account 30+ days + attestation). The DM
+   * embed marks the line with it; the email builder ignores it.
+   */
+  sellerBadged?: boolean;
 };
 
 export type AlertEmail = {
