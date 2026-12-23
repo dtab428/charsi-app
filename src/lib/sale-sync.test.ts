@@ -35,6 +35,8 @@ function listing(overrides: Partial<PublicListing> = {}): PublicListing {
     certNumber: "12345678",
     source: "charsi",
     originRef: null,
+    productType: "card",
+    title: null,
     card: null,
     printLabel: "Holo",
     createdAt: "2026-12-22T00:00:00.000Z",

@@ -1,4 +1,5 @@
 import { printLabel } from "./prints";
+import type { ProductType } from "./product-types";
 import type { PublicCard } from "./types";
 
 /**
@@ -9,7 +10,8 @@ import type { PublicCard } from "./types";
  * store, which does not survive on Vercel.
  */
 export type ListingStatus = "active" | "reserved" | "sold" | "cancelled" | "draft" | "ended";
-export type ListingKind = "raw" | "graded";
+/** 'raw' / 'graded' for cards; 'other' for non-card products (slice 14) — a download or a service is neither raw nor graded. */
+export type ListingKind = "raw" | "graded" | "other";
 /** Fixed-price sale, or a Charsi-native auction (feature 3). */
 export type ListingType = "fixed" | "auction";
 
@@ -57,6 +59,11 @@ export type ListingRow = {
   sellerId: string;
   sellerName: string;
   sellerAvatar: string | null;
+  /**
+   * The card, for card listings. "" for non-card products (slice 14) —
+   * the DB column is nullable after migration 022 and the store coerces
+   * NULL to "" here, so card-only code paths keep working unchanged.
+   */
   cardId: string;
   printSlug: string;
   kind: ListingKind;
@@ -94,6 +101,20 @@ export type ListingRow = {
   source: string;
   /** The original post/listing this was imported from, when source is not 'charsi'. */
   originRef: string | null;
+  /**
+   * What the listing sells (slice 14, spec §16.3): 'card' is the
+   * default — every listing that exists today — or 'digital_download',
+   * 'license_key', 'physical_item', 'service'. Same listing model,
+   * same checkout, same storefront. Absent on rows read before
+   * migration 022; the store defaults those to 'card'.
+   */
+  productType: ProductType;
+  /**
+   * The seller's title for a non-card listing (required there — a
+   * download or a service has no card name to show). Null for cards,
+   * which show the card name. Absent before migration 022.
+   */
+  title: string | null;
   /** How the listing was created (§21): 'auto' (bot-ingested) or 'manual' (user-created). Absent on rows read before migration 015 — the column defaults to 'manual' there, and every pre-015 listing was user-created. */
   origin?: ListingOrigin | null;
   /** Comps snapshot at ingest (§19.3), from confirmed sales only. Absent when there were no stored sales to snapshot, or before migration 015. */

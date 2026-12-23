@@ -12,6 +12,8 @@
  * (payment method, shipping address) and from the seller (tracking).
  */
 import { getDbOrder } from "./order-store";
+import type { ProductDelivery } from "./product-delivery";
+import type { ProductType } from "./product-types";
 import { SEED_ORDERS } from "./seed-orders";
 
 /** unpaid → paid → shipped → delivered; refunded; cancelled; disputed. */
@@ -54,6 +56,17 @@ export type Order = {
   isDemo: boolean;
   /** A buyer asked for a refund and the seller hasn't decided yet (real orders only). */
   refundRequested?: boolean;
+  /**
+   * Slice 14 (§16.3): what the order sells — 'card' for every order
+   * before migration 022. A non-card order shows `title` instead of
+   * `cardName`, and a paid download/key order carries its `delivery`
+   * (the file link or the key) for the buyer.
+   */
+  productType?: ProductType;
+  /** The seller's title for a non-card order; null for cards. */
+  title?: string | null;
+  /** The delivered file/key for a paid download/key order; null otherwise. */
+  delivery?: ProductDelivery | null;
 };
 
 /**
