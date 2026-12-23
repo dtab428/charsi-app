@@ -155,8 +155,8 @@ describe("billing — free 30-day pilot, then $19/mo + 1%", () => {
   });
 
   it("labels the pilot with days left and the paid tiers plainly", () => {
-    assert.equal(billingLabel(config(), new Date("2026-12-15T12:00:00.000Z")), "Free 30-day pilot — 16 days left, then $19/mo + 1% per sale");
-    assert.equal(billingLabel(config({ billingStatus: "active" })), "Active — $19/mo + 1% per sale");
+    assert.equal(billingLabel(config(), new Date("2026-12-15T12:00:00.000Z")), "Free 30-day pilot — 16 days left, then $19/mo + 2% per sale");
+    assert.equal(billingLabel(config({ billingStatus: "active" })), "Active — $19/mo + 2% per sale (seller pays, ~5% total with Stripe)");
     assert.equal(billingLabel(config({ billingStatus: "past_due" })), "Past due — update billing to keep the storefront live");
   });
 });

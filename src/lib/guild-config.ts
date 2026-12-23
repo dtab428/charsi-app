@@ -20,11 +20,11 @@ import { isSnowflake } from "./discord-scrape";
  *   storefront opt-in — storefront_enabled
  *   enlisting owner — owner_id
  *
- * Billing (spec §17.3, decided Dec 22): free 30-day pilot, then $19/month
- * server subscription + 1% per sale through Charsi; members never pay.
- * This slice stores the status only. No payment collection, no Stripe
- * subscription calls, no live payments — that is slice 12, and Stripe
- * stays test mode only.
+ * Billing (spec §17.3, decided Dec 23, superseding Dec 22's 1%): free
+ * 30-day pilot, then $19/month server subscription + 2% per sale
+ * through Charsi, paid by the seller. This slice stores the status
+ * only. No payment collection, no Stripe subscription calls, no live
+ * payments — that is slice 12, and Stripe stays test mode only.
  *
  * Degrade pattern (same as the scrape store): every read degrades when
  * migration 019 is not applied yet, so the site keeps working until Dan
@@ -50,7 +50,7 @@ export const PILOT_DAYS = 30;
 /** Server subscription once the pilot ends (spec §17.3). Display only — slice 12 collects it. */
 export const SERVER_SUBSCRIPTION_MONTHLY_CENTS = 1900;
 /** Per-sale take through Charsi (spec §17.3). Display only — slice 12 collects it. */
-export const SERVER_PER_SALE_BPS = 100;
+export const SERVER_PER_SALE_BPS = 200;
 
 export const SERVER_CATEGORIES = [
   { id: "pokemon", label: "Pokémon" },
@@ -281,9 +281,9 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
 export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
-    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 1% per sale`;
+    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale`;
   }
-  if (config.billingStatus === "active") return "Active — $19/mo + 1% per sale";
+  if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays, ~5% total with Stripe)";
   if (config.billingStatus === "past_due") return "Past due — update billing to keep the storefront live";
   return "Cancelled";
 }
@@ -537,4 +537,28 @@ export async function updateGuildSettings(input: {
     }
   }
   return toGuildConfig(row);
+}
+
+/**
+ * Remove / unsubscribe a server (§38.2 + §35 — every server row needs an
+ * obvious remove action). Owner-only: the server stops being scraped and
+ * its storefront goes dark, and billing is cancelled so the $19/mo never
+ * bills again. The row itself is kept (reversible — re-enlisting restores
+ * it), as are its channels and listings. Returns false when the database
+ * is not set up; throws GuildNotFoundError / NotManagerError otherwise.
+ */
+export async function unenlistServer(guildId: string, userId: string, memberRoles: string[] | null): Promise<boolean> {
+  const existing = await getGuildConfigRaw(guildId);
+  if (!existing) throw new GuildNotFoundError();
+  if (!canManageServer(userId, existing, memberRoles)) throw new NotManagerError();
+  try {
+    await dbQuery(
+      `UPDATE discord_servers SET enabled = FALSE, storefront_enabled = FALSE, billing_status = 'cancelled' WHERE guild_id = $1`,
+      [guildId],
+    );
+    return true;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
 }

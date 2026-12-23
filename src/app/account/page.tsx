@@ -2,24 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
-import { CancelListingButton } from "@/components/cancel-listing-button";
-import { DatabaseSetupNotice } from "@/components/listings";
+import { AccountTabs } from "@/components/account-tabs";
 import { PayoutsSection } from "@/components/payouts-section";
 import { Button } from "@/components/ui/button";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
+import { billingLabel, getGuildConfig, listMonitoredChannels, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
-import { money } from "@/lib/format";
-import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
-import { listOrdersForUser } from "@/lib/order-store";
-import { listSharedServers } from "@/lib/seller-loop";
-import type { Order } from "@/lib/orders";
+import { listSharedServers, removeSharedServer } from "@/lib/seller-loop";
 import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
-import { getUserRoleBadges, roleBadgeLine } from "@/lib/role-badges";
 import { feeFramingLine } from "@/lib/server-billing";
-import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -44,11 +38,6 @@ const BADGE_NOTICES: Record<string, string> = {
 
 
 
-const ROLE_BADGE_NOTICES: Record<string, string> = {
-  refreshed: "Role badges refreshed from Discord — any seller role you hold in a Charsi server now shows below.",
-  unconfigured: "Role badges need the database update (migration 029) before they can be refreshed.",
-};
-
 const PAYOUT_NOTICES: Record<string, string> = {
   done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
   refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
@@ -61,9 +50,16 @@ const ANNOUNCE_NOTICES: Record<string, string> = {
   error: "That didn’t save right now.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; badges?: string }> }) {
+const SERVERS_NOTICES: Record<string, string> = {
+  left: "Left that server on Charsi — its listings and other members are untouched.",
+  removed: "Server removed — it is no longer scraped, its storefront is dark, and billing is cancelled.",
+  "not-owner": "Only the server owner can remove it. You can leave it instead.",
+  error: "That didn’t work right now.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; servers?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts, announce } = (await searchParams) ?? {};
+  const { alerts, payouts, announce, servers } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -71,9 +67,11 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Account</h1>
-          <p className="mt-2 text-sm text-[#b3a694]">Your listings, your offers, and your order history.</p>
+          <p className="mt-2 text-sm text-[#b3a694]">Settings, notifications, payouts, and your servers. Your listings and orders live on their own pages, one tap away.</p>
         </div>
+        <AccountTabs current="settings" />
         <BadgeNotice searchParams={searchParams} />
+        {servers && SERVERS_NOTICES[servers] ? <p className="text-sm text-[#ecd0ab]">{SERVERS_NOTICES[servers]}</p> : null}
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
@@ -132,16 +130,35 @@ async function saveAnnouncementConsent(formData: FormData) {
   }
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
-  let listings = null as Awaited<ReturnType<typeof listListings>> | null;
-  let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
-  let unconfigured = false;
+/** Leave a shared server on Charsi (§38.2): removes only the caller's own membership row. */
+async function leaveServer(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?servers=error");
+  const guildId = String(formData.get("guild_id") ?? "");
+  if (!guildId) redirect("/account?servers=error");
+  const removed = await removeSharedServer(user.id, guildId);
+  redirect(`/account?servers=${removed ? "left" : "error"}`);
+}
+
+/** Remove / unsubscribe a server the caller owns (§38.2, §35): scraping stops, storefront goes dark, billing cancels. */
+async function removeServer(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?servers=error");
+  const guildId = String(formData.get("guild_id") ?? "");
+  if (!guildId) redirect("/account?servers=error");
   try {
-    [listings, offers] = await Promise.all([listListings({ sellerId: userId, status: "all", limit: 50 }), listBuyerOffers(userId)]);
+    const removed = await unenlistServer(guildId, user.id, null);
+    redirect(`/account?servers=${removed ? "removed" : "error"}`);
   } catch (error) {
-    if (error instanceof DatabaseUnavailableError) unconfigured = true;
-    else throw error;
+    if (error instanceof NotManagerError) redirect("/account?servers=not-owner");
+    if (error instanceof GuildNotFoundError) redirect("/account?servers=error");
+    throw error;
   }
+}
+
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
   const stripe = stripeStatus();
   let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
   let alertsUnconfigured = false;
@@ -160,10 +177,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
-  // Payouts (migration 009) and real orders: both read as "not set up"
-  // when the tables aren't there yet, never an error page.
-  let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
-  let realOrders: Order[] = [];
   // Slice 12: the Seller badge. Reads as "no badge" until migration
   // 020 is applied — never an error page. Account age comes from the
   // Discord snowflake itself (reputation.ts), so no lookup is needed.
@@ -176,18 +189,9 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
   const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
-  // Role badges (§30 Half 3): the seller roles this user holds in
-  // Charsi servers, read from Discord and snapshotted per server.
-  // Reads as "none" until migration 029 is applied — never an error
-  // page. Refreshing happens on demand (the button below), not here.
-  let roleBadges = null as Awaited<ReturnType<typeof getUserRoleBadges>> | null;
-  let roleBadgesUnconfigured = false;
-  try {
-    roleBadges = await getUserRoleBadges(userId);
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) roleBadgesUnconfigured = true;
-    else throw error;
-  }
+  // Payouts (migration 009): reads as "not set up" when the table isn't
+  // there yet, never an error page.
+  let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
   try {
     const connect = await getConnectAccount(userId);
     if (connect) {
@@ -200,7 +204,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
         bankLast4,
       };
     }
-    realOrders = await listOrdersForUser(userId);
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
@@ -212,6 +215,25 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
     sharedServers = await listSharedServers(userId);
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
+  // Per-server detail for the "Your server" display (§35): billing state,
+  // owner, and which channels Charsi reads. Each read is best-effort — a
+  // server with no config row yet still lists by name.
+  const serverDetails: { guildId: string; name: string; config: GuildConfig | null; channels: MonitoredChannel[] }[] = [];
+  for (const server of sharedServers) {
+    let config: GuildConfig | null = null;
+    let channels: MonitoredChannel[] = [];
+    try {
+      config = await getGuildConfig(server.guildId);
+    } catch (error) {
+      if (!(error instanceof DatabaseUnavailableError)) throw error;
+    }
+    try {
+      channels = await listMonitoredChannels(server.guildId);
+    } catch (error) {
+      if (!(error instanceof DatabaseUnavailableError)) throw error;
+    }
+    serverDetails.push({ guildId: server.guildId, name: server.name, config, channels });
   }
 
   return (
@@ -242,24 +264,62 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
-        {sharedServers.length > 0 ? (
-          <>
-            <ul className="flex flex-col gap-1">
-              {sharedServers.map((server) => (
-                <li key={server.guildId} className="text-sm text-[#f3ecdf]">
-                  {server.name}
+        {serverDetails.length > 0 ? (
+          <ul className="flex flex-col gap-4">
+            {serverDetails.map((server) => {
+              const isOwner = server.config?.ownerId != null && server.config.ownerId === userId;
+              const enabledChannels = server.channels.filter((channel) => channel.enabled);
+              return (
+                <li key={server.guildId} className="rounded-xl border border-white/10 p-3">
+                  <p className="text-sm text-[#f3ecdf]">
+                    <span className="font-medium">Your server: {server.name}</span>{" "}
+                    <span className="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">{isOwner ? "Owner" : "Member"}</span>
+                  </p>
+                  <p className="mt-1 text-sm text-[#b3a694]">{server.config ? billingLabel(server.config) : "Not enlisted yet — sign-up did not finish."}</p>
+                  <p className="mt-1 text-sm text-[#b3a694]">
+                    {enabledChannels.length > 0
+                      ? `Charsi reads ${enabledChannels.length === 1 ? "this channel" : "these channels"}: ${enabledChannels.map((channel) => `#${channel.channelId} (${channel.kind})`).join(", ")}`
+                      : "Charsi is not reading any channels here yet."}
+                  </p>
+                  <p className="mt-2 flex flex-wrap gap-3 text-sm">
+                    <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
+                      View storefront →
+                    </Link>
+                    {isOwner ? (
+                      <Link href={`/servers/${server.guildId}/settings`} className="text-[#ecd0ab] hover:underline">
+                        Server settings
+                      </Link>
+                    ) : null}
+                  </p>
+                  {isOwner ? (
+                    <form action={removeServer} className="mt-2">
+                      <input type="hidden" name="guild_id" value={server.guildId} />
+                      <Button type="submit" size="sm" variant="ghost">
+                        Remove server / unsubscribe
+                      </Button>
+                    </form>
+                  ) : (
+                    <form action={leaveServer} className="mt-2">
+                      <input type="hidden" name="guild_id" value={server.guildId} />
+                      <Button type="submit" size="sm" variant="ghost">
+                        Leave this server on Charsi
+                      </Button>
+                    </form>
+                  )}
                 </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-sm text-[#b3a694]">
-              Servers you share with Charsi. Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
-            </p>
-          </>
+              );
+            })}
+          </ul>
         ) : (
           <p className="text-sm text-[#b3a694]">
             You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
           </p>
         )}
+        <p className="mt-3 text-sm">
+          <Link href="/servers/join" className="text-[#ecd0ab] hover:underline">
+            Add a server →
+          </Link>
+        </p>
       </section>
 
       <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
@@ -281,36 +341,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
               <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
             </label>
             <Button type="submit">Verify me as a seller</Button>
-          </form>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Discord server badges</h3>
-        {roleBadgesUnconfigured ? (
-          <p className="text-sm text-[#b3a694]">Role badges need the database update (migration 029) before they can be shown.</p>
-        ) : roleBadges && roleBadges.length > 0 ? (
-          <div className="flex flex-col items-start gap-3">
-            <ul className="flex flex-col gap-1">
-              {roleBadges.map((roleBadge) => (
-                <li key={`${roleBadge.guildId}:${roleBadge.roleId}`} className="text-sm text-[#f3ecdf]">
-                  {roleBadgeLine(roleBadge)}
-                </li>
-              ))}
-            </ul>
-            <p className="text-sm text-[#b3a694]">
-              These are separate from the Seller badge above: the Seller badge is Charsi&apos;s own verification, these are the seller roles your Discord servers gave you. They show on your listings next to it, each labeled by its server.
-            </p>
-            <form action="/api/role-badges/refresh" method="post">
-              <Button type="submit">Refresh from Discord</Button>
-            </form>
-          </div>
-        ) : (
-          <form action="/api/role-badges/refresh" method="post" className="flex flex-col items-start gap-3">
-            <p className="text-sm text-[#b3a694]">
-              No seller roles found in your Charsi servers yet. When a server gives you a seller role (gold, silver, or bronze) in Discord, it shows here and on your listings — labeled by that server, earned standing, never sold. Refresh reads your current roles from Discord.
-            </p>
-            <Button type="submit">Refresh from Discord</Button>
           </form>
         )}
       </section>
@@ -376,101 +406,15 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
         </form>
       </section>
 
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My listings</h3>
-        {unconfigured ? (
-          <DatabaseSetupNotice />
-        ) : listings && listings.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {listings.map((listing) => (
-              <li key={listing.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>
-                  <Link href={`/listings/${listing.id}`} className="text-[#f3ecdf] hover:underline">
-                    {listing.card?.name ?? listing.cardId} · {listing.printLabel}
-                  </Link>{" "}
-                  <span className="text-[#b3a694]">
-                    {money(listing.priceCents / 100, "USD")} · {listing.status}
-                    {listing.status === "draft" ? " — review to publish" : ""}
-                  </span>
-                </span>
-                {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[#b3a694]">No listings yet. List a copy from your collection.</p>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My offers</h3>
-        {unconfigured ? (
-          <p className="text-sm text-[#b3a694]">Offers live in the database, which isn’t configured yet.</p>
-        ) : offers && offers.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {offers.map((offer) => (
-              <li key={offer.id} className="text-sm">
-                <Link href={`/listings/${offer.listingId}`} className="text-[#f3ecdf] hover:underline">
-                  {money(offer.amountCents / 100, "USD")}
-                </Link>{" "}
-                <span className="text-[#b3a694]">· {offer.status}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[#b3a694]">No offers yet.</p>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Order history</h3>
-        {realOrders.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {realOrders.map((order) => (
-              <li key={order.id}>
-                <Link
-                  href={`/account/orders/${order.id}`}
-                  className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
-                >
-                  <span className="text-[#f3ecdf]">
-                    {order.cardName} · {order.printLabel}{" "}
-                    <span className="text-[#b3a694]">
-                      {order.role === "sold" ? "sold" : "bought"} · {order.date}
-                    </span>
-                  </span>
-                  <span className="flex items-baseline gap-3">
-                    <span className="text-xs text-[#b3a694]">{order.status}</span>
-                    <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mb-3 text-sm text-[#b3a694]">No real orders yet.</p>
-        )}
-        <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
-        <ul className="flex flex-col gap-3">
-          {SEED_ORDERS.map((order) => (
-            <li key={order.id}>
-              <Link
-                href={`/account/orders/${order.id}`}
-                className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
-              >
-                <span className="text-[#f3ecdf]">
-                  {order.cardName} · {order.printLabel}{" "}
-                  <span className="text-[#b3a694]">
-                    {order.role === "sold" ? "sold" : "bought"} · {order.date}
-                  </span>
-                </span>
-                <span className="flex items-baseline gap-3">
-                  <span className="text-xs text-[#b3a694]">{order.status}</span>
-                  <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+            <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Support</h3>
+        <p className="text-sm text-[#b3a694]">
+          Something wrong with an order? Open a ticket from the order itself — the “Get help with this order” link on any order — or{" "}
+          <Link href="/support/tickets" className="text-[#ecd0ab] hover:underline">
+            see your support tickets
+          </Link>
+          .
+        </p>
       </section>
     </div>
   );
@@ -501,9 +445,9 @@ async function verifySellerBadge(formData: FormData) {
 
 /** Slice 12: the Seller-badge grant notice, read from ?badge=... . A separate
  * async component so the page signature (shared with slice 10's announce
- * param) stays untouched. Also reads ?badges=... for the role-badge refresh. */
-async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string; badges?: string }> }) {
-  const { badge, badges } = (await searchParams) ?? {};
-  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : badges ? (ROLE_BADGE_NOTICES[badges] ?? null) : null;
+ * param) stays untouched. */
+async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string }> }) {
+  const { badge } = (await searchParams) ?? {};
+  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
   return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
 }

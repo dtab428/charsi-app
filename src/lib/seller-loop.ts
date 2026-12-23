@@ -141,6 +141,23 @@ export async function listSharedServers(userId: string): Promise<SharedServer[]>
 }
 
 /**
+ * Leave a shared server on Charsi (§38.2 — the obvious remove action for
+ * a server the user does not own). Deletes only the user's own
+ * user_guilds row: the server, its listings, and other members are
+ * untouched. Owners use unenlistServer (guild-config) instead. Returns
+ * false when the database is not set up.
+ */
+export async function removeSharedServer(userId: string, guildId: string): Promise<boolean> {
+  try {
+    await dbQuery(`DELETE FROM user_guilds WHERE user_id = $1 AND guild_id = $2`, [userId, guildId]);
+    return true;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
  * Pure: is this a safe post-OAuth landing path? Same-origin relative
  * paths only — a leading slash, no protocol-relative `//`, no
  * backslash, no scheme. Anything else falls back to `/?signin=ok`.

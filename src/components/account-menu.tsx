@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
+import { HEADER_PILL_LINKS, MENU_LINKS } from "@/lib/nav";
 
 export type Me = {
   configured: boolean;
@@ -83,6 +84,7 @@ export function useSigninNotice() {
 
 export function AccountMenu() {
   const { me, known, setMe } = useMe();
+  const [menuOpen, setMenuOpen] = useState(false);
   useSigninNotice();
 
   async function signOut() {
@@ -92,54 +94,92 @@ export function AccountMenu() {
     window.location.reload();
   }
 
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <CurrencySelect />
-      <Pressable href="/about" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        About
-      </Pressable>
-      <Pressable href="/trades" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        Trades
-      </Pressable>
-      <Pressable href="/collection" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        My Collection
-      </Pressable>
-      <Pressable href="/wishlist" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        My Wishlist
-      </Pressable>
-      <Pressable href="/listings" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        Marketplace
-      </Pressable>
-      <Pressable href="/account" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-        Account
-      </Pressable>
-      {known && me?.user ? (
-        <div className="flex items-center gap-2">
-          {me.user.avatar ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={me.user.avatar} alt="" width={28} height={28} className="size-7 rounded-full" />
-          ) : null}
-          <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
+  // The auth block renders twice — once in the desktop row, once inside the
+  // mobile menu — from this one helper, so sign-in/out can never drift
+  // between the two. `compact` is the menu copy (stacked, full-width rows).
+  function authBlock(compact: boolean) {
+    if (known && me?.user) {
+      return (
+        <div className={compact ? "flex flex-col items-start gap-2 border-t border-white/10 pt-3" : "flex items-center gap-2"}>
+          <span className="flex items-center gap-2">
+            {me.user.avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={me.user.avatar} alt="" width={28} height={28} className="size-7 rounded-full" />
+            ) : null}
+            <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
+          </span>
           <Button type="button" size="sm" variant="ghost" onClick={signOut}>
             Sign out
           </Button>
         </div>
-      ) : known ? (
+      );
+    }
+    if (known) {
+      return (
         <Pressable href="/api/auth/discord" sameTab className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">
           Sign in with Discord
         </Pressable>
-      ) : (
-        <Skeleton className="h-8 w-40 rounded-full bg-white/10" aria-hidden />
-      )}
+      );
+    }
+    return <Skeleton className="h-8 w-40 rounded-full bg-white/10" aria-hidden />;
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <CurrencySelect />
+      {/* Desktop pill row (§38.1): unchanged links, hidden below md so the
+          mobile header is one row. The About pill stays in this always-
+          rendered nav, outside the sign-in conditional below. */}
+      <nav aria-label="Site" className="hidden items-center gap-2 md:flex">
+        {headerPills.map((link) => (
+          <Pressable key={link.href} href={link.href} sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+            {link.label}
+          </Pressable>
+        ))}
+      </nav>
+      {/* Mobile: one hamburger button, nothing else in the row — the whole
+          nav lives in the panel below, which is one tap away. */}
+      <button
+        type="button"
+        className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10 md:hidden"
+        aria-expanded={menuOpen}
+        aria-controls="site-menu"
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        {menuOpen ? "Close menu" : "Menu"}
+      </button>
+      <div className="hidden items-center gap-2 md:flex">{authBlock(false)}</div>
+      {menuOpen ? (
+        <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex flex-col items-start gap-1 border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+          {MENU_LINKS.map((link) => (
+            <Pressable
+              key={link.href}
+              href={link.href}
+              sameTab
+              className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10"
+            >
+              {link.label}
+            </Pressable>
+          ))}
+          <div className="w-full pt-1">{authBlock(true)}</div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
+// Desktop pill order (§38.1): the row as it has always read — About first,
+// Seller Dashboard last, so the new header link lands without shuffling
+// the links Dan already knows.
+const PILL_ORDER = ["/about", "/trades", "/collection", "/wishlist", "/listings", "/account", "/account/seller"];
+const headerPills = [...HEADER_PILL_LINKS].sort((a, b) => PILL_ORDER.indexOf(a.href) - PILL_ORDER.indexOf(b.href));
+
 export function SiteHeader() {
-  // The header's height is not fixed: its pills wrap to two or three rows
-  // under the logo at phone widths, so a hard-coded sticky offset for the
-  // desk nav can never clear it everywhere (round 3 assumed two rows and
-  // was still ~40px short at 390px). Measure the real height and publish
+  // The header's height is not fixed: on mobile the hamburger menu opens
+  // a full-width panel under the row (§38.1), and on desktop the pills
+  // can still wrap at narrower widths, so a hard-coded sticky offset for
+  // the desk nav can never clear it everywhere (round 3 assumed two rows
+  // and was still ~40px short at 390px). Measure the real height and publish
   // it as a CSS variable; the desk nav and the card anchors read it.
   // ResizeObserver re-measures on wrap changes, font loading, and
   // sign-in state changes; the resize listener is the fallback for

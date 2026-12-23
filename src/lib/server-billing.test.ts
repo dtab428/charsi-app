@@ -17,24 +17,23 @@ import {
 } from "./server-billing";
 
 // Server subscription (slice 12, spec §17.3): free 30-day pilot, then
-// $19/month + 1% per sale. Pure state machine — no Stripe, no DB.
+// $19/month + 2% per sale. Pure state machine — no Stripe, no DB.
 
 describe("decided numbers", () => {
-  it("the pilot is 30 days, the subscription is $19/month, the take is 1%", () => {
+  it("the pilot is 30 days, the subscription is $19/month, the take is 2%", () => {
     assert.equal(PILOT_DAYS, 30);
     assert.equal(SERVER_SUBSCRIPTION_CENTS, 1900);
-    assert.equal(PLATFORM_FEE_BPS, 100);
+    assert.equal(PLATFORM_FEE_BPS, 200);
   });
 
-  it("the fee framing is ~4% total vs eBay ~13%+", () => {
+  it("the fee framing is ~5% total vs eBay ~13%+", () => {
     assert.equal(STRIPE_PROCESSING_BPS_ESTIMATE, 300);
     assert.equal(EBAY_FEE_BPS_REFERENCE, 1300);
     const line = feeFramingLine();
-    assert.match(line, /4%/);
+    assert.match(line, /5%/);
     assert.match(line, /13%/);
-    assert.match(line, /1% Charsi/);
+    assert.match(line, /2% Charsi/);
     assert.match(line, /\$19\/month/);
-    assert.match(line, /members never pay/);
   });
 });
 
