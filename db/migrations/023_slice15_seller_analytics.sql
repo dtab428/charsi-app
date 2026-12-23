@@ -68,7 +68,7 @@ ALTER TABLE orders
 CREATE TABLE IF NOT EXISTS giveaways (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   seller_id TEXT NOT NULL,
-  listing_id TEXT NOT NULL REFERENCES listings (id),
+  listing_id UUID NOT NULL REFERENCES listings (id),
   title TEXT NOT NULL,
   ends_at TIMESTAMPTZ,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'drawn')),
