@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { appOrigin, discordConfigured, OAUTH_COOKIE, sessionCookie, unseal } from "@/lib/session";
+import { landingPath, recordSignIn } from "@/lib/seller-loop";
 
 type DiscordUser = { id?: string; username?: string; global_name?: string | null; avatar?: string | null };
+type DiscordGuild = { id?: unknown };
 
 export async function GET(request: Request) {
   const origin = appOrigin(request);
@@ -21,7 +23,7 @@ export async function GET(request: Request) {
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${OAUTH_COOKIE}=`))
     ?.slice(OAUTH_COOKIE.length + 1);
-  const expected = unseal<{ state: string }>(stored);
+  const expected = unseal<{ state: string; next?: unknown }>(stored);
   if (!code || !state || !expected || expected.state !== state) return fail("failed");
 
   try {
@@ -47,14 +49,38 @@ export async function GET(request: Request) {
     if (!me.ok) return fail("failed");
     const user = (await me.json()) as DiscordUser;
     if (!user.id || !/^[0-9]{5,25}$/.test(user.id)) return fail("failed");
-    const cookie = sessionCookie({
+    // Slice 17: record the sign-in (the claim — this user's drafts
+    // are already under their Discord id) and the enlisted servers
+    // they share with Charsi (§26 B4), from the `guilds` scope.
+    // Best-effort: a failed guild fetch or DB write never fails the
+    // sign-in itself.
+    let guildIds: string[] = [];
+    try {
+      const guilds = await fetch("https://discord.com/api/users/@me/guilds", {
+        headers: { authorization: `Bearer ${access_token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (guilds.ok) {
+        const list = (await guilds.json()) as DiscordGuild[];
+        if (Array.isArray(list)) guildIds = list.map((guild) => (typeof guild.id === "string" ? guild.id : "")).filter(Boolean);
+      }
+    } catch {
+      // No server list this sign-in; the identity record still lands.
+    }
+    const sessionUser = {
       id: user.id,
       name: user.global_name || user.username || "Discord user",
       avatar: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64` : null,
-      provider: "discord",
-    });
+      provider: "discord" as const,
+    };
+    await recordSignIn(sessionUser, guildIds);
+    const cookie = sessionCookie(sessionUser);
     if (!cookie) return fail("unconfigured");
-    const response = NextResponse.redirect(`${origin}/?signin=ok`);
+    // Slice 17: land directly on the pending transaction when the
+    // sign-in came from a seller-interest DM — the deep link is the
+    // whole point. landingPath only ever returns a validated
+    // same-origin path, or home with the sign-in flag.
+    const response = NextResponse.redirect(`${origin}${landingPath(expected.next)}`);
     response.cookies.set(cookie.name, cookie.value, cookie.options);
     response.cookies.delete(OAUTH_COOKIE);
     return response;

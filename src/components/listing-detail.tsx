@@ -129,6 +129,9 @@ function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; starti
 }
 
 export function ListingDetail({
+  highlightOfferId = null,
+  pendingPurchase = false,
+  sellerUnclaimed = false,
   listing,
   viewerId,
   verification,
@@ -137,6 +140,12 @@ export function ListingDetail({
   orderUnpaid = false,
   sellerReputation = null,
 }: {
+  /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
+  highlightOfferId?: string | null;
+  /** Slice 17: a buyer tried to check out — banner for the seller. */
+  pendingPurchase?: boolean;
+  /** Slice 17: this Discord draft's seller has never signed in — buyers may offer on it, and the bot DMs the seller. */
+  sellerUnclaimed?: boolean;
   listing: PublicListing;
   viewerId: string | null;
   verification?: ListingVerification | null;
@@ -168,6 +177,8 @@ export function ListingDetail({
   const [offerMessage, setOfferMessage] = useState("");
   const [offerError, setOfferError] = useState<string | null>(null);
   const [offerSent, setOfferSent] = useState(false);
+  // Slice 17: the offer went to a seller who hasn't joined Charsi yet — the bot DM'd them.
+  const [offerSellerNotified, setOfferSellerNotified] = useState(false);
   const [inquiryMessage, setInquiryMessage] = useState("");
   const [inquiryError, setInquiryError] = useState<string | null>(null);
   const [inquirySent, setInquirySent] = useState<string | null>(null);
@@ -315,16 +326,24 @@ export function ListingDetail({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ amountCents, message: offerMessage }),
     });
-    const payload = (await response.json()) as { error?: string };
+    const payload = (await response.json()) as { error?: string; sellerNotified?: boolean };
     if (!response.ok) {
       setOfferError(payload.error ?? "That didn’t send.");
       return;
     }
     setOfferError(null);
     setOfferSent(true);
+    setOfferSellerNotified(payload.sellerNotified === true);
     setOfferAmount("");
     setOfferMessage("");
-    toast("Offer sent.");
+    // Slice 17: when the seller hasn't joined Charsi yet, the offer
+    // went to them by Discord DM — say so, so the buyer isn't left
+    // wondering whether anyone saw it.
+    toast(
+      payload.sellerNotified === true
+        ? "Offer sent — the seller hasn't joined Charsi yet, so we've DM'd them on Discord to claim this listing."
+        : "Offer sent.",
+    );
   }
 
   /** Place a bid on an auction: binding, at least the minimum the listing shows. The server re-checks everything — end time included — in one transaction. */
@@ -698,6 +717,11 @@ export function ListingDetail({
 
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
+  // Slice 17: buyers can offer on an unclaimed Discord draft — the
+  // loop's trigger. The listing stays a draft until the seller claims
+  // and publishes it; the offer form is the only buyer action that
+  // opens on a draft (no Buy, no checkout, no messages).
+  const canOffer = forSale || (isDraft && sellerUnclaimed && !isMine);
   const isImported = listing.source === "reddit" || listing.source === "ebay";
   const sourceName = listing.source === "ebay" ? "eBay" : listing.source === "discord" ? "Discord" : "Reddit";
   // Slice 9: the timestamp-photo badge — a published listing whose draft
@@ -730,12 +754,22 @@ export function ListingDetail({
   return (
     <div className="flex flex-col gap-5">
       {banner ? <p className="rounded-2xl border border-[#f0d7a4]/50 bg-[#2a2216] p-4 text-sm leading-relaxed text-[#f3ecdf]">{banner}</p> : null}
+      {pendingPurchase && isMine ? (
+        <p className="rounded-2xl border border-[#f0d7a4]/50 bg-[#2a2216] p-4 text-sm leading-relaxed text-[#f3ecdf]">
+          A buyer tried to buy this card
+          {isDraft
+            ? " — publish this draft and finish payout setup from your account page so they can pay."
+            : " — finish payout setup from your account page so they can pay."}
+        </p>
+      ) : null}
       {listing.status !== "active" ? (
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
           {isDraft
-            ? listing.source === "discord"
-              ? "This is a draft — only you can see it. Check the card, price, and photos below, pick the timestamp photo, then publish it."
-              : "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
+            ? !isMine && sellerUnclaimed && listing.source === "discord"
+              ? "This card was posted for sale on Discord — the seller hasn't joined Charsi yet. Make an offer below and the Charsi bot will DM them on Discord to claim it. Nothing is listed until they publish it."
+              : listing.source === "discord"
+                ? "This is a draft — only you can see it. Check the card, price, and photos below, pick the timestamp photo, then publish it."
+                : "This is a draft — only you can see it. Check the card, price, and photos below, add your own photos of the card, then publish it."
             : isAuction && auctionStatusNote
               ? auctionStatusNote
               : `This listing is ${listing.status}. ${listing.status === "reserved" ? "A buyer’s offer was accepted and the sale is being arranged." : ""}`}
@@ -1167,11 +1201,17 @@ export function ListingDetail({
 
               {isAuction && !isDraft ? <BidHistory bids={bids} startingBidCents={startingBidCents} /> : null}
 
-              {isDraft ? null : (
+              {/* Slice 17: offers show on the seller's own draft too —
+                  that's the pending transaction the DM lands them on.
+                  Accept/decline stay gated on forSale below, so the
+                  seller publishes the draft first, then decides. */}
               <>
               {!isAuction ? (
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                 <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Offers</h3>
+                {isDraft && offers !== null && offers.some((offer) => offer.status === "open") ? (
+                  <p className="mb-3 text-sm text-[#b3a694]">Publish this draft first — then you can accept or decline an offer.</p>
+                ) : null}
                 {offers === null ? (
                   <p className="text-sm text-[#b3a694]">Loading…</p>
                 ) : offers.length === 0 ? (
@@ -1179,7 +1219,14 @@ export function ListingDetail({
                 ) : (
                   <ul className="flex flex-col gap-3">
                     {offers.map((offer) => (
-                      <li key={offer.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <li
+                        key={offer.id}
+                        className={
+                          offer.id === highlightOfferId
+                            ? "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d4a574] bg-[#d4a574]/10 p-2 text-sm"
+                            : "flex flex-wrap items-center justify-between gap-2 text-sm"
+                        }
+                      >
                         <span>
                           <span className="font-serif text-lg text-[#f3ecdf]">{money(offer.amountCents / 100, "USD")}</span>{" "}
                           <span className="text-[#b3a694]">
@@ -1221,7 +1268,6 @@ export function ListingDetail({
                 )}
               </div>
               </>
-              )}
             </section>
           ) : (
             <section className="flex flex-col gap-5">
@@ -1310,6 +1356,11 @@ export function ListingDetail({
 
                   <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                     <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
+                    {isDraft && sellerUnclaimed ? (
+                      <p className="text-sm text-[#b3a694]">
+                        The seller hasn’t joined Charsi yet — your offer goes to them by Discord DM, and the listing stays a draft until they claim it.
+                      </p>
+                    ) : null}
                     <label className="flex items-center gap-2 text-sm">
                       <span className="text-[#b3a694]">$</span>
                       <input
@@ -1317,7 +1368,7 @@ export function ListingDetail({
                         onChange={(event) => setOfferAmount(event.target.value)}
                         inputMode="decimal"
                         placeholder="10.00"
-                        disabled={!forSale}
+                        disabled={!canOffer}
                         className="h-10 w-36 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
                       />
                     </label>
@@ -1326,14 +1377,20 @@ export function ListingDetail({
                       onChange={(event) => setOfferMessage(event.target.value)}
                       rows={2}
                       maxLength={1000}
-                      disabled={!forSale}
+                      disabled={!canOffer}
                       placeholder="A short note for the seller (optional)."
                       className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
                     />
                     {offerError ? <p className="text-sm text-[#e8a0a0]">{offerError}</p> : null}
-                    {offerSent ? <p className="text-sm text-[#f3ecdf]">Offer sent. The seller sees it on this listing.</p> : null}
+                    {offerSent ? (
+                      <p className="text-sm text-[#f3ecdf]">
+                        {offerSellerNotified
+                          ? "Offer sent — the seller hasn't joined Charsi yet, so we've DM'd them on Discord to claim this listing."
+                          : "Offer sent. The seller sees it on this listing."}
+                      </p>
+                    ) : null}
                     <div>
-                      <Button type="submit" disabled={!forSale}>
+                      <Button type="submit" disabled={!canOffer}>
                         Send offer
                       </Button>
                     </div>
