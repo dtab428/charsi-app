@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMEmbeds, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -158,5 +158,57 @@ describe("sendDiscordDM", () => {
     const result = await sendDiscordDM("not-an-id", buildAlertDMEmbeds([listing()]));
     assert.equal(result.ok, false);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("sendChannelMessage", () => {
+  const realFetch = globalThis.fetch;
+  let calls: { url: string; body: string }[] = [];
+  let status = 200;
+
+  before(() => {
+    globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+      calls.push({ url: String(url), body: init?.body ?? "" });
+      return { ok: status === 200, status, json: async () => ({ id: "msg-1" }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("reports unconfigured without a token and never fetches", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    calls = [];
+    const result = await sendChannelMessage("123456789", [{ title: "Hi" }]);
+    assert.deepEqual(result, { configured: false, ok: false });
+    assert.equal(calls.length, 0);
+  });
+
+  it("posts embeds (and components) to the channel in one call", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await sendChannelMessage("123456789", [{ title: "Drop live" }], [
+      { type: 1, components: [{ type: 2, style: 1, label: "Claim one", custom_id: "claim:abc" }] },
+    ]);
+    assert.deepEqual(result, { configured: true, ok: true });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]?.url ?? "", /\/channels\/123456789\/messages$/);
+    assert.match(calls[0]?.body ?? "", /Drop live/);
+    assert.match(calls[0]?.body ?? "", /claim:abc/);
+  });
+
+  it("a 403 explains the bot cannot post there, and a bad channel id never fetches", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 403;
+    calls = [];
+    const forbidden = await sendChannelMessage("123456789", [{ title: "Drop live" }]);
+    assert.equal(forbidden.ok, false);
+    assert.match(forbidden.error ?? "", /post in that channel/);
+    const badId = await sendChannelMessage("not-a-channel", [{ title: "Drop live" }]);
+    assert.equal(badId.ok, false);
+    assert.equal(calls.length, 1);
   });
 });

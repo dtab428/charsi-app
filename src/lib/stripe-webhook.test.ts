@@ -47,6 +47,29 @@ describe("orderInputForCompletedSale", () => {
     assert.equal(input.feeCents, 1);
     assert.equal(input.sellerReceivesCents, 49);
   });
+
+  it("carries a drop claim id through (slice 13), and null when there is none", () => {
+    const withClaim = orderInputForCompletedSale({
+      listingId: "listing-1",
+      buyerId: "buyer-1",
+      buyerName: null,
+      sellerId: "seller-1",
+      amountCents: 5000,
+      sessionId: "cs_test_1",
+      dropClaimId: "claim-1",
+    });
+    assert.equal(withClaim.dropClaimId, "claim-1");
+    assert.equal(withClaim.finalCents, 5000);
+    const plain = orderInputForCompletedSale({
+      listingId: "listing-1",
+      buyerId: "buyer-1",
+      buyerName: null,
+      sellerId: "seller-1",
+      amountCents: 5000,
+      sessionId: "cs_test_1",
+    });
+    assert.equal(plain.dropClaimId, null);
+  });
 });
 
 describe("orderStatusForDisputeClosed", () => {

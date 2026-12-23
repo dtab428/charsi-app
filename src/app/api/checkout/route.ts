@@ -6,6 +6,7 @@ import { getStripe, stripeStatus } from "@/lib/stripe";
 import { getConnectAccount, getOrCreateStripeCustomer, refreshConnectAccount } from "@/lib/connect";
 import { computeFee } from "@/lib/fees";
 import { createOrder, extendAuctionPaymentWindow, releaseReservation, reserveListing } from "@/lib/order-store";
+import { dropCheckoutWithoutClaimError, checkDropClaimForCheckout, getDropClaim, getDropInfo, type DropClaim } from "@/lib/drops";
 import {
   buildSellerSignupLink,
   isRegisteredSeller,
@@ -30,6 +31,14 @@ import {
  * cannot be paid until payout setup finishes (soft gate, decision 4).
  * No order is recorded and no listing is reserved until migration 009
  * is applied — checkout answers 503 with setup instructions instead.
+ *
+ * Live drops (slice 13): a drop sells ONE unit per claim, never the
+ * whole stock. The buyer passes `dropClaimId`; the claim (not a
+ * listing reservation) is the hold, the amount is one unit's price,
+ * and the Checkout Session expires when the claim does, so a payment
+ * can never land after the hold lapsed. A drop listing without a
+ * claim id is rejected outright — the normal path would sell every
+ * copy at once.
  */
 export async function POST(request: Request) {
   const checked = await guardWrite(request, "checkout");
@@ -74,9 +83,36 @@ export async function POST(request: Request) {
       });
       return result.sent;
     };
+    // Live drops (slice 13): the claim id, if any. Validation runs
+    // inside the amount block below — after the seller-loop block
+    // above, so each side keeps its own hunk — and still before any
+    // Connect or reservation work below.
+    const dropClaimId = typeof input?.dropClaimId === "string" ? input.dropClaimId : "";
     const isAuction = listing.listingType === "auction";
     let amountCents: number;
-    if (isAuction) {
+    let dropClaim: DropClaim | null = null;
+    let dropSessionExpiresAt: number | null = null;
+    if (dropClaimId) {
+      // A drop claim is exactly one unit at the listing price, and
+      // the session expires when the claim does (checkDropClaimForCheckout,
+      // drops.ts — the tested money path).
+      const claim = await getDropClaim(dropClaimId);
+      const dropInfo = await getDropInfo(listing.id);
+      const checkedDrop = checkDropClaimForCheckout({
+        claim,
+        listingId: listing.id,
+        buyerId: checked.user.id,
+        priceCents: listing.priceCents,
+        dropInfo,
+        listingStatus: listing.status,
+      });
+      if (!checkedDrop.ok) {
+        return Response.json({ error: checkedDrop.error }, { status: 409 });
+      }
+      dropClaim = checkedDrop.claim;
+      amountCents = checkedDrop.amountCents;
+      dropSessionExpiresAt = checkedDrop.sessionExpiresAt;
+    } else if (isAuction) {
       // Auctions are won by bidding, never bought outright — the only
       // checkout is the winner paying for a reserved auction.
       if (listing.status !== "reserved" || listing.currentBidderId !== checked.user.id || listing.currentBidCents === null) {
@@ -84,6 +120,13 @@ export async function POST(request: Request) {
       }
       amountCents = listing.currentBidCents;
     } else {
+      // A drop listing without a claim id is never bought outright —
+      // the normal path would sell every copy at once.
+      const dropInfo = await getDropInfo(listingId);
+      const dropError = dropCheckoutWithoutClaimError(dropInfo);
+      if (dropError) {
+        return Response.json({ error: dropError }, { status: 409 });
+      }
       if (listing.status !== "active" && listing.status !== "reserved") {
         // Slice 17: a purchase attempt on an unclaimed Discord draft
         // is buyer interest too — the draft stays a draft, no order
@@ -133,9 +176,15 @@ export async function POST(request: Request) {
       return Response.json({ error: "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon." }, { status: 409 });
     }
     const fee = computeFee({ finalCents: amountCents, buyerId: checked.user.id, sellerId: listing.sellerId });
-    const reserved = isAuction
-      ? await extendAuctionPaymentWindow(listing.id, checked.user.id)
-      : await reserveListing(listing.id, checked.user.id);
+    // A drop claim IS the hold — the listing is never reserved for a
+    // drop checkout, or one buyer would lock the whole drop for
+    // everyone else. Auctions extend their window; fixed listings
+    // reserve as before.
+    const reserved = dropClaim
+      ? true
+      : isAuction
+        ? await extendAuctionPaymentWindow(listing.id, checked.user.id)
+        : await reserveListing(listing.id, checked.user.id);
     if (!reserved) return Response.json({ error: "Someone else is paying for that listing right now." }, { status: 409 });
     const name = `${listing.card?.name ?? listing.cardId} — ${listing.printLabel}`;
     let session;
@@ -144,6 +193,9 @@ export async function POST(request: Request) {
       session = await getStripe().checkout.sessions.create({
         mode: "payment",
         ...(customerId ? { customer: customerId } : {}),
+        // A drop Checkout Session expires when the claim does, so a
+        // payment can never land after the hold lapsed.
+        ...(dropSessionExpiresAt !== null ? { expires_at: dropSessionExpiresAt } : {}),
         line_items: [
           {
             price_data: {
@@ -155,22 +207,24 @@ export async function POST(request: Request) {
               unit_amount: amountCents,
             },
             // Auctions are quantity 1 by construction; a fixed listing
-            // sells all its copies at once.
-            quantity: isAuction ? 1 : listing.quantity,
+            // sells all its copies at once; a drop claim is one unit.
+            quantity: dropClaim || isAuction ? 1 : listing.quantity,
           },
         ],
         payment_intent_data: {
           application_fee_amount: fee.feeCents,
           transfer_data: { destination: connect.stripeAccountId },
         },
-        metadata: { listingId: listing.id, buyerId: checked.user.id, sellerId: listing.sellerId, auction: isAuction ? "true" : "false", feeCents: String(fee.feeCents) },
+        metadata: { listingId: listing.id, buyerId: checked.user.id, sellerId: listing.sellerId, auction: isAuction ? "true" : "false", feeCents: String(fee.feeCents), ...(dropClaim ? { dropClaimId: dropClaim.id } : {}) },
         success_url: `${origin}/listings/${listing.id}?checkout=success`,
         cancel_url: `${origin}/listings/${listing.id}?checkout=cancelled`,
       });
     } catch (error) {
       // The session didn't start: release the reservation right away
-      // instead of leaving the listing locked for an hour.
-      await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
+      // instead of leaving the listing locked for an hour. A drop
+      // claim is not a reservation — it stays live so the buyer can
+      // retry checkout within the hour.
+      if (!dropClaim) await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
       throw error;
     }
     const orderId = await createOrder({
@@ -182,9 +236,10 @@ export async function POST(request: Request) {
       feeCents: fee.feeCents,
       sellerReceivesCents: fee.sellerReceivesCents,
       stripeCheckoutSessionId: session.id,
+      dropClaimId: dropClaim?.id ?? null,
     });
     if (!orderId) {
-      await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
+      if (!dropClaim) await releaseReservation(listing.id, checked.user.id).catch(() => undefined);
       return Response.json(
         { error: "Payments aren’t set up yet. Apply db/migrations/009_payments.sql in the Neon SQL Editor, then redeploy.", unconfigured: true },
         { status: 503 },

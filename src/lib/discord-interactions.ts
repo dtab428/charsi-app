@@ -40,6 +40,10 @@ export type DiscordInteraction = {
   id?: string;
   token?: string;
   application_id?: string;
+  /** The channel the command ran in — the drop announcement channel for /drop. */
+  channel_id?: string;
+  /** The server the command ran in — the drop's guild. */
+  guild_id?: string;
   data?: {
     name?: string;
     custom_id?: string;
@@ -55,6 +59,8 @@ export type SlashCommandOption = {
   type: number;
   required?: boolean;
   choices?: { name: string; value: string }[];
+  min_value?: number;
+  max_value?: number;
 };
 
 export type SlashCommandDefinition = {
@@ -208,6 +214,22 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     options: [],
   },
   {
+    name: "drop",
+    description: "Schedule a live drop — limited stock, goes live at a set time",
+    options: [
+      { name: "card", description: "Card name, e.g. Karen's Umbreon", type: 3, required: true },
+      { name: "grade", description: "Grade, e.g. PSA 8 (blank = raw)", type: 3, required: false },
+      { name: "price", description: "Price per unit, e.g. $50", type: 3, required: true },
+      { name: "stock", description: "How many units, 1–100", type: 4, required: true, min_value: 1, max_value: 100 },
+      { name: "starts", description: "When it goes live, e.g. in 2h or 2026-12-23T18:00:00Z", type: 3, required: true },
+    ],
+  },
+  {
+    name: "claim",
+    description: "Claim one unit of a live drop",
+    options: [{ name: "listing", description: "Listing id or Charsi link from the drop announcement", type: 3, required: true }],
+  },
+  {
     name: "ticket",
     description: "Open a support ticket with Charsi",
     options: [
@@ -225,6 +247,9 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   grader: string | undefined;
   setting: string | undefined;
   maxPrice: string | undefined;
+  price: string | undefined;
+  stock: number | undefined;
+  starts: string | undefined;
   message: string;
   listing: string | undefined;
 } {
@@ -237,6 +262,9 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const grader = get("grader");
   const setting = get("setting");
   const maxPrice = get("max-price");
+  const price = get("price");
+  const stock = get("stock");
+  const starts = get("starts");
   const message = get("message");
   const listing = get("listing");
   return {
@@ -247,6 +275,9 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
     grader: typeof grader === "string" ? grader : undefined,
     setting: typeof setting === "string" ? setting : undefined,
     maxPrice: typeof maxPrice === "string" ? maxPrice : undefined,
+    price: typeof price === "string" ? price : undefined,
+    stock: typeof stock === "number" ? stock : undefined,
+    starts: typeof starts === "string" ? starts : undefined,
     message: typeof message === "string" ? message : "",
     listing: typeof listing === "string" ? listing : undefined,
   };
@@ -623,6 +654,32 @@ export function buildSaleRemovalEmbed(cardLabel: string, listingUrl: string): Di
     color: CHARSI_GOLD,
     footer: { text: "Answering yes removes it from your Charsi collection. Nothing is removed until you answer." },
   };
+}
+
+/**
+ * A Claim button on a go-live drop announcement (slice 13):
+ * `claim:<listingId>`. The button claims one unit for whoever
+ * presses it — there is no caller to bind it to, because the
+ * announcement is public and first come first served. The claim
+ * itself enforces the rules (live drop, stock left, not the seller,
+ * one active claim per buyer), so a press from anyone is safe to
+ * attempt; the reply is ephemeral and tells the presser what
+ * happened. Discord caps custom_id at 100 characters; a UUID fits.
+ */
+export function encodeClaimButtonId(listingId: string): string {
+  return `claim:${listingId}`;
+}
+
+export type DecodedClaimButtonId = {
+  listingId: string;
+};
+
+export function decodeClaimButtonId(customId: string): DecodedClaimButtonId | null {
+  if (!customId || customId.length > 100) return null;
+  const parts = customId.split(":");
+  if (parts[0] !== "claim" || parts.length !== 2 || !parts[1]) return null;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[1])) return null;
+  return { listingId: parts[1] };
 }
 
 /**
