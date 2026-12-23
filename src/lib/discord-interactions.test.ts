@@ -78,7 +78,7 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "ticket"],
     );
     const watch = SLASH_COMMANDS.find((command) => command.name === "watch");
     assert.equal(watch?.options.find((option) => option.name === "card")?.required, true);
@@ -120,7 +120,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, message: "", listing: undefined },
     );
   });
 
@@ -133,6 +133,8 @@ describe("parseInteractionOptions", () => {
       grader: undefined,
       setting: undefined,
       maxPrice: undefined,
+      message: "",
+      listing: undefined,
     });
   });
 
@@ -145,7 +147,7 @@ describe("parseInteractionOptions", () => {
           { name: "grader", value: "BGS" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined },
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, message: "", listing: undefined },
     );
   });
 
@@ -157,13 +159,35 @@ describe("parseInteractionOptions", () => {
           { name: "max-price", value: "$1,200" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200" },
+      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", message: "", listing: undefined },
     );
     assert.equal(parseInteractionOptions({ options: [{ name: "setting", value: "discord" }] }).setting, "discord");
   });
 
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, message: "", listing: undefined });
+  });
+
+  it("pulls the ticket message and listing out of the option list", () => {
+    assert.deepEqual(
+      parseInteractionOptions({
+        options: [
+          { name: "message", value: "my order never arrived" },
+          { name: "listing", value: "https://charsi-app.vercel.app/listings/00000000-0000-4000-8000-000000000001" },
+        ],
+      }),
+      {
+        card: "",
+        grade: undefined,
+        sort: undefined,
+        question: "",
+        grader: undefined,
+        setting: undefined,
+        maxPrice: undefined,
+        message: "my order never arrived",
+        listing: "https://charsi-app.vercel.app/listings/00000000-0000-4000-8000-000000000001",
+      },
+    );
   });
 });
 

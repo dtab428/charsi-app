@@ -135,6 +135,7 @@ export function ListingDetail({
   paymentMode = "unconfigured",
   canPayNow = false,
   orderUnpaid = false,
+  sellerReputation = null,
 }: {
   listing: PublicListing;
   viewerId: string | null;
@@ -145,6 +146,8 @@ export function ListingDetail({
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
   orderUnpaid?: boolean;
+  /** Slice 10: the seller's unified reputation line (spec §19.3), computed by the page. Null when it could not be read. */
+  sellerReputation?: string | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -842,6 +845,7 @@ export function ListingDetail({
             ) : null}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
+          {sellerReputation ? <p className="text-sm text-[#b3a694]">{sellerReputation}</p> : null}
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">

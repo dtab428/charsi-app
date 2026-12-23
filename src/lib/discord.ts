@@ -108,6 +108,123 @@ function discordError(status: number): string {
   return "Discord did not accept the DM.";
 }
 
+function channelError(status: number): string {
+  if (status === 403) return "Discord would not let the bot post in that channel (missing permission).";
+  if (status === 404) return "Discord does not know that channel.";
+  if (status === 429) return "Discord is rate-limiting channel posts right now.";
+  return "Discord did not accept the channel post.";
+}
+
+/**
+ * Post embeds to a Discord channel by id (slice 10: sales
+ * announcements, welcome messages, the embed builder). Same
+ * never-throw contract as sendDiscordDM — a failed post returns
+ * { ok: false } and the caller decides what to tell the user.
+ */
+export async function sendChannelMessage(channelId: string, embeds: DiscordEmbed[], components?: DiscordComponent[]): Promise<DiscordSendResult> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false };
+  if (!/^[0-9]{5,25}$/.test(channelId)) return { configured: true, ok: false, error: "Not a Discord channel id." };
+  if (embeds.length === 0 && (components ?? []).length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  try {
+    const send = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ embeds, ...(components ? { components } : {}) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!send.ok) return { configured: true, ok: false, error: channelError(send.status) };
+    return { configured: true, ok: true };
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+}
+
+function truncateEmbedText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/**
+ * Pure: the sales-announcement embed (slice 10, spec §15.4). Card +
+ * price always; the seller's name only when they consented (the
+ * caller passes null otherwise — this builder never decides consent
+ * itself). The reputation field rides along only when the name does.
+ */
+export function buildSaleAnnouncementEmbed(input: {
+  cardLabel: string;
+  priceCents: number;
+  sellerName: string | null;
+  reputation?: { name: string; value: string } | null;
+  listingUrl: string;
+}): DiscordEmbed {
+  const price = dollars(input.priceCents);
+  const sellerLine = input.sellerName ? ` — sold by ${input.sellerName}` : "";
+  return {
+    title: "Sold on Charsi",
+    description: `${input.cardLabel} sold for ${price} on Charsi${sellerLine}.`,
+    url: input.listingUrl,
+    color: CHARSI_GOLD,
+    fields: input.sellerName && input.reputation ? [input.reputation] : undefined,
+    footer: { text: "A sale on Charsi — payment confirmed before this was posted." },
+  };
+}
+
+/**
+ * Pure: the embed builder (slice 10, spec §16.2). Title / body /
+ * optional image → one embed for the announcements channel. Discord
+ * caps a title at 256 characters and a description at 4096; longer
+ * input is cut off instead of failing the send.
+ */
+export function buildAnnouncementEmbed(input: { title: string; body: string; imageUrl?: string | null }): DiscordEmbed {
+  const title = truncateEmbedText(input.title.trim(), 256) || "Announcement";
+  const description = truncateEmbedText(input.body.trim(), 4096) || "—";
+  const image = input.imageUrl?.trim() ? { url: input.imageUrl.trim() } : undefined;
+  return { title, description, color: CHARSI_GOLD, image };
+}
+
+/**
+ * Pure: the welcome message for a new member (slice 10, spec §16.2).
+ * `{member}` and `{server}` in the configured text are replaced; an
+ * empty config falls back to the plain default. This builds the
+ * message only — delivery needs the member-join event, which needs
+ * the gateway (a later slice); see postWelcomeMessage.
+ */
+export function buildWelcomeMessage(input: { message: string | null; memberName: string; serverName: string }): string {
+  const configured = input.message?.trim();
+  const template = configured || "Welcome to {server}, {member}! Check out the marketplace on Charsi to buy and sell cards.";
+  return template.replaceAll("{member}", input.memberName).replaceAll("{server}", input.serverName);
+}
+
+/**
+ * Best-effort: the role names a user holds in a guild, via REST
+ * (member → role ids, then the guild role list → names). [] on any
+ * failure or when the bot token is unset — the reputation score just
+ * counts no roles then, never an error.
+ */
+export async function getGuildMemberRoleNames(guildId: string, userId: string): Promise<string[]> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return [];
+  if (!/^[0-9]{5,25}$/.test(guildId) || !/^[0-9]{5,25}$/.test(userId)) return [];
+  const headers = { authorization: `Bot ${token}` };
+  try {
+    const [memberRes, rolesRes] = await Promise.all([
+      fetch(`${DISCORD_API}/guilds/${guildId}/members/${userId}`, { headers, signal: AbortSignal.timeout(10000) }),
+      fetch(`${DISCORD_API}/guilds/${guildId}/roles`, { headers, signal: AbortSignal.timeout(10000) }),
+    ]);
+    if (!memberRes.ok || !rolesRes.ok) return [];
+    const member = (await memberRes.json()) as { roles?: unknown };
+    const roles = (await rolesRes.json()) as { id?: unknown; name?: unknown }[];
+    if (!Array.isArray(member.roles) || !Array.isArray(roles)) return [];
+    const names = new Map<string, string>();
+    for (const role of roles) {
+      if (typeof role.id === "string" && typeof role.name === "string") names.set(role.id, role.name);
+    }
+    return member.roles.filter((id): id is string => typeof id === "string").map((id) => names.get(id)).filter((name): name is string => typeof name === "string");
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Send embeds as a DM to a Discord user id. Opens the DM channel first
  * (POST /users/@me/channels), then posts the message. A bot can only DM

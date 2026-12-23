@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
+import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
 import { money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
@@ -32,9 +33,16 @@ const PAYOUT_NOTICES: Record<string, string> = {
   refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string }> }) {
+const ANNOUNCE_NOTICES: Record<string, string> = {
+  saved: "Saved. Your name will be shown on sale announcements from now on.",
+  "saved-off": "Saved. Sale announcements will name the card and price only, never you.",
+  "needs-update": "That choice needs the database update (migration 017) before it can be saved.",
+  error: "That didn’t save right now.",
+};
+
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts } = (await searchParams) ?? {};
+  const { alerts, payouts, announce } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -50,7 +58,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
         )}
       </main>
     </div>
@@ -87,7 +95,22 @@ async function saveAlertEmail(formData: FormData) {
   redirect(`/account?alerts=${outcome}`);
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null }) {
+/** Save the sales-announcement name consent (slice 10): off by default, the seller opts in. */
+async function saveAnnouncementConsent(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?announce=error");
+  const consented = formData.get("announce_seller_name") === "on";
+  try {
+    const saved = await setAnnounceSellerName(user.id, consented);
+    redirect(`/account?announce=${saved ? (consented ? "saved" : "saved-off") : "needs-update"}`);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?announce=error");
+    throw error;
+  }
+}
+
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -108,6 +131,13 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
   }
   // Channel choice reads as 'email' until migration 010 is applied.
   const alertChannel = await getAlertChannel(userId);
+  // Slice 10: announcement consent reads as off until migration 017 is applied.
+  let announceSellerName = false;
+  try {
+    announceSellerName = await getAnnounceSellerName(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
   // Payouts (migration 009) and real orders: both read as "not set up"
   // when the tables aren't there yet, never an error page.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
@@ -194,6 +224,21 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
             <Button type="submit">Save alerts</Button>
           </form>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Sales announcements</h3>
+        <form action={saveAnnouncementConsent} className="flex flex-col items-start gap-3">
+          <p className="text-sm text-[#b3a694]">
+            When one of your cards sells on Charsi, the bot posts it to the announcements channel — card and price. Your name is only shown if you opt in here.
+          </p>
+          <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
+            <input type="checkbox" name="announce_seller_name" defaultChecked={announceSellerName} />
+            Show my name on sale announcements
+          </label>
+          {announceNotice ? <p className="text-sm text-[#ecd0ab]">{announceNotice}</p> : null}
+          <Button type="submit">Save announcements</Button>
+        </form>
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

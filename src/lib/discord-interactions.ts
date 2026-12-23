@@ -207,6 +207,14 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     description: "List your Charsi wishlist",
     options: [],
   },
+  {
+    name: "ticket",
+    description: "Open a support ticket with Charsi",
+    options: [
+      { name: "message", description: "What's wrong? e.g. my order never arrived", type: 3, required: true },
+      { name: "listing", description: "Listing link or id, when the ticket is about a listing", type: 3, required: false },
+    ],
+  },
 ];
 
 export function parseInteractionOptions(data: DiscordInteraction["data"]): {
@@ -217,6 +225,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   grader: string | undefined;
   setting: string | undefined;
   maxPrice: string | undefined;
+  message: string;
+  listing: string | undefined;
 } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
@@ -227,6 +237,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const grader = get("grader");
   const setting = get("setting");
   const maxPrice = get("max-price");
+  const message = get("message");
+  const listing = get("listing");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
@@ -235,6 +247,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
     grader: typeof grader === "string" ? grader : undefined,
     setting: typeof setting === "string" ? setting : undefined,
     maxPrice: typeof maxPrice === "string" ? maxPrice : undefined,
+    message: typeof message === "string" ? message : "",
+    listing: typeof listing === "string" ? listing : undefined,
   };
 }
 
@@ -476,6 +490,67 @@ export function favoriteButtonIsYours(decoded: DecodedFavoriteButtonId, userId: 
 }
 
 /**
+ * An "open a ticket" button for an /ask reply the bot could not
+ * answer (slice 10): `t:<callerId>:<question>`, with the question
+ * percent-encoded so its colons can't break the split. Pressing it
+ * opens a ticket with the question as the message — the reporter is
+ * the caller, never anyone else. Discord caps custom_id at 100
+ * characters, so a long question doesn't fit — null then, and the
+ * reply carries no ticket button instead of one that would drop the
+ * question.
+ */
+export function encodeTicketButtonId(callerId: string, question: string): string | null {
+  const id = `t:${callerId}:${encodeURIComponent(question)}`;
+  return id.length <= 100 ? id : null;
+}
+
+export type DecodedTicketButtonId = {
+  callerId: string;
+  question: string;
+};
+
+export function decodeTicketButtonId(customId: string): DecodedTicketButtonId | null {
+  if (!customId || customId.length > 100) return null;
+  const parts = customId.split(":");
+  if (parts[0] !== "t" || parts.length !== 3 || !parts[1]) return null;
+  if (!/^[0-9]{5,25}$/.test(parts[1])) return null;
+  let question: string;
+  try {
+    question = decodeURIComponent(parts[2] ?? "");
+  } catch {
+    return null;
+  }
+  if (!question.trim()) return null;
+  return { callerId: parts[1], question };
+}
+
+/** Pure: does this ticket button belong to this user? Anyone else pressing it gets the not-yours reply, never a ticket. */
+export function ticketButtonIsYours(decoded: DecodedTicketButtonId, userId: string | null): boolean {
+  return userId !== null && decoded.callerId === userId;
+}
+
+/**
+ * The "open a ticket" button for an /ask reply. Null when there is
+ * no caller to bind it to, or the question is too long to fit on
+ * the button — an unbound button would open a ticket for whoever
+ * pressed it, so it is never sent.
+ */
+export function buildTicketButton(
+  question: string,
+  callerId: string | null,
+): NoMatchBody["components"] | undefined {
+  if (!callerId) return undefined;
+  const customId = encodeTicketButtonId(callerId, question);
+  if (!customId) return undefined;
+  return [
+    {
+      type: 1,
+      components: [{ type: 2, style: 2, label: "Open a ticket", custom_id: customId }],
+    },
+  ];
+}
+
+/**
  * A sale-removal yes/no button (slice 8): `sale:<y|n>:<listingId>:<sellerId>:<entryId>:<quantityAtPrompt>`.
  * The button rides on the "You sold X — take it out of your collection?"
  * DM and on nothing else. The seller id rides on it so the handler can
@@ -618,7 +693,7 @@ export function buildPsaAskBody(kind: PsaQuestionKind): { content: string } {
   };
 }
 
-/** The whole /ask reply body for any outcome — the route uses one call in both the deferred and the no-token paths. `callerId` binds the Favorite button on a good answer to the person who asked, so only they can favorite from it. */
+/** The whole /ask reply body for any outcome — the route uses one call in both the deferred and the no-token paths. `callerId` binds the Favorite button on a good answer to the person who asked, so only they can favorite from it. On an answer the bot could NOT give, an "Open a ticket" button rides along (slice 10) so the asker can hand the question to Dan instead of re-asking — the button opens a ticket with the question as the message, and never promises anything. */
 export function buildAskBody(
   result: BotAskResult,
   origin: string,
@@ -628,6 +703,21 @@ export function buildAskBody(
   if (result.ok) {
     return { embeds: [buildAskEmbed(result, origin)], components: buildFavoriteButton(result.card, result.detail.finish, callerId) };
   }
+  const body = buildAskFailureBody(result, origin, question);
+  // Slice 10: the bot could not answer — offer the ticket button
+  // alongside whatever the failure reply already carries (a
+  // disambiguation row, or nothing). A question too long to fit on
+  // the button, or no caller to bind it to, means no button.
+  const ticketButton = buildTicketButton(question, callerId);
+  if (!ticketButton) return body;
+  return { ...body, components: [...(body.components ?? []), ...ticketButton] };
+}
+
+function buildAskFailureBody(
+  result: Extract<BotAskResult, { ok: false }>,
+  origin: string,
+  question: string,
+): { content?: string; embeds?: DiscordEmbed[]; components?: NoMatchBody["components"] } {
   if (result.reason === "ambiguous" || result.reason === "unmatched") {
     return buildNoMatchBody(question, result, "ask", null, "newest", result.finish, origin, question);
   }

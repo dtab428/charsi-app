@@ -1,4 +1,5 @@
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { buildWelcomeMessage, sendChannelMessage } from "./discord";
 
 /**
  * Server-only data access for the Discord channel scrape (slice 7).
@@ -146,8 +147,7 @@ export async function markChannelSeen(channelId: string, lastMessageId: string):
   }
 }
 
-/** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */
-export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
+/** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
   const capped = Math.max(1, Math.min(50, limit));
   const toRow = (row: {
     message_id: string;
@@ -199,4 +199,147 @@ export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Pro
       throw retryError;
     }
   }
+}
+
+/**
+ * Guild config for slice 10 (spec §15.4 + §16.2): which channel a
+ * server's sales announcements go to, and its welcome message. All
+ * of it lives on the discord_servers row (migration 017) — never a
+ * hard-coded guild/channel id, never a new env var. A server with no
+ * announcements channel configured gets no announcements at all
+ * (disabled by default); the welcome message is OFF by default too.
+ * Every reader degrades to "not configured" when migration 017 is
+ * not applied yet, so the site keeps working until Dan pastes it.
+ */
+
+export type GuildConfig = {
+  guildId: string;
+  name: string;
+  announcementsChannelId: string | null;
+  welcomeChannelId: string | null;
+  welcomeMessage: string | null;
+  welcomeEnabled: boolean;
+};
+
+export type AnnouncementChannel = {
+  guildId: string;
+  channelId: string;
+};
+
+/** Enabled servers with an announcements channel configured — the only servers a sale is ever announced in. */
+export async function listAnnouncementChannels(): Promise<AnnouncementChannel[]> {
+  try {
+    const rows = await dbQuery<{ guild_id: string; announcements_channel_id: string }>(
+      `SELECT guild_id, announcements_channel_id FROM discord_servers WHERE enabled AND announcements_channel_id IS NOT NULL ORDER BY guild_id`,
+    );
+    return rows
+      .filter((row) => /^[0-9]{5,25}$/.test(row.announcements_channel_id))
+      .map((row) => ({ guildId: row.guild_id, channelId: row.announcements_channel_id }));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** One server's slice-10 config, or null when the server is unknown. Missing 017 columns read as "not configured". */
+export async function getGuildConfig(guildId: string): Promise<GuildConfig | null> {
+  const toConfig = (row: {
+    guild_id: string;
+    name: string;
+    announcements_channel_id?: string | null;
+    welcome_channel_id?: string | null;
+    welcome_message?: string | null;
+    welcome_enabled?: boolean | null;
+  }): GuildConfig => ({
+    guildId: row.guild_id,
+    name: row.name,
+    announcementsChannelId: row.announcements_channel_id ?? null,
+    welcomeChannelId: row.welcome_channel_id ?? null,
+    welcomeMessage: row.welcome_message ?? null,
+    welcomeEnabled: row.welcome_enabled ?? false,
+  });
+  try {
+    const row = await dbOne<{
+      guild_id: string;
+      name: string;
+      announcements_channel_id: string | null;
+      welcome_channel_id: string | null;
+      welcome_message: string | null;
+      welcome_enabled: boolean;
+    }>(
+      `SELECT guild_id, name, announcements_channel_id, welcome_channel_id, welcome_message, welcome_enabled FROM discord_servers WHERE guild_id = $1`,
+      [guildId],
+    );
+    return row ? toConfig(row) : null;
+  } catch (error) {
+    if (!isDbNotSetupError(error)) throw error;
+    // Migration 017 not applied: the server is known, just unconfigured.
+    try {
+      const row = await dbOne<{ guild_id: string; name: string }>(`SELECT guild_id, name FROM discord_servers WHERE guild_id = $1`, [guildId]);
+      return row ? toConfig(row) : null;
+    } catch (retryError) {
+      if (isDbNotSetupError(retryError)) return null;
+      throw retryError;
+    }
+  }
+}
+
+/** Set (or clear, with null) a server's announcements channel. False when the column is not there yet. */
+export async function setGuildAnnouncementChannel(guildId: string, channelId: string | null): Promise<boolean> {
+  if (channelId !== null && !/^[0-9]{5,25}$/.test(channelId)) return false;
+  try {
+    const rows = await dbQuery<{ guild_id: string }>(`UPDATE discord_servers SET announcements_channel_id = $2 WHERE guild_id = $1 RETURNING guild_id`, [guildId, channelId]);
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Set a server's welcome config (channel, message, on/off). False when the columns are not there yet. */
+export async function setWelcomeConfig(
+  guildId: string,
+  input: { channelId: string | null; message: string | null; enabled: boolean },
+): Promise<boolean> {
+  if (input.channelId !== null && !/^[0-9]{5,25}$/.test(input.channelId)) return false;
+  try {
+    const rows = await dbQuery<{ guild_id: string }>(
+      `UPDATE discord_servers SET welcome_channel_id = $2, welcome_message = $3, welcome_enabled = $4 WHERE guild_id = $1 RETURNING guild_id`,
+      [guildId, input.channelId, input.message, input.enabled],
+    );
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Post a server's welcome message for a new member (slice 10, §16.2).
+ * Channel-only: the welcome never goes as a DM. Returns posted:false
+ * when the welcome is off, unconfigured, or the post fails — and the
+ * reason why. The trigger is the follow-up: a member-join event needs
+ * the gateway (a later slice with its own hosting), so this posts on
+ * demand today and the join event calls it once the gateway exists.
+ */
+export async function postWelcomeMessage(
+  guildId: string,
+  memberName: string,
+  deps: {
+    config: () => Promise<GuildConfig | null>;
+    send: (channelId: string, text: string) => Promise<{ configured: boolean; ok: boolean; error?: string }>;
+  } = {
+    config: () => getGuildConfig(guildId),
+    send: (channelId, text) => sendChannelMessage(channelId, [{ description: text, color: 0xd4a574 }]),
+  },
+): Promise<{ posted: boolean; reason?: string }> {
+  const config = await deps.config();
+  if (!config) return { posted: false, reason: "unknown-server" };
+  if (!config.welcomeEnabled) return { posted: false, reason: "welcome-off" };
+  if (!config.welcomeChannelId) return { posted: false, reason: "no-welcome-channel" };
+  const text = buildWelcomeMessage({ message: config.welcomeMessage, memberName, serverName: config.name || "the server" });
+  const result = await deps.send(config.welcomeChannelId, text);
+  if (!result.configured) return { posted: false, reason: "discord-unconfigured" };
+  if (!result.ok) return { posted: false, reason: result.error ?? "send-failed" };
+  return { posted: true };
 }
