@@ -19,12 +19,14 @@ import {
   buildPopcountEmbeds,
   buildPriceEmbed,
   buildPsaAskBody,
+  decodeClaimButtonId,
   decodeDisambiguationId,
   decodeFavoriteButtonId,
   decodeWatchDisambiguationId,
   describeListingTiming,
   editOriginalBestEffort,
   encodeAskDisambiguationId,
+  encodeClaimButtonId,
   encodeDisambiguationId,
   encodeFavoriteButtonId,
   encodeLastsoldDisambiguationId,
@@ -78,7 +80,7 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "ticket"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "drop", "claim", "ticket"],
     );
     const watch = SLASH_COMMANDS.find((command) => command.name === "watch");
     assert.equal(watch?.options.find((option) => option.name === "card")?.required, true);
@@ -107,6 +109,15 @@ describe("SLASH_COMMANDS", () => {
     );
     const ask = SLASH_COMMANDS[2];
     assert.equal(ask?.options.find((option) => option.name === "question")?.required, true);
+    const drop = SLASH_COMMANDS.find((command) => command.name === "drop");
+    assert.equal(drop?.options.find((option) => option.name === "card")?.required, true);
+    assert.equal(drop?.options.find((option) => option.name === "price")?.required, true);
+    assert.equal(drop?.options.find((option) => option.name === "stock")?.type, 4);
+    assert.equal(drop?.options.find((option) => option.name === "stock")?.min_value, 1);
+    assert.equal(drop?.options.find((option) => option.name === "stock")?.max_value, 100);
+    assert.equal(drop?.options.find((option) => option.name === "starts")?.required, true);
+    const claim = SLASH_COMMANDS.find((command) => command.name === "claim");
+    assert.equal(claim?.options.find((option) => option.name === "listing")?.required, true);
   });
 });
 
@@ -120,7 +131,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, message: "", listing: undefined },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined },
     );
   });
 
@@ -133,6 +144,9 @@ describe("parseInteractionOptions", () => {
       grader: undefined,
       setting: undefined,
       maxPrice: undefined,
+      price: undefined,
+      stock: undefined,
+      starts: undefined,
       message: "",
       listing: undefined,
     });
@@ -147,7 +161,7 @@ describe("parseInteractionOptions", () => {
           { name: "grader", value: "BGS" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, message: "", listing: undefined },
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined },
     );
   });
 
@@ -159,13 +173,13 @@ describe("parseInteractionOptions", () => {
           { name: "max-price", value: "$1,200" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", message: "", listing: undefined },
+      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined },
     );
     assert.equal(parseInteractionOptions({ options: [{ name: "setting", value: "discord" }] }).setting, "discord");
   });
 
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, message: "", listing: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined });
   });
 
   it("pulls the ticket message and listing out of the option list", () => {
@@ -184,6 +198,9 @@ describe("parseInteractionOptions", () => {
         grader: undefined,
         setting: undefined,
         maxPrice: undefined,
+        price: undefined,
+        stock: undefined,
+        starts: undefined,
         message: "my order never arrived",
         listing: "https://charsi-app.vercel.app/listings/00000000-0000-4000-8000-000000000001",
       },
@@ -1067,5 +1084,40 @@ describe("buildFavoritesEmbed (slice 5)", () => {
     );
     assert.equal(full.title, "Your wishlist (2)");
     assert.match(full.description ?? "", /Karen's Umbreon · PSA 8/);
+  });
+});
+
+describe("drop and claim options (slice 13)", () => {
+  it("pulls the drop price, stock, and starts out of the option list", () => {
+    const parsed = parseInteractionOptions({
+      options: [
+        { name: "card", value: "Karen's Umbreon" },
+        { name: "grade", value: "PSA 8" },
+        { name: "price", value: "$50" },
+        { name: "stock", value: 3 },
+        { name: "starts", value: "in 2h" },
+      ],
+    });
+    assert.equal(parsed.card, "Karen's Umbreon");
+    assert.equal(parsed.grade, "PSA 8");
+    assert.equal(parsed.price, "$50");
+    assert.equal(parsed.stock, 3);
+    assert.equal(parsed.starts, "in 2h");
+    assert.equal(parsed.listing, undefined);
+  });
+
+  it("pulls the claim listing out of the option list", () => {
+    const parsed = parseInteractionOptions({ options: [{ name: "listing", value: "https://charsi-app.vercel.app/listings/abc" }] });
+    assert.equal(parsed.listing, "https://charsi-app.vercel.app/listings/abc");
+  });
+});
+
+describe("claim button ids (slice 13)", () => {
+  it("round-trips a listing id and rejects anything else", () => {
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+    assert.deepEqual(decodeClaimButtonId(encodeClaimButtonId(id)), { listingId: id });
+    assert.equal(decodeClaimButtonId("claim:not-a-uuid"), null);
+    assert.equal(decodeClaimButtonId("f:ja-VS1-091:-:123456789"), null);
+    assert.equal(decodeClaimButtonId("garbage"), null);
   });
 });

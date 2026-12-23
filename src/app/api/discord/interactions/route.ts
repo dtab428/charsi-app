@@ -1,10 +1,12 @@
 import { after } from "next/server";
 import { verifyDiscordInteraction } from "@/lib/discord";
 import {
+  BOT_STAGE_TIMEOUT_MS,
   cardSummary,
   parseBotGrader,
   parseBotSort,
   parseGradeAsk,
+  printsForBotCard,
   publicCardForSummary,
   resolveCardQuery,
   runAsk,
@@ -17,6 +19,7 @@ import {
   runPriceForCard,
   runPriceLookup,
   searchListingsForCard,
+  soldPrintSlug,
   type BotGrader,
   type BotSort,
 } from "@/lib/discord-commands";
@@ -33,6 +36,7 @@ import {
   buildNoMatchBody,
   buildPopcountEmbeds,
   buildPriceEmbed,
+  decodeClaimButtonId,
   decodeDisambiguationId,
   decodeFavoriteButtonId,
   decodeSaleRemovalButtonId,
@@ -48,6 +52,20 @@ import {
   ticketButtonIsYours,
   type DiscordInteraction,
 } from "@/lib/discord-interactions";
+import {
+  announceDropLive,
+  claimDropUnit,
+  claimErrorMessage,
+  createDrop,
+  dropClaimMessage,
+  dropScheduledMessage,
+  parseDropListingRef,
+  parseDropStart,
+  DROP_MAX_STOCK,
+  DropSetupError,
+} from "@/lib/drops";
+import { dollarsToCents } from "@/lib/marketplace";
+import { withTimeout } from "@/lib/timeout";
 import { defaultTicketStore, parseTicketListingRef, parseTicketMessage } from "@/lib/tickets";
 import { listCollection } from "@/lib/collection-store";
 import { getListing } from "@/lib/marketplace-store";
@@ -211,7 +229,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
   // a busy channel's users each get their own budget, and a limited
   // user costs no lookup or store write. Older commands keep their
   // existing behavior.
-  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "ticket") {
+  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "drop" || name === "claim" || name === "ticket") {
     const callerId = interactionUserId(interaction);
     if (callerId && discordLimited(callerId, name)) {
       return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
@@ -529,6 +547,155 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     // the only guard, so a help spam costs nothing.
     return Response.json({ type: 4, data: buildHelpBody() });
   }
+  if (name === "drop") {
+    // Slice 13: schedule a live drop. The seller is the caller; the
+    // announcement goes to the channel the command ran in. The drop
+    // is created as a DRAFT — the seller publishes it on Charsi with
+    // photos before the set time, or it never goes live (the normal
+    // publish gate, including the slice-9 timestamp attestation).
+    const options = parseInteractionOptions(interaction.data);
+    const callerId = interactionUserId(interaction);
+    const callerName = interaction.member?.user?.username ?? interaction.user?.username ?? "seller";
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+    }
+    if (!options.card.trim()) {
+      return Response.json({ type: 4, data: { content: "Tell me which card — /drop needs a card name." } });
+    }
+    if (options.price === undefined) {
+      return Response.json({ type: 4, data: { content: "Tell me the price — /drop needs a price per unit, e.g. $50." } });
+    }
+    if (options.stock === undefined) {
+      return Response.json({ type: 4, data: { content: "Tell me the stock — /drop needs how many units, 1–100." } });
+    }
+    if (!options.starts?.trim()) {
+      return Response.json({ type: 4, data: { content: "Tell me when it goes live — /drop needs a start like 'in 2h'." } });
+    }
+    const parsedGrade = parseGradeOption(options.grade);
+    if (parsedGrade.error) return Response.json({ type: 4, data: { content: parsedGrade.error } });
+    const grade = gradeFromQuery(options.card, parsedGrade.grade);
+    const priceCents = dollarsToCents(options.price.replace(/^\$\s?/, "").replace(/,/g, ""));
+    if (priceCents === null) {
+      return Response.json({ type: 4, data: { content: "Price looks like $50 — between $0.50 and $100,000 per unit." } });
+    }
+    const stock = options.stock;
+    if (!Number.isInteger(stock) || stock < 1 || stock > DROP_MAX_STOCK) {
+      return Response.json({ type: 4, data: { content: `Stock is 1–${DROP_MAX_STOCK} units.` } });
+    }
+    const startsAt = parseDropStart(options.starts);
+    if (!startsAt) {
+      return Response.json({ type: 4, data: { content: "Starts looks like 'in 2h' or '2026-12-23T18:00:00Z' — within the next 30 days." } });
+    }
+    const channelId = interaction.channel_id ?? null;
+    const guildId = interaction.guild_id ?? null;
+    const work = async (): Promise<Record<string, unknown>> => {
+      const resolved = resolveCardQuery(options.card);
+      if (!resolved.card) {
+        // No disambiguation buttons: the drop's price/stock/starts
+        // don't fit on a button, so the reply names the candidates
+        // and the seller runs /drop again with the exact card.
+        if (resolved.alternatives.length === 0) {
+          return { content: `I couldn't find a card matching “${options.card}”. Try the full card name, e.g. “Karen's Umbreon”.` };
+        }
+        const names = resolved.alternatives.map((card) => `${card.name} · ${card.setName} #${card.number}`).join("\n");
+        return { content: `I found a few cards matching “${options.card}” — run /drop again with the exact card name:\n${names}` };
+      }
+      const card = cardSummary(resolved.card);
+      const prints = await withTimeout(printsForBotCard(resolved.card), BOT_STAGE_TIMEOUT_MS, "prints").catch((): never[] => []);
+      const printSlug = soldPrintSlug(prints, resolved.finish);
+      try {
+        const listing = await createDrop({
+          sellerId: callerId,
+          sellerName: callerName,
+          cardId: card.id,
+          printSlug,
+          kind: grade && grade !== "raw" ? "graded" : "raw",
+          company: grade && grade !== "raw" ? grade.company : null,
+          grade: grade && grade !== "raw" ? grade.grade : null,
+          priceCents,
+          stock,
+          startsAt,
+          channelId,
+          guildId,
+        });
+        return {
+          content: dropScheduledMessage({
+            cardName: card.name,
+            priceCents,
+            stock,
+            startsAt,
+            listingUrl: `${origin}/listings/${listing.id}`,
+            channelName: null,
+          }),
+        };
+      } catch (error) {
+        if (error instanceof DropSetupError) return { content: error.message };
+        throw error;
+      }
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED });
+      }
+    };
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: await work() });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5 });
+  }
+  if (name === "claim") {
+    // Slice 13: claim one unit of a live drop. The reply is
+    // ephemeral — the pay link is the buyer's private checkout.
+    const options = parseInteractionOptions(interaction.data);
+    const callerId = interactionUserId(interaction);
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+    }
+    const listingId = parseDropListingRef(options.listing ?? "");
+    if (!listingId) {
+      return Response.json({ type: 4, data: { content: "Give me the listing from the drop announcement — a Charsi link or the listing id." } });
+    }
+    const work = async (): Promise<Record<string, unknown>> => {
+      const result = await claimDropUnit(listingId, callerId);
+      if (!result.ok) return { content: claimErrorMessage(result.reason), flags: 64 };
+      const listing = await getListing(listingId);
+      // The claim may have lazily gone live — announce it so the
+      // channel hears, best-effort, never blocking the reply.
+      await announceDropLive(listingId, origin).catch(() => undefined);
+      return {
+        content: dropClaimMessage({
+          cardName: listing?.card?.name ?? "that card",
+          priceCents: listing?.priceCents ?? 0,
+          listingUrl: `${origin}/listings/${listingId}`,
+          unitsLeft: result.unitsLeft,
+        }),
+        flags: 64,
+      };
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED, flags: 64 });
+      }
+    };
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: { ...(await work()), flags: 64 } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5, data: { flags: 64 } });
+  }
   if (name === "ticket") {
     // Slice 10: open a support ticket. The reply is ephemeral — the
     // ticket text is the caller's own business, not channel chat.
@@ -737,6 +904,70 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
       }
     }
     afterComponent(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
+  // The Claim button on a go-live drop announcement (slice 13): it
+  // claims one unit for whoever presses it — the announcement is
+  // public and first come first served, and the claim itself enforces
+  // the rules (live drop, stock left, not the seller, one active
+  // claim per buyer). The reply is ephemeral with the pay link, and
+  // follows up instead of editing the announcement.
+  const claimButton = decodeClaimButtonId(customId);
+  if (claimButton) {
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again.", flags: 64 } });
+    }
+    if (discordLimited(callerId, "claim")) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one.", flags: 64 } });
+    }
+    const run = async (send: Deliver) => {
+      try {
+        const result = await claimDropUnit(claimButton.listingId, callerId);
+        if (!result.ok) {
+          await send({ content: claimErrorMessage(result.reason), flags: 64 });
+          return;
+        }
+        const listing = await getListing(claimButton.listingId);
+        await send({
+          content: dropClaimMessage({
+            cardName: listing?.card?.name ?? "that card",
+            priceCents: listing?.priceCents ?? 0,
+            listingUrl: `${origin}/listings/${claimButton.listingId}`,
+            unitsLeft: result.unitsLeft,
+          }),
+          flags: 64,
+        });
+        // The claim may have lazily gone live — announce it so the
+        // channel hears, best-effort, never blocking the reply.
+        await announceDropLive(claimButton.listingId, origin).catch(() => undefined);
+      } catch {
+        await send({ content: LOOKUP_FAILED, flags: 64 });
+      }
+    };
+    if (!token) {
+      try {
+        const result = await claimDropUnit(claimButton.listingId, callerId);
+        if (!result.ok) {
+          return Response.json({ type: 4, data: { content: claimErrorMessage(result.reason), flags: 64 } });
+        }
+        const listing = await getListing(claimButton.listingId);
+        return Response.json({
+          type: 4,
+          data: {
+            content: dropClaimMessage({
+              cardName: listing?.card?.name ?? "that card",
+              priceCents: listing?.priceCents ?? 0,
+              listingUrl: `${origin}/listings/${claimButton.listingId}`,
+              unitsLeft: result.unitsLeft,
+            }),
+            flags: 64,
+          },
+        });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterComponentFollowup(run, appId, token, LOOKUP_FAILED);
     return Response.json({ type: 6 });
   }
   // The "Open a ticket" button on an /ask reply the bot could not

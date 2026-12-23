@@ -9,6 +9,7 @@ import { getOrderForListing } from "@/lib/order-store";
 import { getSellerReputation, reputationLine } from "@/lib/reputation";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
+import { dropView, getDropInfo } from "@/lib/drops";
 
 type Params = Promise<{ id: string }>;
 import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
@@ -62,6 +63,11 @@ export default async function ListingPage({
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   const stripe = stripeStatus();
   const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
+  // Live drop (slice 13): the drop's status + the viewer's own live
+  // claim, best-effort — a pre-021 database reads as "no drop" and
+  // the page renders the ordinary listing.
+  const dropInfo = await getDropInfo(listing.id, user?.id).catch(() => null);
+  const drop = dropInfo ? dropView(dropInfo, listing.status) : null;
   // Slice 10: the seller's unified reputation score (spec §19.3) —
   // completed sales, disputes, account age. No guild context on the
   // web, so the role part is not counted here; Discord embeds count
@@ -78,6 +84,7 @@ export default async function ListingPage({
           canPayNow={canPayNow}
           sellerReputation={reputation ? reputationLine(reputation) : null}
           orderUnpaid={orderUnpaid}
+          drop={drop}
           highlightOfferId={highlightOfferId}
           pendingPurchase={pendingPurchase}
           sellerUnclaimed={sellerUnclaimed}
