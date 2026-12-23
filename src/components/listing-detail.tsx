@@ -14,6 +14,7 @@ import { finishOf, money, releaseYear } from "@/lib/format";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { displayTitleForListing, fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
 import {
   hasTimestampPhoto,
   TIMESTAMP_ATTEST_LABEL,
@@ -149,6 +150,12 @@ export function ListingDetail({
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
   const card = listing.card;
+  // Slice 14 (§16.3): a non-card listing is named by its title, not a
+  // card name, and its fulfillment line says plainly how it reaches
+  // the buyer. Cards keep the name / set / condition rows.
+  const isNonCard = listing.productType !== "card";
+  const displayTitle = displayTitleForListing({ productType: listing.productType, title: listing.title, cardName: card?.name ?? null });
+  const fulfillment = fulfillmentForProductType(listing.productType);
   const finish = finishOf(listing.printSlug);
   const condition =
     listing.kind === "graded" && listing.company && listing.grade
@@ -184,7 +191,7 @@ export function ListingDetail({
   const [attestTimestamp, setAttestTimestamp] = useState(false);
   const [timestampPhotoChoice, setTimestampPhotoChoice] = useState<string>(listing.photos?.[0] ?? "");
   const timestampPhoto = photos.includes(timestampPhotoChoice) ? timestampPhotoChoice : (photos[0] ?? "");
-  const [editKind, setEditKind] = useState<"raw" | "graded">(listing.kind);
+  const [editKind, setEditKind] = useState<"raw" | "graded">(listing.kind === "graded" ? "graded" : "raw");
   const [editWear, setEditWear] = useState<string>(isWear(listing.wear) ? listing.wear : "NM");
   const [editCompany, setEditCompany] = useState<string>(listing.company ?? "PSA");
   const [editGrade, setEditGrade] = useState<string>(listing.grade ?? "9");
@@ -227,6 +234,10 @@ export function ListingDetail({
 
   useEffect(() => {
     let live = true;
+    // Slice 14: market prices are a card concept — a download, key,
+    // item, or service has no print to price, so no fetch and no row
+    // (the render below also hides the row for non-cards).
+    if (listing.productType !== "card") return;
     fetch("/api/prices", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [listing.cardId] }) })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { quotes?: Record<string, PriceQuote | null> } | null) => {
@@ -240,7 +251,7 @@ export function ListingDetail({
     return () => {
       live = false;
     };
-  }, [listing.cardId, listing.printSlug]);
+  }, [listing.cardId, listing.printSlug, listing.productType]);
 
   // Auctions: the countdown ticks every second while the auction is live.
   useEffect(() => {
@@ -744,7 +755,7 @@ export function ListingDetail({
           {listing.photos && listing.photos.length > 0 ? (
             <ListingPhotos
               photos={listing.photos}
-              alt={card?.name ?? listing.cardId}
+              alt={displayTitle}
               fallback={
                 card ? <CardPicture src={card.large} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
               }
@@ -785,17 +796,23 @@ export function ListingDetail({
 
         <div className="flex min-w-0 flex-col gap-5">
           <div>
-            <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{card?.name ?? listing.cardId}</h1>
+            <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{displayTitle}</h1>
             <p className="mt-2 text-sm text-[#b3a694]">
-              {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
-              {card ? (
+              {isNonCard ? (
+                fulfillment.buyerLine
+              ) : (
                 <>
-                  {" · "}
-                  <Link href={`/card/${card.id}/${listing.printSlug}`} className="text-[#ecd0ab] hover:underline">
-                    Card page
-                  </Link>
+                  {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
+                  {card ? (
+                    <>
+                      {" · "}
+                      <Link href={`/card/${card.id}/${listing.printSlug}`} className="text-[#ecd0ab] hover:underline">
+                        Card page
+                      </Link>
+                    </>
+                  ) : null}
                 </>
-              ) : null}
+              )}
             </p>
           </div>
 
@@ -817,7 +834,7 @@ export function ListingDetail({
                 )}
               </p>
             ) : null}
-            {market !== undefined ? (
+            {isNonCard ? null : market !== undefined ? (
               <p className="text-sm text-[#b3a694]">{market != null ? `Market ${money(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
             ) : (
               <Skeleton className="h-4 w-56 bg-white/10" aria-label="Loading market price" />
@@ -833,7 +850,14 @@ export function ListingDetail({
           {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
           <p className="text-sm text-[#b3a694]">
             Sold by {listing.sellerName}
-            {listing.quantity > 1 ? ` · ${listing.quantity} copies` : " · 1 copy"}
+            {listing.productType === "card" || listing.productType === "physical_item"
+              ? listing.quantity > 1
+                ? ` · ${listing.quantity} copies`
+                : " · 1 copy"
+              : ""}
+            {isNonCard ? (
+              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{productTypeLabel(listing.productType)}</span>
+            ) : null}
             {verify?.status === "verified" ? (
               <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">✓ Verified owner</span>
             ) : null}

@@ -35,6 +35,8 @@ export function OrderDetails({ order }: { order: Order }) {
   const timeline = orderTimeline(order);
   const demo = order.isDemo;
   const notRecorded = demo ? "Not recorded — demo order." : "Not recorded.";
+  const isNonCard = order.productType !== undefined && order.productType !== "card";
+  const isPaid = order.status === "paid" || order.status === "shipped" || order.status === "delivered";
   return (
     <div className="flex flex-col gap-6">
       {demo ? (
@@ -46,12 +48,24 @@ export function OrderDetails({ order }: { order: Order }) {
       <section className={SECTION}>
         <h3 className={HEADING}>Order {order.id}</h3>
         <p className="font-serif text-2xl leading-tight text-[#f3ecdf] sm:text-3xl">
-          {order.cardName} · {order.printLabel}
+          {order.cardName}
+          {order.printLabel ? ` · ${order.printLabel}` : ""}
         </p>
         <p className="mt-2 text-sm text-[#b3a694]">
           {order.role === "sold" ? "Sold" : "Bought"} · {order.date} · {order.status}
         </p>
         {order.condition ? <p className="mt-1 text-sm text-[#b3a694]">Condition: {order.condition}</p> : null}
+        {isNonCard && order.productType ? (
+          <p className="mt-1 text-sm text-[#b3a694]">
+            {order.productType === "digital_download"
+              ? "Digital download — no shipping."
+              : order.productType === "license_key"
+                ? "License key — no shipping."
+                : order.productType === "physical_item"
+                  ? "Physical item — ships to you, like a card."
+                  : "Service — no shipping. The seller coordinates with you after payment."}
+          </p>
+        ) : null}
       </section>
 
       <section className={SECTION}>
@@ -91,6 +105,51 @@ export function OrderDetails({ order }: { order: Order }) {
         <DetailRow label="Tracking">{order.shipping.trackingNumber ?? notRecorded}</DetailRow>
         <DetailRow label="Ship to">{order.shipping.address ?? notRecorded}</DetailRow>
       </section>
+
+      {isNonCard && (order.productType === "digital_download" || order.productType === "license_key") ? (
+        <section className={SECTION}>
+          <h3 className={HEADING}>Delivery</h3>
+          {!isPaid ? (
+            <p className="text-sm leading-relaxed text-[#b3a694]">Delivered here once payment confirms — nothing is sent before then.</p>
+          ) : order.delivery ? (
+            order.role === "bought" ? (
+              <>
+                {order.delivery.deliveryUrl ? (
+                  <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                    Your download:{" "}
+                    <a href={order.delivery.deliveryUrl} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                      {order.delivery.deliveryUrl}
+                    </a>
+                  </p>
+                ) : null}
+                {order.delivery.deliveryKey ? (
+                  <>
+                    <p className="mt-2 text-sm text-[#b3a694]">Your license key:</p>
+                    <p className="mt-1 rounded-lg bg-white/5 px-3 py-2 font-mono text-sm break-all text-[#f3ecdf]">{order.delivery.deliveryKey}</p>
+                    <p className="mt-2 text-xs text-[#b3a694]">Keep this key private — it was delivered here once payment confirmed.</p>
+                  </>
+                ) : null}
+                <p className="mt-2 text-xs text-[#b3a694]">Delivered {new Date(order.delivery.deliveredAt).toLocaleString()}.</p>
+              </>
+            ) : (
+              <p className="text-sm leading-relaxed text-[#b3a694]">Delivered to the buyer on {new Date(order.delivery.deliveredAt).toLocaleString()}.</p>
+            )
+          ) : (
+            <p className="text-sm leading-relaxed text-[#b3a694]">
+              Delivery is being prepared — it appears here once ready. If it doesn’t show up, contact the seller.
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      {isNonCard && order.productType === "service" ? (
+        <section className={SECTION}>
+          <h3 className={HEADING}>Delivery</h3>
+          <p className="text-sm leading-relaxed text-[#b3a694]">
+            No shipping — {isPaid ? "the seller coordinates with you now that payment has confirmed." : "the seller coordinates with you after payment confirms."}
+          </p>
+        </section>
+      ) : null}
 
       <section className={SECTION}>
         <h3 className={HEADING}>Payment</h3>

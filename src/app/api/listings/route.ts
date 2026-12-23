@@ -7,6 +7,7 @@ import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
 import type { ListingStatus } from "@/lib/marketplace";
 import { DEFAULT_AUCTION_DURATION_DAYS, asAuctionDurationDays } from "@/lib/auctions";
+import { asProductTitle, isProductType, parseProductDetails, type ProductType } from "@/lib/product-types";
 import { isWear } from "@/lib/wear";
 
 function asLimit(value: string | null, fallback: number): number {
@@ -65,6 +66,66 @@ export async function POST(request: Request) {
   if ("response" in checked) return checked.response;
   const input = await readBody(request);
   if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
+  // Slice 14 (§16.3): a manual non-card listing — a digital download, a
+  // license key, a physical item, or a service. These are not cards, so
+  // there is no collection entry to match against and no card, print,
+  // grade, or cert: the seller gives a title, a price, and the one
+  // field the type needs. The Discord pull stays card-focused and
+  // never takes this path. Source 'charsi' + origin 'manual' (§21):
+  // the user created it themselves, owned and attested.
+  const productType: ProductType = isProductType(input.productType) ? input.productType : "card";
+  if (productType !== "card") {
+    if (input.listingType === "auction") {
+      return Response.json({ error: "Auctions are for cards — a download, key, item, or service sells at a fixed price." }, { status: 400 });
+    }
+    const title = asProductTitle(input.title);
+    const priceCents = asPriceCents(input.priceCents);
+    const notes = asNotes(input.notes ?? "");
+    const parsed = parseProductDetails(productType, input.productDetails);
+    // Photos are optional here — a download or a service has no card to
+    // photograph — but when the seller does add some, they go through
+    // the same host + count validation as card photos.
+    const photoUrls = input.photoUrls === undefined || (Array.isArray(input.photoUrls) && input.photoUrls.length === 0) ? [] : asPhotoUrls(input.photoUrls);
+    if (!title || priceCents === null || notes === null || !parsed.ok || photoUrls === null) {
+      const error = !title
+        ? "Give it a title — up to 120 characters."
+        : priceCents === null
+          ? "Add a price between $0.50 and $100,000."
+          : notes === null
+            ? "Notes are at most 500 characters."
+            : photoUrls === null
+              ? "Photos must be 1–6 uploaded image links."
+              : !parsed.ok
+                ? parsed.error
+                : "That didn’t save.";
+      return Response.json({ error }, { status: 400 });
+    }
+    try {
+      const listing = await createListing({
+        sellerId: checked.user.id,
+        sellerName: checked.user.name,
+        sellerAvatar: checked.user.avatar,
+        cardId: "",
+        printSlug: "",
+        kind: "other",
+        company: null,
+        grade: null,
+        wear: null,
+        quantity: productType === "physical_item" ? (asQuantity(input.quantity ?? 1, 99) ?? 1) : 1,
+        priceCents,
+        notes,
+        photos: photoUrls,
+        certNumber: null,
+        productType,
+        title,
+        productDetails: parsed.details,
+        origin: "manual",
+      });
+      return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
+    } catch (error) {
+      return dbErrorResponse(error);
+    }
+  }
   const entryId = typeof input.collectionEntryId === "string" ? input.collectionEntryId : "";
   // Auctions (feature 3): the form sends a starting bid and a duration
   // instead of a price. The starting bid becomes the mirrored

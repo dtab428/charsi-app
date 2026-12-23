@@ -24,6 +24,7 @@ import {
 } from "./order-store";
 import { getStripe } from "./stripe";
 import { recordCharsiSale } from "./sale-sync";
+import { deliverProductPurchase } from "./product-delivery";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -172,8 +173,17 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
       // seller's collection drops by the listing quantity automatically.
       // Gated on the status transition itself — a redelivered webhook
       // sees 'paid' and skips, so the same sale never decrements twice.
+      // Cards only: a non-card sale has no collection entry to move.
       const soldListing = await getListing(listingId).catch(() => null);
-      if (soldListing) await recordCharsiSale(sellerId, soldListing);
+      if (soldListing) {
+        if (soldListing.productType === "card") await recordCharsiSale(sellerId, soldListing);
+        // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed —
+        // deliverProductPurchase is the ONE place a paid sale's product
+        // delivery is created (a file for a download, a key for a
+        // license key). It no-ops for cards, physical items, and
+        // services, and it never delivers before this paid transition.
+        await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
+      }
     }
   }
   await markListingSold(listingId);
@@ -207,10 +217,18 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event): Promise<Webhoo
     if (paidNow) {
       // Same slice-8 collection hook as checkout.session.completed —
       // gated on the transition so only the first confirmed event
-      // decrements.
+      // decrements. Cards only (slice 14: a non-card sale has no
+      // collection entry to move).
       await markListingSold(order.listingId);
       const soldListing = await getListing(order.listingId).catch(() => null);
-      if (soldListing) await recordCharsiSale(order.sellerId, soldListing);
+      if (soldListing) {
+        if (soldListing.productType === "card") await recordCharsiSale(order.sellerId, soldListing);
+        // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed —
+        // the same single delivery funnel as checkout.session.completed
+        // above; a redelivered event hits the same order and the
+        // delivery's ON CONFLICT guard means it is recorded once.
+        await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
+      }
     }
   }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });

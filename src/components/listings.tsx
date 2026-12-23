@@ -7,6 +7,7 @@ import { finishOf, money, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
 import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
 import { cardHref, printingName } from "@/lib/printing";
+import { fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PublicListing } from "@/lib/marketplace";
 
@@ -15,6 +16,11 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
   const finish = finishOf(listing.printSlug);
   const [thumbFailed, setThumbFailed] = useState(false);
   const thumb = !thumbFailed ? listing.photos?.[0] : undefined;
+  // Slice 14 (§16.3): a non-card listing is named by its title and
+  // badged by its product type; the fulfillment line says plainly how
+  // it reaches the buyer. Cards keep the name / set / condition rows.
+  const isNonCard = listing.productType !== "card";
+  const title = isNonCard ? (listing.title ?? "Item") : (card?.name ?? listing.cardId);
   const condition =
     listing.kind === "graded" && listing.company && listing.grade
       ? `${listing.company} ${listing.grade}`
@@ -36,7 +42,7 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
     <li className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1c1814]/80">
       <Link href={`/listings/${listing.id}`} className="block bg-[#2a241e]">
         {thumb ? (
-          <img src={thumb} alt={card?.name ?? "Listing photo"} className="aspect-[5/7] w-full object-cover" onError={() => setThumbFailed(true)} />
+          <img src={thumb} alt={title} className="aspect-[5/7] w-full object-cover" onError={() => setThumbFailed(true)} />
         ) : card ? (
           <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-full rounded-md bg-[#2a241e]" />
         ) : (
@@ -45,15 +51,19 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
       </Link>
       <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-4">
         <Link href={`/listings/${listing.id}`} className="truncate font-serif text-lg leading-tight hover:underline">
-          {card?.name ?? listing.cardId}
+          {title}
         </Link>
         <p className="mt-0.5 text-xs text-[#b3a694]">
-          {[card?.setName, card ? releaseYear(card.releaseDate) : "", card?.printedTotal ? `${card.number}/${card.printedTotal}` : card?.number, listing.printLabel]
-            .filter(Boolean)
-            .join(" · ")}
+          {isNonCard
+            ? fulfillmentForProductType(listing.productType).buyerLine
+            : [card?.setName, card ? releaseYear(card.releaseDate) : "", card?.printedTotal ? `${card.number}/${card.printedTotal}` : card?.number, listing.printLabel]
+                .filter(Boolean)
+                .join(" · ")}
         </p>
         <p className="mt-2">
-          <span className="inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#f3ecdf]">{condition}</span>
+          <span className="inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#f3ecdf]">
+            {isNonCard ? productTypeLabel(listing.productType) : condition}
+          </span>
           {isAuction ? (
             <span className="ml-2 inline-block rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#ecd0ab]">Auction</span>
           ) : null}

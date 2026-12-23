@@ -6,10 +6,11 @@ import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
 import { asPriceCents, hasOwnPhoto } from "./marketplace";
+import { isProductType, type ProductDetails, type ProductType } from "./product-types";
 import { printLabel } from "./prints";
 import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
 import { isWear } from "./wear";
-import type { CompsSnapshot, InquiryRow, ListingOrigin, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
+import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
 
 /**
  * Server-only data access for listings, offers and inquiries. Routes and
@@ -75,9 +76,66 @@ function toPublicListing(row: ListingRow): PublicListing {
   const card = catalog.cards.find((entry) => entry.id === row.cardId);
   return {
     ...row,
+    // A non-card listing has no card_id (NULL after migration 022) —
+    // "" here, so card-only code paths keep working unchanged.
+    cardId: row.cardId ?? "",
+    // Slice 14 columns are NOT in LISTING_COLS (a pre-022 database
+    // would fail the whole read): rows built from the base select
+    // default to a card with no title, and getListing / listListings /
+    // listListingsPage overwrite both from getProductInfo below.
+    productType: row.productType ?? "card",
+    title: row.title ?? null,
     card: card ? toPublic(catalog, card) : null,
     printLabel: printLabel(row.printSlug),
   };
+}
+
+/**
+ * A listing's product type + title (slice 14, spec §16.3), read
+ * best-effort: null when the columns are not there yet (migration 022)
+ * or the row is missing. Pre-migration reads as a card — which every
+ * pre-022 listing is — never an error.
+ */
+export async function getProductInfo(id: string): Promise<{ productType: ProductType; title: string | null } | null> {
+  try {
+    const row = await dbOne<{ product_type: string | null; title: string | null }>(`SELECT product_type, title FROM listings WHERE id = $1`, [id]);
+    if (!row) return null;
+    return { productType: isProductType(row.product_type) ? row.product_type : "card", title: typeof row.title === "string" ? row.title : null };
+  } catch {
+    return null;
+  }
+}
+
+/** Product type + title for a batch of listings (slice 14). Best-effort — an empty map when the columns are not there yet. */
+export async function getProductInfoForListings(ids: string[]): Promise<Map<string, { productType: ProductType; title: string | null }>> {
+  const out = new Map<string, { productType: ProductType; title: string | null }>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await dbQuery<{ id: string; product_type: string | null; title: string | null }>(
+      `SELECT id, product_type, title FROM listings WHERE id = ANY($1)`,
+      [ids],
+    );
+    for (const row of rows) {
+      out.set(row.id, { productType: isProductType(row.product_type) ? row.product_type : "card", title: typeof row.title === "string" ? row.title : null });
+    }
+  } catch {
+    // No product columns until migration 022 is applied.
+  }
+  return out;
+}
+
+/** Attach slice-14 product info to listings already built from the base select. */
+async function attachProductInfo(listings: PublicListing[]): Promise<PublicListing[]> {
+  const info = await getProductInfoForListings(listings.map((listing) => listing.id));
+  if (info.size === 0) return listings;
+  for (const listing of listings) {
+    const entry = info.get(listing.id);
+    if (entry) {
+      listing.productType = entry.productType;
+      listing.title = entry.title;
+    }
+  }
+  return listings;
 }
 
 export async function listListings(filters: {
@@ -111,13 +169,21 @@ export async function listListings(filters: {
   // Lazy close (design Q8): an expired auction in this lane closes on
   // read, with its close emails, instead of showing as still active.
   const finalized = await Promise.all(rows.map((row) => finalizeListingRow(row)));
-  return finalized.map(toPublicListing);
+  const listings = finalized.map(toPublicListing);
+  // Slice 14 product type + title, best-effort (see toPublicListing).
+  return attachProductInfo(listings);
 }
 
 export async function getListing(id: string): Promise<PublicListing | null> {
   const row = await dbOne<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1`, [id]);
   if (!row) return null;
   const listing = toPublicListing(await finalizeListingRow(row));
+  // Slice 14 product type + title, best-effort (see toPublicListing).
+  const product = await getProductInfo(id);
+  if (product) {
+    listing.productType = product.productType;
+    listing.title = product.title;
+  }
   // Slice 8 columns (migration 015) read best-effort: a pre-015 database
   // answers null and the listing still renders.
   const origin = await getListingOrigin(id);
@@ -359,7 +425,10 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
     `SELECT ${LISTING_COLS} FROM listings ${whereSql} ORDER BY ${orderBy} LIMIT $${itemParams.length - 1} OFFSET $${itemParams.length}`,
     itemParams,
   );
-  return { items: rows.map(toPublicListing), total: math.total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
+  const items = rows.map(toPublicListing);
+  // Slice 14 product type + title, best-effort (see toPublicListing).
+  await attachProductInfo(items);
+  return { items, total: math.total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
 }
 
 export async function createListing(input: {
@@ -368,7 +437,7 @@ export async function createListing(input: {
   sellerAvatar: string | null;
   cardId: string;
   printSlug: string;
-  kind: "raw" | "graded";
+  kind: ListingKind;
   company: string | null;
   grade: string | null;
   wear: string | null;
@@ -396,12 +465,42 @@ export async function createListing(input: {
   durationDays?: unknown;
   /** Auction starting bid in cents (min $0.50); required for auctions, ignored for fixed. */
   startingBidCents?: unknown;
+  /**
+   * What the listing sells (slice 14, spec §16.3): 'card' is the
+   * default; anything else is a non-card product created through the
+   * manual web flow. The Discord pull stays card-focused — it never
+   * sets this.
+   */
+  productType?: ProductType;
+  /** The seller's title for a non-card listing; required there, ignored for cards. */
+  title?: string | null;
+  /** The minimal type-specific data (see product-types.ts); ignored for cards. */
+  productDetails?: ProductDetails | null;
 }): Promise<PublicListing> {
   const status = input.status ?? "active";
   const source = input.source ?? "charsi";
   const listingType = input.listingType ?? "fixed";
+  const productType = input.productType ?? "card";
+  const isNonCard = productType !== "card";
+  if (isNonCard && listingType === "auction") {
+    throw new Error("Auctions are for cards — a download, key, item, or service sells at a fixed price.");
+  }
+  if (isNonCard && (!input.title || input.title.trim() === "")) {
+    throw new Error("A download, key, item, or service needs a title.");
+  }
+  // A non-card listing has no card, print, grade, or cert: NULL card_id
+  // (migration 022), "" print_slug, kind 'other'. A download, a key,
+  // and a service are quantity 1 by construction — one file, one key,
+  // one booking; a physical item keeps the seller's quantity.
+  const cardId = isNonCard ? null : input.cardId;
+  const printSlug = isNonCard ? "" : input.printSlug;
+  const kind: ListingKind = isNonCard ? "other" : input.kind;
+  const company = isNonCard ? null : input.company;
+  const grade = isNonCard ? null : input.grade;
+  const wear = isNonCard ? null : input.wear;
+  const certNumber = isNonCard ? null : input.certNumber;
   let priceCents = input.priceCents;
-  let quantity = input.quantity;
+  let quantity = isNonCard && productType !== "physical_item" ? 1 : input.quantity;
   let durationDays: number | null = null;
   let startingBidCents: number | null = null;
   if (listingType === "auction") {
@@ -426,18 +525,18 @@ export async function createListing(input: {
       input.sellerId,
       input.sellerName,
       input.sellerAvatar,
-      input.cardId,
-      input.printSlug,
-      input.kind,
-      input.company,
-      input.grade,
-      input.wear,
+      cardId,
+      printSlug,
+      kind,
+      company,
+      grade,
+      wear,
       quantity,
       priceCents,
       input.notes,
       status,
       input.photos,
-      input.certNumber,
+      certNumber,
       source,
       input.originRef ?? null,
       listingType,
@@ -460,11 +559,12 @@ export async function createListing(input: {
       // No guild filter for this listing until the columns exist.
     }
   }
-  if (input.origin !== undefined || input.compsSnapshot !== undefined || input.externalStatus !== undefined) {
+  if (input.origin !== undefined || input.compsSnapshot !== undefined || input.externalStatus !== undefined || input.productType !== undefined || input.title !== undefined || input.productDetails !== undefined) {
     // Slice 8 columns (migration 015): origin, comps_snapshot,
-    // external_status. One best-effort UPDATE, same pattern as the
-    // guild link above — a pre-015 database swallows it and the
-    // listing still exists with the defaults.
+    // external_status. Slice 14 columns (migration 022): product_type,
+    // title, product_details. One best-effort UPDATE, same pattern as
+    // the guild link above — a pre-migration database swallows it and
+    // the listing still exists with the defaults.
     try {
       const sets: string[] = [];
       const params: unknown[] = [row.id];
@@ -480,14 +580,28 @@ export async function createListing(input: {
         params.push(input.externalStatus);
         sets.push(`external_status = $${params.length}, external_checked_at = now()`);
       }
+      if (input.productType !== undefined) {
+        params.push(input.productType);
+        sets.push(`product_type = $${params.length}`);
+      }
+      if (input.title !== undefined) {
+        params.push(input.title);
+        sets.push(`title = $${params.length}`);
+      }
+      if (input.productDetails !== undefined) {
+        params.push(input.productDetails ? JSON.stringify(input.productDetails) : null);
+        sets.push(`product_details = $${params.length}::jsonb`);
+      }
       if (sets.length > 0) await dbQuery(`UPDATE listings SET ${sets.join(", ")} WHERE id = $1`, params);
     } catch {
-      // No origin/comps/external columns until migration 015 is applied.
+      // No origin/comps/external/product columns until migrations 015 / 022 are applied.
     }
   }
   const listing = toPublicListing(row);
   if (input.origin !== undefined) listing.origin = input.origin;
   if (input.compsSnapshot !== undefined) listing.compsSnapshot = input.compsSnapshot;
+  if (input.productType !== undefined) listing.productType = input.productType;
+  if (input.title !== undefined) listing.title = input.title;
   return listing;
 }
 

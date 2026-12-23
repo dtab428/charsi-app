@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { ListCopyForm } from "@/components/list-copy-form";
+import { NewListingPicker } from "@/components/sell-anything-form";
 import { getCatalog, toPublic } from "@/lib/catalog";
 import { listCollection } from "@/lib/collection-store";
 import { currentUser } from "@/lib/session";
@@ -25,9 +26,10 @@ export default async function NewListingPage({ searchParams }: { searchParams: P
             <AccountMenu />
           </div>
         ) : !entryId ? (
-          <p className="rounded-2xl border border-dashed border-white/15 p-6 text-sm text-[#b3a694]">
-            Pick a copy from your collection first — every listing starts there, so it can never describe a card you don’t hold.
-          </p>
+          // Slice 14 (§16.3): the listing form gains a product-type
+          // picker — a card starts from the collection, anything else
+          // starts in the sell-anything form.
+          <NewListingPicker />
         ) : (
           <NewListingBody userId={user.id} entryId={entryId} />
         )}

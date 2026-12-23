@@ -5,6 +5,7 @@ import { appOrigin } from "@/lib/session";
 import { getStripe, stripeStatus } from "@/lib/stripe";
 import { getConnectAccount, getOrCreateStripeCustomer, refreshConnectAccount } from "@/lib/connect";
 import { computeFee } from "@/lib/fees";
+import { displayTitleForListing, fulfillmentForProductType } from "@/lib/product-types";
 import { createOrder, extendAuctionPaymentWindow, releaseReservation, reserveListing } from "@/lib/order-store";
 
 /**
@@ -74,7 +75,19 @@ export async function POST(request: Request) {
       : await reserveListing(listing.id, checked.user.id);
     if (!reserved) return Response.json({ error: "Someone else is paying for that listing right now." }, { status: 409 });
     const origin = appOrigin(request);
-    const name = `${listing.card?.name ?? listing.cardId} — ${listing.printLabel}`;
+    // Slice 14: a non-card listing is named by its title, and the
+    // checkout line says plainly how it reaches the buyer — a download
+    // or a key is delivered after payment, a service is coordinated,
+    // a physical item ships like a card. Cards keep the grade/condition
+    // line they already had.
+    const name =
+      listing.productType === "card"
+        ? `${listing.card?.name ?? listing.cardId} — ${listing.printLabel}`
+        : (listing.title ?? "Item");
+    const description =
+      listing.productType === "card"
+        ? `${listing.kind === "graded" ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw")} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`
+        : `${fulfillmentForProductType(listing.productType).buyerLine} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`;
     let session;
     try {
       const customerId = await getOrCreateStripeCustomer(checked.user.id);
@@ -87,7 +100,7 @@ export async function POST(request: Request) {
               currency: listing.currency.toLowerCase(),
               product_data: {
                 name,
-                description: `${listing.kind === "graded" ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw")} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`,
+                description,
               },
               unit_amount: amountCents,
             },
