@@ -142,10 +142,20 @@ export function DeskThumb({ card }: { card: PublicCard }) {
  * no longer a flex item (its section is a plain block stack), and the
  * horizontal scroll lives on an inner wrapper, so the sticky element
  * itself has visible overflow.
+ *
+ * Round 4 (Dec 22): top-36 was still a guess, and the wrong one — at
+ * ~390px the header wraps to THREE rows of pills under the logo
+ * (~180px+ tall, more when signed in), so the bar still slid under it
+ * on Dan's phone. The offset is no longer hard-coded at all below lg:
+ * SiteHeader measures its real height and publishes it as
+ * --site-header-height (lib/header-height.ts), and the bar sticks at
+ * exactly that height. The 9rem fallback is the pre-measure value only.
+ * At lg+ the header is a single row, so top-16 stays as-is and desktop
+ * behavior does not change.
  */
 export function DeskNav({ items }: { items: { key: string; card: PublicCard | null }[] }) {
   return (
-    <nav aria-label="Cards on the desk" className="sticky top-36 z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur lg:top-16">
+    <nav aria-label="Cards on the desk" className="sticky top-[var(--site-header-height,9rem)] z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur lg:top-16">
       <div className="overflow-x-auto">
         <ul className="flex items-center gap-2">
           {items.map((item) => {
