@@ -257,12 +257,20 @@ function Section({ title, rows }: { title: string; rows: FeedRow[] }) {
  * labelled, with the grade it is for as a small chip. The rest are small
  * labelled stats beside it. Every number the old string carried still
  * appears; a part with no data is omitted, never invented.
+ *
+ * Honesty rules (Dec 22 Espeon fix): when no graded quote exists the
+ * hero is "—" with the raw number cited inline, labelled raw, with its
+ * date (summary.marketNote) — never a raw number under the grade chip.
+ * Every price figure carries its source + scope + freshness as a caption
+ * under it, or it does not render. The feed notice lives here in the
+ * strip, not in a box below the feed.
  */
-export function MarketStrip({ summary }: { summary: FeedSummary }) {
-  const stats: { label: string; value: string }[] = [];
-  if (summary.liveRange) stats.push({ label: "Live", value: summary.liveRange });
-  if (summary.liveCount != null) stats.push({ label: "Listings", value: String(summary.liveCount) });
-  if (summary.soldAvg7) stats.push({ label: "Sold avg (7d)", value: summary.soldAvg7 });
+export function MarketStrip({ summary, notice }: { summary: FeedSummary; notice?: string | null }) {
+  const stats: { label: string; value: string; caption: string | null }[] = [];
+  if (summary.liveRange) stats.push({ label: "Live", value: summary.liveRange, caption: "eBay · live listings" });
+  if (summary.liveCount != null) stats.push({ label: "Listings", value: String(summary.liveCount), caption: null });
+  if (summary.soldAvg7) stats.push({ label: "Sold avg (7d)", value: summary.soldAvg7, caption: summary.soldAvg7Note });
+  const marketCaption = [summary.marketSource, summary.marketWhen].filter(Boolean).join(" · ") || null;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3" aria-label="Market summary">
       {summary.market ? (
@@ -272,6 +280,16 @@ export function MarketStrip({ summary }: { summary: FeedSummary }) {
             <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
           </div>
           <div className="mt-1 font-serif text-3xl leading-none text-[#d4a574]">{summary.market}</div>
+          {marketCaption ? <div className="mt-1 text-[11px] leading-tight text-[#b3a694]">{marketCaption}</div> : null}
+        </div>
+      ) : summary.marketNote ? (
+        <div className="min-w-0 shrink-0 sm:border-r sm:border-white/10 sm:pr-6">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Market</span>
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
+          </div>
+          <div className="mt-1 font-serif text-3xl leading-none text-[#d4a574]">—</div>
+          <div className="mt-1 max-w-xs text-[11px] leading-snug text-[#b3a694]">{summary.marketNote}</div>
         </div>
       ) : (
         <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#f3ecdf]">{summary.label}</span>
@@ -280,8 +298,10 @@ export function MarketStrip({ summary }: { summary: FeedSummary }) {
         <div key={stat.label} className="min-w-0">
           <div className="text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">{stat.label}</div>
           <div className="mt-0.5 text-base font-medium whitespace-nowrap text-[#f3ecdf]">{stat.value}</div>
+          {stat.caption ? <div className="mt-0.5 text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">{stat.caption}</div> : null}
         </div>
       ))}
+      {notice ? <p className="w-full text-xs leading-relaxed text-[#b3a694]">{notice}</p> : null}
     </div>
   );
 }
@@ -419,13 +439,20 @@ export function CardMarket({
   return (
     <div className="mt-4 flex flex-col gap-4">
       {needsAsk && ask === undefined ? <FeedRowSkeleton label="Loading condition price" /> : null}
-      {feed.summary ? <MarketStrip summary={feed.summary} /> : null}
+      {feed.summary ? (
+        <MarketStrip summary={feed.summary} notice={feed.notice} />
+      ) : feed.notice ? (
+        <p className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs leading-relaxed text-[#b3a694]">{feed.notice}</p>
+      ) : null}
       {/* One column, full card width, Live now first: the old two-column
           lanes split a half-width card again, leaving each lane about a
-          quarter of the page and truncating every row. */}
+          quarter of the page and truncating every row. "Ended recently"
+          is for sales only — market prices and links out to sales live
+          in "Reference prices" below it. */}
       <div className="flex min-w-0 flex-col gap-5">
         <Section title="Live now" rows={feed.live} />
         <Section title="Ended recently" rows={feed.ended} />
+        <Section title="Reference prices" rows={feed.reference} />
       </div>
       {!hideDetailsLink ? (
         <div>
@@ -435,7 +462,6 @@ export function CardMarket({
         </div>
       ) : null}
       {feed.empty ? <p className="rounded-xl bg-white/[0.06] px-3 py-3 text-sm text-[#b3a694]">{feed.empty}</p> : null}
-      {feed.notice ? <p className="rounded-xl border border-dashed border-white/15 px-3 py-3 text-xs leading-relaxed text-[#b3a694]">{feed.notice}</p> : null}
       {feed.more.length > 0 ? (
         <div>
           <Button type="button" size="sm" variant="ghost" aria-expanded={showMore} onClick={() => setShowMore((value) => !value)}>
