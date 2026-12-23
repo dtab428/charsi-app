@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
 import { Button } from "@/components/ui/button";
@@ -143,9 +143,13 @@ export function SiteHeader() {
   // it as a CSS variable; the desk nav and the card anchors read it.
   // ResizeObserver re-measures on wrap changes, font loading, and
   // sign-in state changes; the resize listener is the fallback for
-  // runtimes without it.
+  // runtimes without it. The measure runs in useLayoutEffect, before
+  // first paint, so no frame ever renders with the pre-measure fallback
+  // once JS runs — and the fallback itself is width-aware (globals.css
+  // raises it to 12rem at 480px and under), so even the no-JS window
+  // clears the three-row header.
   const headerRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const header = headerRef.current;
     if (!header) return;
     const sync = () => setSiteHeaderHeight(document.documentElement, header.offsetHeight);
