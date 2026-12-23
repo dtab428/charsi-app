@@ -1,0 +1,185 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { CouponForm } from "@/components/coupon-form";
+import { GiveawayForm } from "@/components/giveaway-form";
+import { GiveawayDrawButton, ReferralLinkBox } from "@/components/seller-growth-buttons";
+import { DatabaseUnavailableError } from "@/lib/db";
+import { money } from "@/lib/format";
+import { listCouponsForSeller } from "@/lib/coupons";
+import { listListings } from "@/lib/marketplace-store";
+import { listOrdersForUser } from "@/lib/order-store";
+import { referralLinkForSeller } from "@/lib/referrals";
+import { getSellerDashboard } from "@/lib/seller-analytics";
+import { currentUser } from "@/lib/session";
+import { listGiveawaysForSeller } from "@/lib/giveaways";
+
+export const metadata: Metadata = { title: "Seller dashboard · Charsi" };
+
+/**
+ * Seller dashboard (slice 15, spec §16.3): the seller's own revenue,
+ * orders, products and customers — payment-confirmed sales only — plus
+ * coupons, the referral link, and giveaways. Everything here is the
+ * caller's own data (§9 safety). When payments (009) is not applied
+ * the page shows the setup notice instead of zeros; coupon/referral
+ * numbers read zero until 023 lands.
+ */
+export default async function SellerDashboardPage() {
+  const user = await currentUser();
+
+  return (
+    <div className="min-h-screen">
+      <SiteHeader />
+      <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
+        <div>
+          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Seller dashboard</h1>
+          <p className="mt-2 text-sm text-[#b3a694]">Your sales, your coupons, your referral link, and your giveaways.</p>
+        </div>
+        {!user ? (
+          <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
+            <p className="text-[#f3ecdf]">Sign in with Discord to see your seller dashboard.</p>
+            <AccountMenu />
+          </div>
+        ) : (
+          <SellerBody userId={user.id} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+async function SellerBody({ userId }: { userId: string }) {
+  let dashboard = null as Awaited<ReturnType<typeof getSellerDashboard>>;
+  let unconfigured = false;
+  try {
+    dashboard = await getSellerDashboard(userId);
+    if (!dashboard) unconfigured = true;
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) unconfigured = true;
+    else throw error;
+  }
+  if (unconfigured || !dashboard) {
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <p className="text-sm text-[#f3ecdf]">Sales live in the database, which isn’t configured yet.</p>
+        <p className="mt-1 text-sm text-[#b3a694]">Apply db/migrations/009_payments.sql in the Neon SQL Editor, then redeploy.</p>
+      </div>
+    );
+  }
+
+  const [coupons, giveaways, recent, prizeListings] = await Promise.all([
+    listCouponsForSeller(userId),
+    listGiveawaysForSeller(userId),
+    listOrdersForUser(userId).then((orders) => orders.filter((order) => order.role === "sold").slice(0, 10)),
+    listListings({ sellerId: userId, status: "active", limit: 50 }),
+  ]);
+  const origin = process.env.APP_URL?.trim().replace(/\/+$/, "") || "https://charsi-app.vercel.app";
+  const stats = [
+    { label: "Revenue", value: money(dashboard.revenueCents / 100, "USD"), note: "Payment-confirmed sales" },
+    { label: "Orders", value: String(dashboard.orderCount), note: `Avg ${money(dashboard.averageOrderCents / 100, "USD")} per order` },
+    { label: "Products sold", value: String(dashboard.productCount), note: "Distinct listings with a sale" },
+    { label: "Customers", value: String(dashboard.customerCount), note: "Distinct buyers" },
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {stats.map((stat) => (
+          <div key={stat.label} className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+            <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{stat.label}</h3>
+            <p className="mt-1 font-serif text-3xl text-[#f3ecdf]">{stat.value}</p>
+            <p className="mt-1 text-xs text-[#b3a694]">{stat.note}</p>
+          </div>
+        ))}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Referrals</h3>
+        <p className="text-sm text-[#f3ecdf]">
+          {dashboard.referralOrderCount} sale{dashboard.referralOrderCount === 1 ? "" : "s"} came through your link · {money(dashboard.referralRevenueCents / 100, "USD")}
+        </p>
+        <div className="mt-3">
+          <ReferralLinkBox referralLink={referralLinkForSeller(origin, userId)} />
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Coupons</h3>
+        <p className="mb-3 text-sm text-[#b3a694]">
+          {dashboard.couponOrderCount} sale{dashboard.couponOrderCount === 1 ? "" : "s"} used a coupon · {money(dashboard.couponDiscountCents / 100, "USD")} given away. A coupon
+          use is counted when checkout starts — if a buyer abandons checkout, the use stays spent.
+        </p>
+        <CouponForm />
+        {coupons.length > 0 ? (
+          <ul className="mt-4 flex flex-col gap-2">
+            {coupons.map((coupon) => (
+              <li key={coupon.id} className="flex flex-wrap items-baseline gap-x-3 rounded-xl border border-white/10 p-3 text-sm">
+                <span className="font-medium text-[#f3ecdf]">{coupon.code}</span>
+                <span className="text-[#b3a694]">
+                  {coupon.kind === "percent" ? `${coupon.amount}% off` : `${money(coupon.amount / 100, "USD")} off`}
+                  {coupon.expiresAt ? ` · expires ${new Date(coupon.expiresAt).toLocaleDateString()}` : ""}
+                  {coupon.usageLimit !== null ? ` · ${coupon.usedCount}/${coupon.usageLimit} used` : ` · ${coupon.usedCount} used`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-4 text-sm text-[#b3a694]">No coupons yet — create one above. Buyers apply it at checkout on your fixed-price listings.</p>
+        )}
+        {!dashboard.attributionAvailable ? (
+          <p className="mt-3 text-xs text-[#b3a694]">Coupon and referral numbers need migration 023 — apply it in Neon and they start counting.</p>
+        ) : null}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Giveaways</h3>
+        <GiveawayForm
+          listings={prizeListings.map((listing) => ({
+            id: listing.id,
+            label: `${listing.card?.name ?? listing.cardId} — ${listing.printLabel} · ${money(listing.priceCents / 100, "USD")}`,
+          }))}
+        />
+        {giveaways.length > 0 ? (
+          <ul className="mt-4 flex flex-col gap-2">
+            {giveaways.map((giveaway) => (
+              <li key={giveaway.id} className="flex flex-wrap items-center gap-x-3 rounded-xl border border-white/10 p-3 text-sm">
+                <Link href={`/giveaways/${giveaway.id}`} className="font-medium text-[#f3ecdf] hover:underline">
+                  {giveaway.title}
+                </Link>
+                <span className="text-[#b3a694]">
+                  {giveaway.entryCount} {giveaway.entryCount === 1 ? "entry" : "entries"}
+                  {giveaway.status === "drawn" && giveaway.winnerId ? ` · winner: ${giveaway.winnerId}` : " · open"}
+                </span>
+                <span className="ml-auto">
+                  <GiveawayDrawButton giveawayId={giveaway.id} disabled={giveaway.status !== "open" || giveaway.entryCount === 0} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-4 text-sm text-[#b3a694]">No giveaways yet.</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Recent sales</h3>
+        {recent.length === 0 ? (
+          <p className="text-sm text-[#b3a694]">No sales yet — your payment-confirmed sales show up here.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {recent.map((order) => (
+              <li key={order.id} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                <Link href={`/account/orders/${order.id}`} className="text-[#f3ecdf] hover:underline">
+                  {order.cardName} — {order.printLabel}
+                </Link>
+                <span className="text-[#b3a694]">
+                  {money(order.priceCents / 100, "USD")} · {order.status} · {order.date}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedImageUrl, ebaySearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
+import { affiliateUrl, allowedImageUrl, ebaySearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
 import type { PublicCard } from "./types";
 
 const umbreon = {
@@ -106,4 +106,49 @@ test("allows self-hosted catalog scans and Serebii, rejects the rest", () => {
   assert.equal(allowedImageUrl("https://evil.example.com/images/ja/x.jpg"), false);
   assert.equal(allowedImageUrl("http://images.pokemontcg.io/ex7/15.png"), false);
   assert.equal(allowedImageUrl("/other/x.jpg"), false);
+});
+
+// Slice 15, spec §24: outbound eBay links carry the affiliate tag, the
+// same pattern as the TCGplayer affiliate links. The tag needs a
+// campaign id; without one the link stays plain.
+test("affiliateUrl tags eBay links with the campaign id, and leaves the rest alone", () => {
+  const before = process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+  process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = "123456789";
+  try {
+    const tagged = new URL(affiliateUrl("https://www.ebay.com/itm/123456789012"));
+    assert.equal(tagged.searchParams.get("campid"), "123456789");
+    assert.equal(tagged.searchParams.get("mkevt"), "1");
+    assert.equal(tagged.searchParams.get("mkcid"), "1");
+    assert.equal(tagged.searchParams.get("toolid"), "10001");
+    // Tagging twice does not stack the tag.
+    assert.equal(affiliateUrl(tagged.toString()), tagged.toString());
+    // Non-eBay hosts are untouched.
+    assert.equal(affiliateUrl("https://example.com/x"), "https://example.com/x");
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+    else process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = before;
+  }
+});
+
+test("affiliateUrl leaves eBay links plain without a campaign id", () => {
+  const before = process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+  delete process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+  try {
+    assert.equal(affiliateUrl("https://www.ebay.com/itm/123456789012"), "https://www.ebay.com/itm/123456789012");
+    // A search URL built the same way stays plain too.
+    assert.doesNotMatch(ebaySearchUrl(umbreon, "bin"), /campid/);
+  } finally {
+    if (before !== undefined) process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = before;
+  }
+});
+
+test("ebaySearchUrl carries the affiliate tag when a campaign id is set", () => {
+  const before = process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+  process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = "123456789";
+  try {
+    assert.match(ebaySearchUrl(umbreon, "bin"), /campid=123456789/);
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+    else process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = before;
+  }
 });
