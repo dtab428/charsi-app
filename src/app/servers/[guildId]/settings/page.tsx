@@ -64,8 +64,7 @@ export default async function StorefrontSettingsPage({
         ) : (
           <>
             <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm text-[#b3a694]">
-              Billing: <span className="text-[#f3ecdf]">{billingLabel(config)}</span> Billing is set at the server level — members never
-              pay. (Subscriptions are collected in a later slice; nothing is charged here.)
+              Billing: <span className="text-[#f3ecdf]">{billingLabel(config)}</span> Billing is set at the server level — the server owner pays only the $19/month subscription, never the per-sale cut. (Subscriptions are collected in a later slice; nothing is charged here.)
             </p>
             <form method="post" action={`/api/servers/${config.guildId}/settings`} className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814] p-4">
               <div>

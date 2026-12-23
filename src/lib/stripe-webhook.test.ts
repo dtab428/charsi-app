@@ -21,7 +21,7 @@ describe("isAllowedStripeEvent", () => {
 });
 
 describe("orderInputForCompletedSale", () => {
-  it("records the 1% per-sale take on a completed sale — fee and seller's take on the order from the start", () => {
+  it("records the 2% per-sale take on a completed sale — fee and seller's take on the order from the start", () => {
     const input = orderInputForCompletedSale({
       listingId: "listing-1",
       buyerId: "buyer-1",
@@ -31,8 +31,8 @@ describe("orderInputForCompletedSale", () => {
       sessionId: "cs_test_123",
     });
     assert.equal(input.finalCents, 120000);
-    assert.equal(input.feeCents, 1200);
-    assert.equal(input.sellerReceivesCents, 118800);
+    assert.equal(input.feeCents, 2400);
+    assert.equal(input.sellerReceivesCents, 117600);
     assert.equal(input.stripeCheckoutSessionId, "cs_test_123");
   });
 

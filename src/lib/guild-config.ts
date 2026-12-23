@@ -20,8 +20,11 @@ import { isSnowflake } from "./discord-scrape";
  *   storefront opt-in — storefront_enabled
  *   enlisting owner — owner_id
  *
- * Billing (spec §17.3, decided Dec 22): free 30-day pilot, then $19/month
- * server subscription + 1% per sale through Charsi; members never pay.
+ * Billing (spec §17.4, decided Dec 23): free 30-day pilot, then $19/month
+ * server subscription + 2% per sale, paid by the seller, + Stripe ~2.9%
+ * + 30¢ — about 5% total on a sale. The server owner pays ONLY the
+ * $19/month subscription, never the per-sale cut. Members use the site
+ * free, and paid perks come later.
  * This slice stores the status only. No payment collection, no Stripe
  * subscription calls, no live payments — that is slice 12, and Stripe
  * stays test mode only.
@@ -47,10 +50,10 @@ export const TEST_SERVER_GUILD_ID = "1169678288780804176";
 /** Free pilot length in days (spec §17.3). */
 export const PILOT_DAYS = 30;
 
-/** Server subscription once the pilot ends (spec §17.3). Display only — slice 12 collects it. */
+/** Server subscription once the pilot ends (spec §17.4). Display only — slice 12 collects it. */
 export const SERVER_SUBSCRIPTION_MONTHLY_CENTS = 1900;
-/** Per-sale take through Charsi (spec §17.3). Display only — slice 12 collects it. */
-export const SERVER_PER_SALE_BPS = 100;
+/** Per-sale take through Charsi, paid by the seller (spec §17.4). Display only — slice 12 collects it. */
+export const SERVER_PER_SALE_BPS = 200;
 
 export const SERVER_CATEGORIES = [
   { id: "pokemon", label: "Pokémon" },
@@ -281,9 +284,9 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
 export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
-    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 1% per sale`;
+    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale (seller pays)`;
   }
-  if (config.billingStatus === "active") return "Active — $19/mo + 1% per sale";
+  if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays)";
   if (config.billingStatus === "past_due") return "Past due — update billing to keep the storefront live";
   return "Cancelled";
 }

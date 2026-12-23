@@ -5,7 +5,8 @@ import { discordAccountAgeDays } from "./reputation";
  * Seller badge (slice 12, spec §16.3, §17.3). A Seller badge after a
  * short verification step — NOT a role sold to a user, NOT a paywall
  * on who can sell. Members are never charged for roles or the badge;
- * the server admin pays for usage + the 1% per-sale take.
+ * the server owner pays only the $19/month subscription, and sellers
+ * pay the 2% per-sale take (spec §17.4).
  *
  * The verification step (chosen for this slice, kept short on
  * purpose): the seller's Discord account is at least 30 days old AND

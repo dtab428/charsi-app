@@ -19,8 +19,11 @@ const LABEL = "mb-1 block text-xs font-medium tracking-wide text-[#b3a694] upper
  *      auto-detection; with none declared, Charsi detects them from the
  *      server's channel names.
  *   3. The storefront goes live immediately; billing is a free 30-day
- *      pilot, then $19/mo + 1% per sale, at the server level — members
- *      never pay. No payment is collected here (slice 12).
+ *      pilot, then $19/mo + 2% per sale paid by the seller, + Stripe
+ *      ~2.9% + 30¢ — about 5% total on a sale. The server owner pays
+ *      ONLY the $19/month subscription, never the per-sale cut.
+ *      Members use the site free, and paid perks come later. No
+ *      payment is collected here (slice 12).
  */
 export default async function JoinServerPage() {
   const user = await currentUser();
@@ -35,8 +38,10 @@ export default async function JoinServerPage() {
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Add your server</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
             Turn your Discord server into a marketplace. Your members&apos; trade posts become listings, and your server gets a branded
-            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, paid by the server. Your
-            members never pay for roles or for selling.
+            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, paid by the seller,
+            plus Stripe ~2.9% + 30¢ (about 5% total on a sale — on $100, about $3.20 Stripe + $2.00 Charsi = ~$5.20). The server owner
+            pays only the ${monthlyDollars}/month subscription, never the per-sale cut. Your members use the site free, and paid perks
+            come later.
           </p>
         </div>
         <ol className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">

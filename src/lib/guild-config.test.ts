@@ -141,7 +141,7 @@ describe("storefrontStyle", () => {
   });
 });
 
-describe("billing — free 30-day pilot, then $19/mo + 1%", () => {
+describe("billing — free 30-day pilot, then $19/mo + 2% (seller pays)", () => {
   it("pilot ends 30 days after it starts", () => {
     const ends = pilotEndsAt(config());
     assert.equal(ends?.toISOString(), "2026-12-31T00:00:00.000Z");
@@ -155,8 +155,8 @@ describe("billing — free 30-day pilot, then $19/mo + 1%", () => {
   });
 
   it("labels the pilot with days left and the paid tiers plainly", () => {
-    assert.equal(billingLabel(config(), new Date("2026-12-15T12:00:00.000Z")), "Free 30-day pilot — 16 days left, then $19/mo + 1% per sale");
-    assert.equal(billingLabel(config({ billingStatus: "active" })), "Active — $19/mo + 1% per sale");
+    assert.equal(billingLabel(config(), new Date("2026-12-15T12:00:00.000Z")), "Free 30-day pilot — 16 days left, then $19/mo + 2% per sale (seller pays)");
+    assert.equal(billingLabel(config({ billingStatus: "active" })), "Active — $19/mo + 2% per sale (seller pays)");
     assert.equal(billingLabel(config({ billingStatus: "past_due" })), "Past due — update billing to keep the storefront live");
   });
 });
