@@ -58,7 +58,9 @@
   /* Measured by SiteHeader at runtime (see lib/header-height.ts) and
      read by the sticky desk nav and the card jump anchors. Before the
      first measure — first paint, or no JS — the value below stands in:
-     the wrapped two-row header height round 3 assumed. */
+     the wrapped two-row header height round 3 assumed. At 480px and
+     under the header wraps to three rows (~179px), so the media query
+     below raises the fallback to 12rem there. */
   --site-header-height: 9rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -92,6 +94,19 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+}
+
+/* Narrow phones wrap the header to three rows of pills (~179px at
+   320–390px, signed out or in — measured live), which is taller than
+   the 9rem fallback above. Before SiteHeader measures, the sticky desk
+   nav would sit at 144px and slide under the header — the original
+   bug, in the pre-measure window. This tier stands in until the
+   measured inline value takes over; at 480px+ the header is two rows
+   (~139px) and 9rem already covers it. */
+@media (max-width: 480px) {
+  :root {
+    --site-header-height: 12rem;
+  }
 }
 
 .dark {

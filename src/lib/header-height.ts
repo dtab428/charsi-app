@@ -14,8 +14,17 @@
 export const SITE_HEADER_HEIGHT_VAR = "--site-header-height";
 
 /** Fallback used before the header has measured itself (first paint, or
- * no JS): the wrapped two-row header, 9rem — the same offset round 3 used. */
+ * no JS): the wrapped two-row header, 9rem — the same offset round 3 used.
+ * Narrow phones (480px and under) wrap to three rows (~179px), so
+ * globals.css raises the fallback to 12rem there; this constant is the
+ * above-480px value only. */
 export const SITE_HEADER_HEIGHT_FALLBACK = "9rem";
+
+/** Pre-measure fallback at 480px and under, where the header wraps to
+ * three rows (~179px at 320–390px, signed out or in). 12rem clears it
+ * with 13px to spare; the measured inline value takes over as soon as
+ * SiteHeader runs. */
+export const SITE_HEADER_HEIGHT_FALLBACK_NARROW = "12rem";
 
 /** Publish a measured header height (px) as the shared CSS variable. */
 export function setSiteHeaderHeight(

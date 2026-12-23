@@ -152,6 +152,15 @@ export function DeskThumb({ card }: { card: PublicCard }) {
  * exactly that height. The 9rem fallback is the pre-measure value only.
  * At lg+ the header is a single row, so top-16 stays as-is and desktop
  * behavior does not change.
+ *
+ * Round 4 follow-up (Dec 22 evening): re-audit found the measured
+ * offset sound — the signed-in header is actually 4px SHORTER (175px
+ * vs 179px at 390px) and ResizeObserver re-measures when the session
+ * resolves — but the pre-measure fallback had two holes: 9rem (144px)
+ * is shorter than the three-row header, and useEffect measured after
+ * first paint. The fallback is now width-aware (12rem at 480px and
+ * under, in globals.css) and SiteHeader measures in useLayoutEffect,
+ * before first paint. Verified live at 320–1280px, signed out and in.
  */
 export function DeskNav({ items }: { items: { key: string; card: PublicCard | null }[] }) {
   return (
