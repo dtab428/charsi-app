@@ -391,6 +391,22 @@ export async function listStorefronts(): Promise<GuildConfig[]> {
   }
 }
 
+/**
+ * The servers this user OWNS and has enlisted (slice §35, spec §35) —
+ * the account page's "Your server" section. Ownership is the
+ * owner_id Discord verified at enlistment, not a name match. Empty
+ * before migration 019.
+ */
+export async function listServersOwnedBy(userId: string): Promise<GuildConfig[]> {
+  try {
+    const rows = await dbQuery<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE enabled AND owner_id = $1 ORDER BY name`, [userId]);
+    return rows.map(toGuildConfig);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
 /** Monitored channels for one guild (the slice-7 pull reads the same table). Pre-011, empty. */
 export async function listMonitoredChannels(guildId: string): Promise<MonitoredChannel[]> {
   try {
