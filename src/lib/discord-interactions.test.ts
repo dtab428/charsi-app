@@ -592,6 +592,8 @@ function lastsoldResult(overrides: Partial<Extract<BotLastsoldResult, { ok: true
     medianCents: 152500,
     saleCount: 6,
     configured: true,
+    storedOnly: false,
+    houseSources: [],
     ...overrides,
   };
 }
@@ -692,6 +694,35 @@ describe("buildLastsoldEmbeds", () => {
   it("unconfigured SoldComps says so", () => {
     const embeds = buildLastsoldEmbeds(lastsoldResult({ configured: false, sales: [] }), "https://charsi-app.vercel.app");
     assert.match(embeds[0]?.description ?? "", /SoldComps isn't connected/);
+  });
+
+  it("names house sources in the footer when a shown sale came from one", () => {
+    const embeds = buildLastsoldEmbeds(
+      lastsoldResult({
+        sales: [
+          { priceCents: 160000, soldAt: "2026-12-20T10:00:00.000Z", title: "Karen's Umbreon PSA 8", url: "https://www.ebay.com/itm/1", source: "eBay", grade: { company: "PSA", grade: "8" } },
+          { priceCents: 122000, soldAt: "2026-12-19T10:00:00.000Z", title: "Karen's Umbreon PSA 8", url: "https://goldin.co/item/1", source: "Goldin", grade: { company: "PSA", grade: "8" } },
+        ],
+        houseSources: ["Goldin"],
+      }),
+      "https://charsi-app.vercel.app",
+    );
+    assert.match(embeds[0]?.footer?.text ?? "", /eBay via SoldComps\.io \+ Goldin/);
+    assert.match(embeds[0]?.fields?.[1]?.name ?? "", /Goldin/);
+  });
+
+  it("a stored-only answer says the median covers stored sales", () => {
+    const embeds = buildLastsoldEmbeds(
+      lastsoldResult({
+        sales: [{ priceCents: 122000, soldAt: "2026-12-19T10:00:00.000Z", title: "Karen's Umbreon PSA 8", url: "https://goldin.co/item/1", source: "Goldin", grade: { company: "PSA", grade: "8" } }],
+        medianCents: 122000,
+        saleCount: 1,
+        storedOnly: true,
+        houseSources: ["Goldin"],
+      }),
+      "https://charsi-app.vercel.app",
+    );
+    assert.match(embeds[0]?.description ?? "", /Median \$1,220 across 1 stored sale · PSA 8/);
   });
 });
 

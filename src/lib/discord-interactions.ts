@@ -705,7 +705,10 @@ function soldFilterLabel(grade: GradeAsk | "raw" | null, grader: BotGrader | nul
  * Embeds for a /lastsold answer: the newest real sales, most recent
  * first — price, date, marketplace, link — plus the stats median
  * across every matching sale. Empty is an honest "no recent sales",
- * never a fabricated price.
+ * never a fabricated price. Slice 18: house rows (Goldin / Fanatics /
+ * Heritage) and Charsi's own sales ride in the same list, source-
+ * tagged; the footer names every source behind the rows, and a
+ * stored-only answer (SoldComps unconfigured) says so.
  */
 export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: true }>, origin: string): DiscordEmbed[] {
   const { card } = result;
@@ -731,7 +734,9 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
   }
   const medianLine =
     result.medianCents != null
-      ? `Median ${money(result.medianCents / 100, "USD")} across ${result.saleCount} sale${result.saleCount === 1 ? "" : "s"} · ${filter}`
+      ? result.storedOnly
+        ? `Median ${money(result.medianCents / 100, "USD")} across ${result.saleCount} stored sale${result.saleCount === 1 ? "" : "s"} · ${filter}`
+        : `Median ${money(result.medianCents / 100, "USD")} across ${result.saleCount} sale${result.saleCount === 1 ? "" : "s"} · ${filter}`
       : `Latest eBay sales · ${filter}`;
   const fields = result.sales.map((sale) => {
     const date = sale.soldAt ? quoteDate(sale.soldAt) : null;
@@ -740,6 +745,12 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
     return { name, value };
   });
   fields.push({ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` });
+  // Footer names the sources behind the rows: eBay via SoldComps
+  // plus any house/Charsi source that contributed a shown row.
+  const footerText =
+    result.houseSources.length > 0
+      ? `Sold data: eBay via SoldComps.io + ${result.houseSources.join(" / ")} — past sales, not a guaranteed price.`
+      : "Sold data by SoldComps.io — past sales, not a guaranteed price.";
   return [
     {
       title: `${card.name} — recent sales`,
@@ -747,7 +758,7 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
       color: CHARSI_GOLD,
       image: card.image ? { url: card.image } : undefined,
       fields,
-      footer: { text: "Sold data by SoldComps.io — past sales, not a guaranteed price." },
+      footer: { text: footerText },
     },
   ];
 }

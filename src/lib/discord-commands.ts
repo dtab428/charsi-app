@@ -1,9 +1,10 @@
 import { getCatalog, toPublic } from "./catalog";
+import { medianCentsOf, sourceLabel } from "./comp-engine";
 import { marketFor } from "./ebay";
 import { generateAnswer, type GeminiResult } from "./gemini";
 import { ebaySearchUrl } from "./links";
 import { gradesInTitle, type GradeAsk } from "./listing-match";
-import { getLatestSold } from "./price-history";
+import { getLatestSold, getPriceSales, gradeScope, type PriceSaleRow } from "./price-history";
 import { quotesFor } from "./prices";
 import { printKey, printsForCard, type Print } from "./prints";
 import { cardHref } from "./printing";
@@ -398,7 +399,7 @@ export type BotSoldRow = {
   soldAt: string | null;
   title: string;
   url: string | null;
-  source: "eBay" | "Fanatics" | "Goldin" | "Alt";
+  source: "eBay" | "Fanatics" | "Goldin" | "Alt" | "Heritage" | "Charsi";
   /** The grade the row was matched on, when the lookup was graded. */
   grade: GradeAsk | null;
 };
@@ -417,12 +418,23 @@ export type BotLastsoldResult =
       /** Clean sales behind the stats. */
       saleCount: number;
       configured: boolean;
+      /**
+       * Slice 18: true when SoldComps is unconfigured and the answer
+       * comes from stored sales only (Goldin / Fanatics / Heritage /
+       * Charsi rows in price_sales). The median then covers the stored
+       * rows, not the SoldComps population.
+       */
+      storedOnly: boolean;
+      /** Slice 18: house/Charsi sources among the shown sales, in display order. */
+      houseSources: string[];
     }
   | { ok: false; reason: "ambiguous" | "unmatched"; alternatives: CardSummary[]; finish: "normal" | "holo" | "reverse" | null };
 
 export type LastsoldDeps = {
   /** Override for tests — defaults to the SoldComps client. */
   fetchSold?: (query: string, limit: number) => Promise<SoldCompsResult>;
+  /** Override for tests — defaults to getPriceSales (stored house + Charsi rows). */
+  fetchStoredSales?: (printKeyValue: string, scope: string, days: number) => Promise<PriceSaleRow[]>;
 };
 
 /** Newest rows shown per /lastsold answer: 20 + 5 = 25 SoldComps credits per lookup. */
@@ -484,11 +496,50 @@ export function soldQueryForLastsold(
   return buildSoldQuery(card, printSlug, null);
 }
 
+/** Pure: one stored price_sales row onto a /lastsold row, or null when it is not a house/Charsi sale. eBay rows are never re-read from storage — the live SoldComps rows already hold them. */
+export function houseRowFromPriceSale(row: PriceSaleRow, rowGrade: GradeAsk | null): BotSoldRow | null {
+  if (row.source !== "goldin" && row.source !== "fanatics" && row.source !== "heritage" && row.source !== "charsi_internal") return null;
+  if (row.priceCents <= 0) return null;
+  return {
+    priceCents: row.priceCents,
+    soldAt: row.soldAt,
+    title: row.title || "Sale",
+    url: row.url,
+    source: row.source === "goldin" ? "Goldin" : row.source === "fanatics" ? "Fanatics" : row.source === "heritage" ? "Heritage" : "Charsi",
+    grade: rowGrade,
+  };
+}
+
+/** Pure: merge the live eBay rows with stored house rows, newest first, capped — a stored row whose URL already appears in the eBay rows is the same sale twice, so the live one wins. */
+export function mergeLastsoldRows(ebayRows: BotSoldRow[], houseRows: BotSoldRow[], limit: number): BotSoldRow[] {
+  const seen = new Set<string>();
+  for (const row of ebayRows) seen.add(row.url ?? row.title);
+  const merged = [...ebayRows];
+  for (const row of houseRows) {
+    const key = row.url ?? row.title;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(row);
+  }
+  return merged
+    .sort((a, b) => timeOr(b.soldAt, Number.NEGATIVE_INFINITY) - timeOr(a.soldAt, Number.NEGATIVE_INFINITY))
+    .slice(0, Math.max(0, Math.floor(limit) || 0));
+}
+
 /**
  * /lastsold for an already-resolved card: one SoldComps lookup for
  * this card + grade — never a fan-out per print, and the stats median
  * covers every matching sale while the shown rows are the newest 5.
  * A failed call degrades to empty sales, never to a failed answer.
+ *
+ * Slice 18: stored house + Charsi rows (Goldin / Fanatics / Heritage
+ * / charsi_internal in price_sales, same print + grade scope) merge
+ * into the shown rows, newest first — eBay rows are NOT re-read from
+ * storage, so a SoldComps sale can never appear twice. The headline
+ * median stays the SoldComps population median while SoldComps is
+ * connected (it covers every matching sale; five newest rows cannot
+ * beat it); when SoldComps is unconfigured the answer falls back to
+ * the stored rows alone, with the median over those rows.
  */
 export async function runLastsoldForCard(
   card: PublicCard,
@@ -507,6 +558,20 @@ export async function runLastsoldForCard(
   } catch {
     result = { configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] };
   }
+  const effective = effectiveSoldGrade(grade, grader);
+  const rowGrade = effective && effective !== "raw" ? effective : null;
+  const scope = gradeScope(rowGrade);
+  // Stored house + Charsi rows for the same print + grade scope. A
+  // null slug means the feed reported no prints, so there is no print
+  // key to match stored rows against — skip the merge, never guess.
+  let storedRows: PriceSaleRow[] = [];
+  if (slug) {
+    const fetchStored = deps.fetchStoredSales ?? getPriceSales;
+    storedRows = await withTimeout(fetchStored(printKey(card.id, slug), scope, 90), BOT_STAGE_TIMEOUT_MS, "stored sales").catch((): PriceSaleRow[] => []);
+  }
+  const houseRows: BotSoldRow[] = storedRows
+    .map((row) => houseRowFromPriceSale(row, rowGrade))
+    .filter((row): row is BotSoldRow => row !== null);
   const base = {
     ok: true as const,
     card: cardSummary(card),
@@ -517,23 +582,46 @@ export async function runLastsoldForCard(
     medianCents: null as number | null,
     saleCount: 0,
     configured: true,
+    storedOnly: false,
+    houseSources: [] as string[],
   };
-  if (!result.configured) return { ...base, configured: false };
-  const effective = effectiveSoldGrade(grade, grader);
-  const rowGrade = effective && effective !== "raw" ? effective : null;
+  if (!result.configured) {
+    // SoldComps is down or unconfigured: answer from the stored rows
+    // alone when there are any, with the median over those rows.
+    if (houseRows.length === 0) return { ...base, configured: false };
+    const sales = [...houseRows]
+      .sort((a, b) => timeOr(b.soldAt, Number.NEGATIVE_INFINITY) - timeOr(a.soldAt, Number.NEGATIVE_INFINITY))
+      .slice(0, LASTSOLD_LIMIT);
+    return {
+      ...base,
+      sales,
+      medianCents: medianCentsOf(houseRows.map((row) => row.priceCents)),
+      saleCount: houseRows.length,
+      storedOnly: true,
+      houseSources: [...new Set(houseRows.map((row) => sourceLabel(row.source.toLowerCase())))],
+    };
+  }
   const seen = new Set<string>();
-  const sales = result.items
-    .filter((item) => {
-      if (item.flags.length > 0 || item.priceCents == null) return false;
-      const key = item.itemId ?? item.url ?? item.title;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map((item): BotSoldRow => ({ priceCents: item.priceCents as number, soldAt: item.soldAt, title: item.title, url: item.url, source: "eBay", grade: rowGrade }))
-    .sort((a, b) => timeOr(b.soldAt, Number.NEGATIVE_INFINITY) - timeOr(a.soldAt, Number.NEGATIVE_INFINITY))
-    .slice(0, LASTSOLD_LIMIT);
-  return { ...base, sales, medianCents: result.medianCents, saleCount: result.count };
+  const sales = mergeLastsoldRows(
+    result.items
+      .filter((item) => {
+        if (item.flags.length > 0 || item.priceCents == null) return false;
+        const key = item.itemId ?? item.url ?? item.title;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((item): BotSoldRow => ({ priceCents: item.priceCents as number, soldAt: item.soldAt, title: item.title, url: item.url, source: "eBay", grade: rowGrade })),
+    houseRows,
+    LASTSOLD_LIMIT,
+  );
+  return {
+    ...base,
+    sales,
+    medianCents: result.medianCents,
+    saleCount: result.count,
+    houseSources: [...new Set(houseRows.map((row) => sourceLabel(row.source.toLowerCase())))],
+  };
 }
 
 /** /lastsold for a query string: resolve first, then the lookup. The failure branch carries the finish so disambiguation can show it. The grade may be typed in the card text ("Karen's Umbreon psa 8") instead of the grade option — the resolver tolerates it, but the lookup never saw it, so a graded ask ran raw. The option wins when both name a grade. */

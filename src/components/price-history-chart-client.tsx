@@ -20,6 +20,10 @@ export type PriceHistorySeries = {
   medians: HistoryMedianPoint[];
   /** Sales with a known sold date only — a dateless sale has no x. */
   sales: HistorySalePoint[];
+  /** Slice 18: one digestible line — median, sale count with sources, trend, thin-market flag — or null when there is nothing to summarize. */
+  summary?: string | null;
+  /** Slice 18: true when any stored sale for this scope came from Goldin / Fanatics / Heritage / Charsi, not eBay. */
+  multiSource?: boolean;
 };
 
 function fmt(value: number, currency: string): string {
@@ -144,6 +148,7 @@ export function PriceHistoryChartClient({ series }: { series: PriceHistorySeries
           ))}
         </div>
       ) : null}
+      {active.summary ? <p className="mt-3 text-sm leading-relaxed text-[#f3ecdf]">{active.summary}</p> : null}
       {points.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-white/15 px-3 py-6 text-center text-sm text-[#b3a694]">No sold price history yet.</p>
       ) : (
@@ -202,7 +207,9 @@ export function PriceHistoryChartClient({ series }: { series: PriceHistorySeries
         </svg>
       )}
       <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-        Median eBay sold price per day, saved while this print is favorited. Dots are individual sales. Sold data by SoldComps.io.
+        Median eBay sold price per day, saved while this print is favorited. Dots are individual sales
+        {active.multiSource ? " — including Goldin, Fanatics, Heritage, and Charsi sales where stored" : ""}. Sold data by SoldComps.io
+        {active.multiSource ? " + the auction houses" : ""}.
       </p>
     </section>
   );
