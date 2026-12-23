@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
+import { setSiteHeaderHeight } from "@/lib/header-height";
 
 export type Me = {
   configured: boolean;
@@ -132,8 +133,30 @@ export function AccountMenu() {
 }
 
 export function SiteHeader() {
+  // The header's height is not fixed: its pills wrap to two or three rows
+  // under the logo at phone widths, so a hard-coded sticky offset for the
+  // desk nav can never clear it everywhere (round 3 assumed two rows and
+  // was still ~40px short at 390px). Measure the real height and publish
+  // it as a CSS variable; the desk nav and the card anchors read it.
+  // ResizeObserver re-measures on wrap changes, font loading, and
+  // sign-in state changes; the resize listener is the fallback for
+  // runtimes without it.
+  const headerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const sync = () => setSiteHeaderHeight(document.documentElement, header.offsetHeight);
+    sync();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(sync);
+      observer.observe(header);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
   return (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
+    <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3">
         <Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">
           Charsi

@@ -55,6 +55,11 @@
      light-mode black-on-dark. Without this, native <select> carets are
      black and invisible against the dark backgrounds. */
   color-scheme: dark;
+  /* Measured by SiteHeader at runtime (see lib/header-height.ts) and
+     read by the sticky desk nav and the card jump anchors. Before the
+     first measure — first paint, or no JS — the value below stands in:
+     the wrapped two-row header height round 3 assumed. */
+  --site-header-height: 9rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
