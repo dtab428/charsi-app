@@ -114,6 +114,22 @@ export type ListingRow = {
   timestampVerified?: boolean;
   /** When the automated check last ran, for the follow-up spike. Null in v1. Absent before migration 016. */
   timestampCheckedAt?: string | null;
+  /**
+   * Counterfeit-detection seam (slice 19, spec §18.3 + §19.3).
+   * The future detector's verdict, once one exists. NULL / absent
+   * means no detector has ever looked at this listing — it is NOT a
+   * verdict, and nothing in this slice renders it: no listing is ever
+   * presented as verified or suspicious. The status vocabulary is the
+   * detector slice's to define. Absent before migration 026.
+   */
+  verificationStatus?: string | null;
+  /**
+   * Counterfeit-detection seam (slice 19). The future detector's
+   * score, once one exists. NULL / absent means unscored. Range and
+   * meaning are the detector slice's to define. Absent before
+   * migration 026.
+   */
+  verificationScore?: number | null;
   createdAt: string;
   updatedAt: string;
 };
