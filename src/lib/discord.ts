@@ -199,33 +199,50 @@ export function buildWelcomeMessage(input: { message: string | null; memberName:
 }
 
 /**
- * Best-effort: the role names a user holds in a guild, via REST
- * (member → role ids, then the guild role list → names). [] on any
- * failure or when the bot token is unset — the reputation score just
- * counts no roles then, never an error.
+ * Best-effort: the roles a user holds in a guild, as { id, name } pairs,
+ * via REST (member → role ids, then the guild role list → names). Null
+ * when the roles could not be read at all (bot token unset, bot not in
+ * the guild, member not in the guild, Discord down) — distinct from an
+ * empty list, which means the member was read and holds no roles.
+ * Callers that only need names use getGuildMemberRoleNames, which
+ * folds both cases to []. Role badges (src/lib/role-badges.ts) need the
+ * distinction: a failed read must not wipe a badge, an empty read can.
  */
-export async function getGuildMemberRoleNames(guildId: string, userId: string): Promise<string[]> {
+export async function getGuildMemberRoles(guildId: string, userId: string): Promise<{ id: string; name: string }[] | null> {
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
-  if (!token) return [];
-  if (!/^[0-9]{5,25}$/.test(guildId) || !/^[0-9]{5,25}$/.test(userId)) return [];
+  if (!token) return null;
+  if (!/^[0-9]{5,25}$/.test(guildId) || !/^[0-9]{5,25}$/.test(userId)) return null;
   const headers = { authorization: `Bot ${token}` };
   try {
     const [memberRes, rolesRes] = await Promise.all([
       fetch(`${DISCORD_API}/guilds/${guildId}/members/${userId}`, { headers, signal: AbortSignal.timeout(10000) }),
       fetch(`${DISCORD_API}/guilds/${guildId}/roles`, { headers, signal: AbortSignal.timeout(10000) }),
     ]);
-    if (!memberRes.ok || !rolesRes.ok) return [];
+    if (!memberRes.ok || !rolesRes.ok) return null;
     const member = (await memberRes.json()) as { roles?: unknown };
     const roles = (await rolesRes.json()) as { id?: unknown; name?: unknown }[];
-    if (!Array.isArray(member.roles) || !Array.isArray(roles)) return [];
+    if (!Array.isArray(member.roles) || !Array.isArray(roles)) return null;
     const names = new Map<string, string>();
     for (const role of roles) {
       if (typeof role.id === "string" && typeof role.name === "string") names.set(role.id, role.name);
     }
-    return member.roles.filter((id): id is string => typeof id === "string").map((id) => names.get(id)).filter((name): name is string => typeof name === "string");
+    return member.roles
+      .filter((id): id is string => typeof id === "string")
+      .map((id) => ({ id, name: names.get(id) ?? "" }))
+      .filter((role) => role.name !== "");
   } catch {
-    return [];
+    return null;
   }
+}
+
+/**
+ * Best-effort: the role names a user holds in a guild, via REST
+ * (member → role ids, then the guild role list → names). [] on any
+ * failure or when the bot token is unset — the reputation score just
+ * counts no roles then, never an error.
+ */
+export async function getGuildMemberRoleNames(guildId: string, userId: string): Promise<string[]> {
+  return (await getGuildMemberRoles(guildId, userId))?.map((role) => role.name) ?? [];
 }
 
 /**

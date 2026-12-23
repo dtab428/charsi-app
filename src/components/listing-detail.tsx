@@ -139,6 +139,7 @@ export function ListingDetail({
   verification,
   paymentMode = "unconfigured",
   sellerBadge = null,
+  roleBadges = [],
   feeFraming = null,
   canPayNow = false,
   orderUnpaid = false,
@@ -159,6 +160,14 @@ export function ListingDetail({
   paymentMode?: "test" | "live" | "unconfigured";
   /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
   sellerBadge?: { label: string; line: string } | null;
+  /**
+   * Role badges (§30 Half 3): the seller's Discord server seller
+   * roles, one chip per server, each labeled by its source server.
+   * A separate badge source from the slice-12 Seller badge above —
+   * earned standing from a server, never sold — so the two are never
+   * merged into one chip. Computed on the server; [] when none.
+   */
+  roleBadges?: { label: string; line: string }[];
   /** Slice 12: the fee framing line, only for the seller themself. */
   feeFraming?: string | null;
   /** The viewer is the buyer of an unpaid order on this listing — show Pay now. */
@@ -996,6 +1005,11 @@ export function ListingDetail({
                 {sellerBadge.label}
               </span>
             ) : null}
+            {roleBadges.map((roleBadge) => (
+              <span key={roleBadge.label} className="ml-2 rounded-full border border-[#8fb8d8]/50 bg-[#8fb8d8]/10 px-2 py-0.5 text-xs font-medium text-[#c4dcf0]" title={roleBadge.line}>
+                {roleBadge.label}
+              </span>
+            ))}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
           {sellerReputation ? <p className="text-sm text-[#b3a694]">{sellerReputation}</p> : null}

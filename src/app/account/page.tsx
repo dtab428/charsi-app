@@ -17,6 +17,7 @@ import { listSharedServers } from "@/lib/seller-loop";
 import type { Order } from "@/lib/orders";
 import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
+import { getUserRoleBadges, roleBadgeLine } from "@/lib/role-badges";
 import { feeFramingLine } from "@/lib/server-billing";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { currentUser } from "@/lib/session";
@@ -26,13 +27,11 @@ export const metadata: Metadata = { title: "Account · Charsi" };
 
 const ALERT_NOTICES: Record<string, string> = {
   saved: "Alerts saved. You’ll get one message when a card on your wishlist gets a new listing.",
+  "saved-nochannel": "Alerts saved for email. The Discord channel choice needs the database update (migration 010) before it can be saved.",
   disabled: "Listing alerts turned off.",
   invalid: "Enter a valid email address.",
   error: "Alerts live in the database, which isn’t configured yet.",
 };
-// "saved-nochannel" is not in ALERT_NOTICES: it gets its own banner below
-// instead of a one-line note, because the email saved but the channel choice
-// did not — and that must be impossible to miss.
 
 const BADGE_NOTICES: Record<string, string> = {
   granted: "Seller badge granted — it shows on your listings and in Discord alerts.",
@@ -44,6 +43,11 @@ const BADGE_NOTICES: Record<string, string> = {
 };
 
 
+
+const ROLE_BADGE_NOTICES: Record<string, string> = {
+  refreshed: "Role badges refreshed from Discord — any seller role you hold in a Charsi server now shows below.",
+  unconfigured: "Role badges need the database update (migration 029) before they can be refreshed.",
+};
 
 const PAYOUT_NOTICES: Record<string, string> = {
   done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
@@ -57,7 +61,7 @@ const ANNOUNCE_NOTICES: Record<string, string> = {
   error: "That didn’t save right now.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; badges?: string }> }) {
   const user = await currentUser();
   const { alerts, payouts, announce } = (await searchParams) ?? {};
 
@@ -76,7 +80,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsOutcome={alerts ?? null} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
         )}
       </main>
     </div>
@@ -128,7 +132,7 @@ async function saveAnnouncementConsent(formData: FormData) {
   }
 }
 
-async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsOutcome: string | null; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -172,6 +176,18 @@ async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payo
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
   const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
+  // Role badges (§30 Half 3): the seller roles this user holds in
+  // Charsi servers, read from Discord and snapshotted per server.
+  // Reads as "none" until migration 029 is applied — never an error
+  // page. Refreshing happens on demand (the button below), not here.
+  let roleBadges = null as Awaited<ReturnType<typeof getUserRoleBadges>> | null;
+  let roleBadgesUnconfigured = false;
+  try {
+    roleBadges = await getUserRoleBadges(userId);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) roleBadgesUnconfigured = true;
+    else throw error;
+  }
   try {
     const connect = await getConnectAccount(userId);
     if (connect) {
@@ -270,18 +286,37 @@ async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payo
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
-        {alertsOutcome === "saved-nochannel" ? (
-          <div role="alert" className="mb-4 rounded-xl border-2 border-amber-400/70 bg-amber-400/15 p-4">
-            <p className="text-base font-bold text-[#ffd98a]">Your channel choice did NOT save — alerts are still set to email.</p>
-            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
-              Your email was saved, but the Discord choice could not be saved yet: the alerts table needs the database update (migration 010) applied in Neon first. Until then, alerts will go to your email, not Discord.
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Discord server badges</h3>
+        {roleBadgesUnconfigured ? (
+          <p className="text-sm text-[#b3a694]">Role badges need the database update (migration 029) before they can be shown.</p>
+        ) : roleBadges && roleBadges.length > 0 ? (
+          <div className="flex flex-col items-start gap-3">
+            <ul className="flex flex-col gap-1">
+              {roleBadges.map((roleBadge) => (
+                <li key={`${roleBadge.guildId}:${roleBadge.roleId}`} className="text-sm text-[#f3ecdf]">
+                  {roleBadgeLine(roleBadge)}
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm text-[#b3a694]">
+              These are separate from the Seller badge above: the Seller badge is Charsi&apos;s own verification, these are the seller roles your Discord servers gave you. They show on your listings next to it, each labeled by its server.
             </p>
-            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
-              To fix it, paste migration 010 into Neon, then come back here, pick your channel again, and save.
-            </p>
+            <form action="/api/role-badges/refresh" method="post">
+              <Button type="submit">Refresh from Discord</Button>
+            </form>
           </div>
-        ) : null}
+        ) : (
+          <form action="/api/role-badges/refresh" method="post" className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">
+              No seller roles found in your Charsi servers yet. When a server gives you a seller role (gold, silver, or bronze) in Discord, it shows here and on your listings — labeled by that server, earned standing, never sold. Refresh reads your current roles from Discord.
+            </p>
+            <Button type="submit">Refresh from Discord</Button>
+          </form>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
         {alertsUnconfigured ? (
           <p className="text-sm text-[#b3a694]">Alerts live in the database, which isn’t configured yet.</p>
         ) : (
@@ -466,9 +501,9 @@ async function verifySellerBadge(formData: FormData) {
 
 /** Slice 12: the Seller-badge grant notice, read from ?badge=... . A separate
  * async component so the page signature (shared with slice 10's announce
- * param) stays untouched. */
-async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string }> }) {
-  const { badge } = (await searchParams) ?? {};
-  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
+ * param) stays untouched. Also reads ?badges=... for the role-badge refresh. */
+async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string; badges?: string }> }) {
+  const { badge, badges } = (await searchParams) ?? {};
+  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : badges ? (ROLE_BADGE_NOTICES[badges] ?? null) : null;
   return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
 }
