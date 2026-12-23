@@ -22,7 +22,7 @@ export const metadata: Metadata = { title: "Seller dashboard · Charsi" };
  * coupons, the referral link, and giveaways. Everything here is the
  * caller's own data (§9 safety). When payments (009) is not applied
  * the page shows the setup notice instead of zeros; coupon numbers
- * read zero until 023 lands, referral numbers until 025 lands.
+ * read zero until 023 lands, referral numbers until 029 lands.
  */
 export default async function SellerDashboardPage() {
   const user = await currentUser();
@@ -104,7 +104,7 @@ async function SellerBody({ userId }: { userId: string }) {
           what a future reward would trigger on. The reward itself hasn&apos;t been decided yet.
         </p>
         {!dashboard.referralAvailable ? (
-          <p className="mt-2 text-xs text-[#b3a694]">Referral numbers need migration 025 — apply it in Neon and they start counting.</p>
+          <p className="mt-2 text-xs text-[#b3a694]">Referral numbers need migration 029 — apply it in Neon and they start counting.</p>
         ) : null}
         <div className="mt-3">
           <ReferralLinkBox referralLink={referralLinkForSeller(origin, userId)} />

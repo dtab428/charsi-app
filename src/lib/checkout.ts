@@ -266,7 +266,7 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
   // at checkout — a /r/ link cannot attribute a purchase, so no
   // referrer is read here and none is recorded on the order.
   // Attribution happens at sign-up (users.referred_by, migration
-  // 025); the old orders.referrer_id column keeps its history but
+  // 029); the old orders.referrer_id column keeps its history but
   // nothing writes it anymore.
   const fee = deps.computeFeeFn({ finalCents: amountCents, buyerId: input.buyerId, sellerId: listing.sellerId });
   // A drop claim IS the hold — the listing is never reserved for a

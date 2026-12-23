@@ -100,9 +100,9 @@ export function sharedGuildIds(userGuildIds: string[], enlistedGuildIds: string[
  * recorded on the account at creation — attribution at sign-up. The
  * first referrer wins: an existing row keeps the referrer it already
  * has, so a returning user is never re-attributed. When migration
- * 025 (users.referred_by) is not applied yet, the write with the
+ * 029 (users.referred_by) is not applied yet, the write with the
  * column fails and is retried without it — the identity row still
- * lands, only the attribution is missed until 025 is applied.
+ * lands, only the attribution is missed until 029 is applied.
  */
 export async function recordSignIn(
   user: { id: string; name: string; avatar: string | null },
@@ -133,7 +133,7 @@ export async function recordSignIn(
   try {
     await write(Boolean(referredBy));
   } catch {
-    // Pre-025 database: the referred_by column is not there yet.
+    // Pre-029 database: the referred_by column is not there yet.
     // Retry without it so the identity row still lands.
     if (!referredBy) return;
     try {

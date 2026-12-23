@@ -89,7 +89,7 @@ export type ReferralStats = {
 /**
  * One seller's referral numbers (slice 15 redesign, spec §16.3):
  * sign-ups through their link, and how many of those completed a
- * first sale or purchase. Returns null when migration 025 is not
+ * first sale or purchase. Returns null when migration 029 is not
  * applied yet (no referred_by column) or the database is not set up
  * — the dashboard then shows zeros with referralAvailable false,
  * never an error page.
@@ -110,7 +110,7 @@ export async function getReferralStats(sellerId: string): Promise<ReferralStats 
     };
   } catch (error) {
     if (isDbNotSetupError(error)) return null;
-    // A pre-025 database has no referred_by column — the same query
+    // A pre-029 database has no referred_by column — the same query
     // fails on the unknown column. Referrals read as unavailable.
     return null;
   }
@@ -120,11 +120,11 @@ export type SellerDashboard = SellerStats & {
   sellerId: string;
   /** True when migration 023 is applied (coupon columns exist). */
   attributionAvailable: boolean;
-  /** People who signed up through this seller's link (migration 025). */
+  /** People who signed up through this seller's link (migration 029). */
   referralSignupCount: number;
   /** Of those, people who completed a first sale or purchase. */
   referralActivatedCount: number;
-  /** True when migration 025 is applied (users.referred_by exists). */
+  /** True when migration 029 is applied (users.referred_by exists). */
   referralAvailable: boolean;
 };
 
@@ -154,7 +154,7 @@ type SaleDbRow = {
  * exist: the query falls back to the pre-023 columns and the
  * dashboard reports the four core numbers with coupon at zero and
  * attributionAvailable false — never an error page. Referral numbers
- * come from migration 025 independently: when 025 is not applied yet
+ * come from migration 029 independently: when 029 is not applied yet
  * they read zero with referralAvailable false.
  */
 export async function getSellerDashboard(sellerId: string): Promise<SellerDashboard | null> {

@@ -52,7 +52,7 @@ describe("computeSellerStats", () => {
   });
 
   // Referrals no longer come from order rows: attribution happens at
-  // sign-up (users.referred_by, migration 025), so there is no
+  // sign-up (users.referred_by, migration 029), so there is no
   // referral count on the sale stats anymore — getReferralStats in
   // seller-analytics.ts counts sign-ups and first sales instead.
   it("counts coupon sales and the discount given away", () => {
