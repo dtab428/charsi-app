@@ -1,31 +1,115 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
-import { SERVER_CATEGORIES, SERVER_PER_SALE_BPS, SERVER_SUBSCRIPTION_MONTHLY_CENTS, botInstallUrl } from "@/lib/guild-config";
+import { fetchGuildChannels } from "@/lib/discord-guild";
+import { guildRoleLabel, listUserGuilds, manageableGuilds, userGuildIconUrl, type UserGuild } from "@/lib/discord-user-guilds";
+import {
+  billingLabel,
+  botInstallUrl,
+  getGuildConfig,
+  listMonitoredChannels,
+  pilotDaysRemaining,
+  SERVER_CATEGORIES,
+  SERVER_SUBSCRIPTION_MONTHLY_CENTS,
+  SERVER_PER_SALE_BPS,
+  type GuildConfig,
+} from "@/lib/guild-config";
+import { getServerBilling } from "@/lib/server-billing";
+import { saleBreakdownLine } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
+import { stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Add your server · Charsi" };
 
 const FIELD = "w-full rounded-lg border border-white/10 bg-[#1c1814] px-2.5 py-2 text-sm text-[#f3ecdf]";
 const LABEL = "mb-1 block text-xs font-medium tracking-wide text-[#b3a694] uppercase";
+const CARD = "rounded-2xl border border-white/10 bg-[#1c1814] p-4";
+const BADGE_OWNER = "rounded-full bg-[#d4a574] px-2 py-0.5 text-xs font-medium text-[#1c1814]";
+const BADGE_MANAGER = "rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#b3a694]";
+
+const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscription"] as const;
 
 /**
- * Owner sign-up page (slice 11, spec §26 A1) — the destination slice 25's
- * landing-page "Add Charsi to your server" CTA points at. A Discord
- * server owner joins the network here:
- *   1. Install the bot in the server (owner OAuth, via the bot's own
- *      authorize URL — the bot joins that way, never via an invite link).
- *   2. Submit the server id + categories. Declared categories win over
- *      auto-detection; with none declared, Charsi detects them from the
- *      server's channel names.
- *   3. The storefront goes live immediately; billing is a free 30-day
- *      pilot, then $19/mo + 1% per sale, at the server level — members
- *      never pay. No payment is collected here (slice 12).
+ * Owner sign-up, end to end (slice §35, spec §35) — the destination
+ * slice 25's landing-page "Add Charsi to your server" CTA points at.
+ * The route already existed (slice 11, PR #29); this slice reworks
+ * the thin manual-id form into the stepped flow:
+ *   1. Sign in with Discord (the account that owns the server).
+ *   2. Pick a server from the user's own guilds — the snapshot taken
+ *      at sign-in, owner or Manage Server only, each row labelled
+ *      Owner or Manager in plain sight.
+ *   3. Authorize the bot into that server, pick categories, and opt
+ *      in the sell/trade channels (the DB row is the opt-in, §15.5 —
+ *      a channel with no row is never read). Then enlist.
+ *   4. Start the free 30-day pilot and set up the $19/month Stripe
+ *      subscription (test mode only, §17.4) — full price math on the
+ *      page, never "just 1%", never "members never pay".
+ *
+ * Server-driven steps via ?step= / ?guild=: no client state, and the
+ * header + account page link straight in ("Add your server").
+ * The "/" routing is untouched (signed-out → landing, signed-in →
+ * Desk) and the landing page's routing gate is untouched.
  */
-export default async function JoinServerPage() {
+export default async function JoinServerPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const query = await searchParams;
+  const stepParam = typeof query.step === "string" ? query.step : "";
+  const guildParam = typeof query.guild === "string" ? query.guild : "";
+  const error = typeof query.error === "string" ? query.error : "";
   const user = await currentUser();
   const monthlyDollars = (SERVER_SUBSCRIPTION_MONTHLY_CENTS / 100).toFixed(0);
   const perSalePercent = (SERVER_PER_SALE_BPS / 100).toFixed(0);
+
+  // Step 1 when signed out; otherwise the step from the URL (default 2).
+  const step = !user ? 1 : stepParam === "3" && guildParam ? 3 : stepParam === "4" && guildParam ? 4 : stepParam === "done" && guildParam ? 5 : 2;
+
+  // Step 2 data: the user's manageable guilds + which are enlisted.
+  let manageable: UserGuild[] = [];
+  let snapshotCount = 0;
+  const enlistedById = new Map<string, GuildConfig>();
+  if (user && step === 2) {
+    const snapshot = await listUserGuilds(user.id).catch(() => []);
+    snapshotCount = snapshot.length;
+    manageable = manageableGuilds(snapshot);
+    for (const guild of manageable) {
+      const config = await getGuildConfig(guild.id).catch(() => null);
+      if (config?.enabled) enlistedById.set(guild.id, config);
+    }
+  }
+
+  // Step 3 data: the picked server (from the snapshot, or a manual id),
+  // its text channels, and which are already opted in.
+  let picked: UserGuild | null = null;
+  let pickedName = "";
+  let pickedEnlisted: GuildConfig | null = null;
+  let guildChannels: { id: string; name: string }[] = [];
+  let optedIn = new Set<string>();
+  if (user && (step === 3 || step === 4 || step === 5)) {
+    const snapshot = await listUserGuilds(user.id).catch(() => []);
+    picked = snapshot.find((guild) => guild.id === guildParam) ?? null;
+    pickedEnlisted = await getGuildConfig(guildParam).catch(() => null);
+    pickedName = picked?.name ?? pickedEnlisted?.name ?? "";
+    if (step === 3) {
+      guildChannels = await fetchGuildChannels(guildParam);
+      const monitored = await listMonitoredChannels(guildParam).catch(() => []);
+      optedIn = new Set(monitored.filter((channel) => channel.enabled).map((channel) => channel.channelId));
+    }
+  }
+
+  // Step 4/5 data: billing + subscription state.
+  let billing: Awaited<ReturnType<typeof getServerBilling>> = null;
+  if (step === 4 || step === 5) {
+    billing = await getServerBilling(guildParam).catch(() => null);
+  }
+  const stripe = stripeStatus();
+  const hasSubscription = Boolean(billing?.stripeSubscriptionId);
+  const pilotDays = pickedEnlisted ? pilotDaysRemaining(pickedEnlisted) : null;
+
+  const nextFor = (targetStep: number) =>
+    `/api/auth/discord?next=${encodeURIComponent(targetStep > 2 ? `/servers/join?step=${targetStep}&guild=${guildParam}` : "/servers/join")}`;
 
   return (
     <div className="min-h-screen">
@@ -35,73 +119,328 @@ export default async function JoinServerPage() {
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Add your server</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
             Turn your Discord server into a marketplace. Your members&apos; trade posts become listings, and your server gets a branded
-            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, paid by the server. Your
-            members never pay for roles or for selling.
+            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, plus Stripe&apos;s
+            standard cut (~2.9% + 30¢). Members use the site free, and paid perks come later — roles and the Seller badge are never
+            sold to individual users.
           </p>
         </div>
-        <ol className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
-          <li>
-            <strong className="text-[#ecd0ab]">1. Install the bot.</strong> You need Manage Server in the server. The bot reads your
-            opted-in sell/trade channels and answers price and listing questions.
-          </li>
-          <li>
-            <strong className="text-[#ecd0ab]">2. Sign up below.</strong> Only the server owner can enlist a server — Charsi checks
-            ownership with Discord before the storefront goes live.
-          </li>
-          <li>
-            <strong className="text-[#ecd0ab]">3. Opt channels in.</strong> After sign-up, pick which channels the bot listens to from the
-            storefront settings. A server that never opts a channel in is never read.
-          </li>
+
+        <ol className="flex flex-wrap gap-2 text-xs" aria-label="Steps">
+          {STEPS.map((label, index) => {
+            const number = index + 1;
+            const current = step === number || (step === 5 && number === 4);
+            const done = step > number || step === 5;
+            return (
+              <li
+                key={label}
+                className={`rounded-full border px-2.5 py-1 ${current ? "border-[#d4a574] text-[#ecd0ab]" : done ? "border-white/15 text-[#f3ecdf]" : "border-white/10 text-[#b3a694]"}`}
+              >
+                {number}. {label}
+              </li>
+            );
+          })}
         </ol>
-        {!user ? (
-          <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
-            Sign in with Discord first — the account you sign in with must own the server.{" "}
-            <Link href="/api/auth/discord" className="text-[#ecd0ab] hover:underline">
+
+        {error ? (
+          <p className="rounded-2xl border border-red-400/40 bg-red-950/40 p-4 text-sm text-red-200" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        {step === 1 ? (
+          <section className={CARD}>
+            <h2 className="text-base font-medium">Step 1 — Sign in with Discord</h2>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              Sign in with the Discord account that owns the server — Charsi checks ownership with Discord before the storefront goes
+              live, and the server picker in the next step lists that account&apos;s servers.
+            </p>
+            <Link href={nextFor(2)} className="mt-4 inline-flex rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
               Sign in with Discord →
             </Link>
-          </p>
-        ) : (
-          <form method="post" action="/api/servers" className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814] p-4">
-            <p className="text-sm text-[#b3a694]">
-              Signing up as <span className="text-[#f3ecdf]">{user.name}</span>.
-            </p>
-            <div>
-              <label htmlFor="join-guild" className={LABEL}>
-                Discord server id
-              </label>
-              <input
-                id="join-guild"
-                name="guildId"
-                inputMode="numeric"
-                pattern="[0-9]{17,20}"
-                required
-                placeholder="e.g. 1169678288780804176"
-                className={FIELD}
-              />
-              <p className="mt-1 text-xs text-[#b3a694]">
-                Right-click the server in Discord with Developer Mode on → Copy Server ID. Then{" "}
-                <a href={botInstallUrl()} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
-                  install the Charsi bot
-                </a>{" "}
-                in that server first if you have not already.
+          </section>
+        ) : step === 2 ? (
+          <section className="flex flex-col gap-4">
+            <div className={CARD}>
+              <h2 className="text-base font-medium">Step 2 — Pick your server</h2>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                Signing in as <span className="text-[#f3ecdf]">{user?.name}</span>. These are the servers you own or manage with this
+                account — pick the one Charsi will operate with. Only the server owner can enlist a server; managers can see the flow
+                but enlistment checks ownership with Discord.
               </p>
             </div>
-            <fieldset>
-              <legend className={LABEL}>Categories — pick what your server sells</legend>
-              <p className="mb-2 text-xs text-[#b3a694]">Leave them all blank and Charsi detects them from your channel names. What you pick here wins.</p>
-              <div className="flex flex-wrap gap-2">
-                {SERVER_CATEGORIES.map((category) => (
-                  <label key={category.id} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 px-2.5 py-1 text-sm">
-                    <input type="checkbox" name="categories" value={category.id} className="accent-[#d4a574]" />
-                    {category.label}
-                  </label>
-                ))}
+            {snapshotCount === 0 ? (
+              <p className={CARD}>
+                <span className="text-sm text-[#b3a694]">
+                  Charsi doesn&apos;t have your server list yet — it is taken fresh at sign-in, and you last signed in before that was
+                  added.{" "}
+                </span>
+                <Link href={nextFor(2)} className="text-sm text-[#ecd0ab] hover:underline">
+                  Sign in with Discord again to refresh it →
+                </Link>
+              </p>
+            ) : manageable.length === 0 ? (
+              <p className={CARD}>
+                <span className="text-sm text-[#b3a694]">
+                  None of your servers list you as owner or manager. If you own a server, make sure you signed in with the Discord
+                  account that owns it.
+                </span>
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {manageable.map((guild) => {
+                  const iconUrl = userGuildIconUrl(guild);
+                  const enlisted = enlistedById.get(guild.id);
+                  return (
+                    <li key={guild.id} className={`${CARD} flex items-center gap-3`}>
+                      {iconUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={iconUrl} alt="" width={40} height={40} className="size-10 rounded-full" />
+                      ) : (
+                        <span className="flex size-10 items-center justify-center rounded-full bg-white/10 text-sm font-medium">
+                          {guild.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[#f3ecdf]">
+                          <span className="truncate">{guild.name || guild.id}</span>
+                          <span className={guild.owner ? BADGE_OWNER : BADGE_MANAGER}>{guildRoleLabel(guild)}</span>
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#b3a694]">
+                          {guild.owner
+                            ? "Your server — you own it, so you can enlist it."
+                            : "You manage this server, but you don't own it — only its owner can enlist it."}
+                          {enlisted ? ` Enlisted — ${billingLabel(enlisted)}.` : ""}
+                        </p>
+                      </div>
+                      {enlisted ? (
+                        <Link href={`/servers/${guild.id}`} className="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                          View storefront
+                        </Link>
+                      ) : (
+                        <Link
+                          href={`/servers/join?step=3&guild=${guild.id}`}
+                          className="shrink-0 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]"
+                        >
+                          Pick this server →
+                        </Link>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <form method="get" action="/servers/join" className={`${CARD} flex flex-col gap-2`}>
+              <label htmlFor="join-guild-manual" className={LABEL}>
+                Or enter a server id by hand
+              </label>
+              <input type="hidden" name="step" value="3" />
+              <div className="flex gap-2">
+                <input
+                  id="join-guild-manual"
+                  name="guild"
+                  inputMode="numeric"
+                  pattern="[0-9]{17,20}"
+                  required
+                  placeholder="e.g. 1169678288780804176"
+                  className={FIELD}
+                />
+                <button type="submit" className="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                  Continue
+                </button>
               </div>
-            </fieldset>
-            <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
-              Enlist my server
-            </button>
-          </form>
+              <p className="text-xs text-[#b3a694]">Right-click the server in Discord with Developer Mode on → Copy Server ID. Ownership is still checked with Discord at enlistment.</p>
+            </form>
+          </section>
+        ) : step === 3 ? (
+          <section className="flex flex-col gap-4">
+            <div className={CARD}>
+              <h2 className="text-base font-medium">Step 3 — Authorize the bot, pick categories and channels</h2>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                {picked ? (
+                  <>
+                    <span className="text-[#f3ecdf]">{picked.name || guildParam}</span>{" "}
+                    <span className={picked.owner ? BADGE_OWNER : BADGE_MANAGER}>{guildRoleLabel(picked)}</span>{" "}
+                    {picked.owner ? "— your server." : "— you manage this server. Only its owner can enlist it; the enlist step checks ownership with Discord."}
+                  </>
+                ) : (
+                  <>
+                    Server <span className="text-[#f3ecdf]">{guildParam}</span> — not in your sign-in snapshot, so ownership will be checked
+                    with Discord at enlistment.
+                  </>
+                )}
+                {pickedEnlisted ? (
+                  <>
+                    {" "}
+                    Already enlisted — {billingLabel(pickedEnlisted)}. You can change categories and channels here, or{" "}
+                    <Link href={`/servers/join?step=4&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
+                      skip to the subscription step →
+                    </Link>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <div className={CARD}>
+              <h3 className="text-sm font-medium text-[#ecd0ab]">Authorize the Charsi bot</h3>
+              <p className="mt-1 text-sm text-[#b3a694]">
+                The bot reads only the sell/trade channels you opt in below, and answers price and listing questions. It joins through
+                Discord&apos;s own authorize screen — never an invite link — and only into this server.
+              </p>
+              <a
+                href={botInstallUrl(guildParam)}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 inline-flex rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]"
+              >
+                Authorize the bot in this server →
+              </a>
+              <p className="mt-2 text-xs text-[#b3a694]">
+                After authorizing, come back here and reload this step to see the channel list — the bot has to be in the server before
+                Charsi can list its channels.{" "}
+                <Link href={`/servers/join?step=3&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
+                  Reload this step
+                </Link>
+              </p>
+            </div>
+            <form method="post" action="/api/servers" className={`flex flex-col gap-4 ${CARD}`}>
+              <input type="hidden" name="guildId" value={guildParam} />
+              <p className="text-sm text-[#b3a694]">
+                Signing up as <span className="text-[#f3ecdf]">{user?.name}</span> — enlisting starts the free 30-day pilot.
+              </p>
+              <fieldset>
+                <legend className={LABEL}>Categories — pick what your server sells</legend>
+                <p className="mb-2 text-xs text-[#b3a694]">Leave them all blank and Charsi detects them from your channel names. What you pick here wins.</p>
+                <div className="flex flex-wrap gap-2">
+                  {SERVER_CATEGORIES.map((category) => (
+                    <label key={category.id} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 px-2.5 py-1 text-sm">
+                      <input type="checkbox" name="categories" value={category.id} className="accent-[#d4a574]" />
+                      {category.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className={LABEL}>Channels Charsi reads — opt in the sell/trade channels</legend>
+                {guildChannels.length === 0 ? (
+                  <p className="text-xs text-[#b3a694]">
+                    No channels listed yet — the bot has to be in the server first (authorize it above, then reload this step). You can
+                    also opt channels in later from the{" "}
+                    <Link href={`/servers/${guildParam}/settings`} className="text-[#ecd0ab] hover:underline">
+                      storefront settings
+                    </Link>
+                    . A server that never opts a channel in is never read.
+                  </p>
+                ) : (
+                  <>
+                    <p className="mb-2 text-xs text-[#b3a694]">Only checked channels are read. A channel with no opt-in is never read, however many posts it has.</p>
+                    <div className="flex flex-col gap-1.5">
+                      {guildChannels.map((channel) => (
+                        <label key={channel.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <input type="checkbox" name="channels" value={channel.id} defaultChecked={optedIn.has(channel.id)} className="accent-[#d4a574]" />
+                          #{channel.name}
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </fieldset>
+              <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                Enlist my server — start the free 30-day pilot
+              </button>
+            </form>
+          </section>
+        ) : step === 4 ? (
+          <section className="flex flex-col gap-4">
+            <div className={CARD}>
+              <h2 className="text-base font-medium">Step 4 — Free 30-day pilot + $19/month subscription</h2>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                {pickedName ? (
+                  <>
+                    <span className="text-[#f3ecdf]">{pickedName}</span> —{" "}
+                  </>
+                ) : null}
+                {pickedEnlisted ? billingLabel(pickedEnlisted) : "Not enlisted yet — go back to step 3 first."}
+                {pilotDays !== null && pilotDays > 0 ? ` Your pilot has ${pilotDays} ${pilotDays === 1 ? "day" : "days"} left.` : ""}
+              </p>
+            </div>
+            <div className={CARD}>
+              <h3 className="text-sm font-medium text-[#ecd0ab]">The full price math</h3>
+              <ul className="mt-2 flex flex-col gap-1 text-sm text-[#f3ecdf]">
+                <li>Free 30-day pilot — no charge while it runs.</li>
+                <li>Then ${monthlyDollars}/month, per server.</li>
+                <li>Plus {perSalePercent}% per sale through Charsi.</li>
+                <li>Plus Stripe&apos;s standard cut, ~2.9% + 30¢ per sale.</li>
+              </ul>
+              <p className="mt-3 text-sm text-[#b3a694]">{saleBreakdownLine(10000)}</p>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
+              </p>
+            </div>
+            {pickedEnlisted ? (
+              hasSubscription ? (
+                <div className={CARD}>
+                  <p className="text-sm text-[#f3ecdf]">Subscription set up — the $19/month subscription is in place (30-day trial, then ${monthlyDollars}/month).</p>
+                  <p className="mt-2 text-sm text-[#b3a694]">
+                    <Link href={`/servers/join?step=done&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
+                      Finish →
+                    </Link>
+                  </p>
+                </div>
+              ) : stripe === "test" ? (
+                <form method="post" action={`/api/servers/${guildParam}/subscription`} className={`flex flex-col gap-3 ${CARD}`}>
+                  <p className="text-sm text-[#b3a694]">
+                    Set up the subscription now so billing continues when the pilot ends. This runs in Stripe test mode — no real money
+                    moves, and nothing is charged during the 30-day trial.
+                  </p>
+                  <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                    Start the free pilot + set up the $19/month subscription (test mode)
+                  </button>
+                </form>
+              ) : (
+                <div className={CARD}>
+                  <p className="text-sm text-[#b3a694]">
+                    Subscription setup is unavailable in this environment right now (Stripe here: {stripe}). Your 30-day pilot still
+                    runs — set the subscription up from a Preview deploy, where Stripe runs in test mode.
+                  </p>
+                  <Link href={`/servers/${guildParam}`} className="mt-3 inline-block rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                    Continue to your storefront →
+                  </Link>
+                </div>
+              )
+            ) : (
+              <p className={CARD}>
+                <span className="text-sm text-[#b3a694]">Enlist the server first — </span>
+                <Link href={`/servers/join?step=3&guild=${guildParam}`} className="text-sm text-[#ecd0ab] hover:underline">
+                  back to step 3 →
+                </Link>
+              </p>
+            )}
+          </section>
+        ) : (
+          <section className="flex flex-col gap-4">
+            <div className={CARD}>
+              <h2 className="text-base font-medium">Your server is live</h2>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                {pickedName ? (
+                  <>
+                    <span className="text-[#f3ecdf]">{pickedName}</span> —{" "}
+                  </>
+                ) : null}
+                {pickedEnlisted ? billingLabel(pickedEnlisted) : ""} The storefront is live, the bot reads the channels you opted
+                in, and the subscription is set up in Stripe test mode.
+              </p>
+            </div>
+            <div className={`flex flex-wrap gap-2 ${CARD}`}>
+              <Link href={`/servers/${guildParam}`} className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                View your storefront
+              </Link>
+              <Link href={`/servers/${guildParam}/settings`} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                Storefront settings
+              </Link>
+              <Link href="/account" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                Your account — servers
+              </Link>
+            </div>
+          </section>
         )}
       </main>
     </div>

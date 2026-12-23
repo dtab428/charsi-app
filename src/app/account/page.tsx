@@ -5,10 +5,11 @@ import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { PayoutsSection } from "@/components/payouts-section";
 import { Button } from "@/components/ui/button";
+import { fetchGuildChannels } from "@/lib/discord-guild";
+import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
-import { billingLabel, getGuildConfig, listMonitoredChannels, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
 import { listSharedServers, removeSharedServer } from "@/lib/seller-loop";
 import { discordAccountAgeDays } from "@/lib/reputation";
@@ -235,6 +236,31 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
     }
     serverDetails.push({ guildId: server.guildId, name: server.name, config, channels });
   }
+  // Slice §35 (spec §35): the servers this user OWNS and enlisted —
+  // channel names for the "Your server" section come from the bot's
+  // guild read; when the bot cannot be reached the ids still show, so
+  // the section never hides what Charsi reads. Ownership is the
+  // owner_id Discord verified at enlistment. Empty before migration 019.
+  let ownedServers: Awaited<ReturnType<typeof listServersOwnedBy>> = [];
+  const ownedChannels = new Map<string, { id: string; name: string }[]>();
+  try {
+    ownedServers = await listServersOwnedBy(userId);
+    for (const server of ownedServers) {
+      const monitored = await listMonitoredChannels(server.guildId).catch(() => []);
+      const enabled = monitored.filter((channel) => channel.enabled);
+      if (enabled.length === 0) {
+        ownedChannels.set(server.guildId, []);
+        continue;
+      }
+      const names = new Map((await fetchGuildChannels(server.guildId)).map((channel) => [channel.id, channel.name]));
+      ownedChannels.set(
+        server.guildId,
+        enabled.map((channel) => ({ id: channel.channelId, name: names.get(channel.channelId) ?? channel.channelId })),
+      );
+    }
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -269,6 +295,9 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
             {serverDetails.map((server) => {
               const isOwner = server.config?.ownerId != null && server.config.ownerId === userId;
               const enabledChannels = server.channels.filter((channel) => channel.enabled);
+              // §35: for servers this user owns, show the bot-read channel
+              // names instead of bare ids; otherwise fall back to ids + kind.
+              const ownedNames = ownedChannels.get(server.guildId);
               return (
                 <li key={server.guildId} className="rounded-xl border border-white/10 p-3">
                   <p className="text-sm text-[#f3ecdf]">
@@ -277,9 +306,11 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
                   </p>
                   <p className="mt-1 text-sm text-[#b3a694]">{server.config ? billingLabel(server.config) : "Not enlisted yet — sign-up did not finish."}</p>
                   <p className="mt-1 text-sm text-[#b3a694]">
-                    {enabledChannels.length > 0
-                      ? `Charsi reads ${enabledChannels.length === 1 ? "this channel" : "these channels"}: ${enabledChannels.map((channel) => `#${channel.channelId} (${channel.kind})`).join(", ")}`
-                      : "Charsi is not reading any channels here yet."}
+                    {ownedNames && ownedNames.length > 0
+                      ? `Charsi is reading: ${ownedNames.map((channel) => `#${channel.name}`).join(", ")}`
+                      : enabledChannels.length > 0
+                        ? `Charsi reads ${enabledChannels.length === 1 ? "this channel" : "these channels"}: ${enabledChannels.map((channel) => `#${channel.channelId} (${channel.kind})`).join(", ")}`
+                        : "Charsi is not reading any channels here yet."}
                   </p>
                   <p className="mt-2 flex flex-wrap gap-3 text-sm">
                     <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
@@ -311,7 +342,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
             })}
           </ul>
         ) : (
-          <p className="text-sm text-[#b3a694]">
+          <p className="mt-3 text-sm text-[#b3a694]">
             You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
           </p>
         )}
@@ -329,12 +360,12 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
         {sellerBadge ? (
           <div className="flex flex-col gap-2">
             <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
-            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; members never pay for roles or the badge.</p>
+            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the Seller badge are never sold to individual users.</p>
           </div>
         ) : (
           <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
             <p className="text-sm text-[#b3a694]">
-              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — members never pay for roles or the badge — and it is a trust signal, not a guarantee.
+              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — roles and the Seller badge are never sold to individual users — and it is a trust signal, not a guarantee.
             </p>
             <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
             <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">

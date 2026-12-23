@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server";
 import { isDbNotSetupError } from "@/lib/db";
-import { BotNotInGuildError, enlistServer, NotServerOwnerError } from "@/lib/guild-config";
+import { BotNotInGuildError, enlistServer, NotServerOwnerError, updateGuildSettings } from "@/lib/guild-config";
 import { appOrigin, currentUser } from "@/lib/session";
 
 /**
- * POST /api/servers — enlist a server (slice 11, spec §26 A1). The owner
- * sign-up page posts here (form) and API clients post JSON. Verifies the
- * bot is in the guild and the caller owns it, then enlistServer upserts
- * the guild config and the storefront goes live. No payment is collected
- * here — billing status starts as the free 30-day pilot (slice 12).
+ * POST /api/servers — enlist a server (slice 11, spec §26 A1; step 3
+ * of the §35 join flow). The owner sign-up page posts here (form)
+ * and API clients post JSON. Verifies the bot is in the guild and
+ * the caller owns it, then enlistServer upserts the guild config
+ * and the storefront goes live. The free 30-day pilot starts here;
+ * the $19/month subscription is set up in step 4
+ * (POST /api/servers/[guildId]/subscription, test mode only).
+ *
+ * Step 3 also opts channels in: `channels` (JSON) or `channels`
+ * (form, repeatable) are added as monitored channels via the same
+ * channel add/remove as the settings page (§15.5 — the DB row is
+ * the opt-in; a channel with no row is never read). A form post
+ * lands on step 4 of the join flow; a JSON post returns the
+ * storefront URL plus the step-4 URL.
  */
 export async function POST(request: Request) {
   const origin = appOrigin(request);
@@ -24,16 +33,19 @@ export async function POST(request: Request) {
 
   let guildId = "";
   let categories: string[] = [];
+  let channels: string[] = [];
   const contentType = request.headers.get("content-type") ?? "";
   try {
     if (contentType.includes("application/json")) {
-      const body = (await request.json()) as { guildId?: unknown; categories?: unknown };
+      const body = (await request.json()) as { guildId?: unknown; categories?: unknown; channels?: unknown };
       guildId = typeof body.guildId === "string" ? body.guildId : "";
       categories = Array.isArray(body.categories) ? body.categories.filter((entry): entry is string => typeof entry === "string") : [];
+      channels = Array.isArray(body.channels) ? body.channels.filter((entry): entry is string => typeof entry === "string") : [];
     } else {
       const form = await request.formData();
       guildId = String(form.get("guildId") ?? "");
       categories = form.getAll("categories").map(String);
+      channels = form.getAll("channels").map(String);
     }
   } catch {
     return fail(400, "Could not read the sign-up form.");
@@ -41,10 +53,22 @@ export async function POST(request: Request) {
 
   try {
     const { config, created } = await enlistServer({ guildId, ownerId: user.id, categories });
-    if (wantsJson) {
-      return NextResponse.json({ ok: true, created, guildId: config.guildId, storefrontUrl: `/servers/${config.guildId}` });
+    if (channels.length > 0) {
+      // Best-effort: the enlistment stands even if a channel opt-in
+      // fails — the owner can add channels later from settings.
+      try {
+        await updateGuildSettings({ guildId: config.guildId, userId: user.id, memberRoles: null, addChannels: channels });
+      } catch {
+        // Enlisted; channels can be added from the settings page.
+      }
     }
-    return NextResponse.redirect(`${origin}/servers/${config.guildId}`, 303);
+    if (wantsJson) {
+      return NextResponse.json({ ok: true, created, guildId: config.guildId, storefrontUrl: `/servers/${config.guildId}`, nextStepUrl: `/servers/join?step=4&guild=${config.guildId}` });
+    }
+    const url = new URL("/servers/join", origin);
+    url.searchParams.set("step", "4");
+    url.searchParams.set("guild", config.guildId);
+    return NextResponse.redirect(url, 303);
   } catch (error) {
     if (error instanceof BotNotInGuildError || error instanceof NotServerOwnerError) return fail(403, error.message);
     if (error instanceof Error && error.message.includes("server id")) return fail(400, error.message);

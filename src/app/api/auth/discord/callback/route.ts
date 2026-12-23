@@ -54,7 +54,13 @@ export async function GET(request: Request) {
     // they share with Charsi (§26 B4), from the `guilds` scope.
     // Best-effort: a failed guild fetch or DB write never fails the
     // sign-in itself.
+    //
+    // Slice §35: the raw guild list is also snapshotted (name, icon,
+    // owner, permissions) so the /servers/join picker can list the
+    // servers the user owns or manages — the access token is never
+    // stored, so sign-in is the only moment the list is visible.
     let guildIds: string[] = [];
+    let guildSnapshot: unknown = [];
     try {
       const guilds = await fetch("https://discord.com/api/users/@me/guilds", {
         headers: { authorization: `Bearer ${access_token}` },
@@ -62,7 +68,10 @@ export async function GET(request: Request) {
       });
       if (guilds.ok) {
         const list = (await guilds.json()) as DiscordGuild[];
-        if (Array.isArray(list)) guildIds = list.map((guild) => (typeof guild.id === "string" ? guild.id : "")).filter(Boolean);
+        if (Array.isArray(list)) {
+          guildSnapshot = list;
+          guildIds = list.map((guild) => (typeof guild.id === "string" ? guild.id : "")).filter(Boolean);
+        }
       }
     } catch {
       // No server list this sign-in; the identity record still lands.
@@ -73,7 +82,7 @@ export async function GET(request: Request) {
       avatar: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64` : null,
       provider: "discord" as const,
     };
-    await recordSignIn(sessionUser, guildIds);
+    await recordSignIn(sessionUser, guildIds, guildSnapshot);
     const cookie = sessionCookie(sessionUser);
     if (!cookie) return fail("unconfigured");
     // Slice 17: land directly on the pending transaction when the
