@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS user_guilds (
 CREATE TABLE IF NOT EXISTS seller_pings (
   kind TEXT NOT NULL CHECK (kind IN ('offer', 'purchase')),
   ref_id TEXT NOT NULL,
-  listing_id TEXT NOT NULL,
+  listing_id UUID NOT NULL,
   seller_id TEXT NOT NULL,
   buyer_id TEXT NOT NULL,
   sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
