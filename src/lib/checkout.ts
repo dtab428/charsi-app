@@ -1,0 +1,371 @@
+import { getConnectAccount, getOrCreateStripeCustomer, refreshConnectAccount, type ConnectAccountRow } from "./connect";
+import { applyCouponToPrice, getCouponForSeller, normalizeCouponCode, releaseCouponUse, reserveCouponUse } from "./coupons";
+import { checkDropClaimForCheckout, dropCheckoutWithoutClaimError, getDropClaim, getDropInfo, type DropClaim } from "./drops";
+import { computeFee } from "./fees";
+import { getListing } from "./marketplace-store";
+import { createOrder, extendAuctionPaymentWindow, recordOrderAttribution, releaseReservation, reserveListing } from "./order-store";
+import { fulfillmentForProductType } from "./product-types";
+import { listingDisplayTitle } from "./public-listing";
+import { normalizeReferrerId, referrerFromCookieHeader } from "./referrals";
+import { buildSellerSignupLink, isRegisteredSeller, isUnclaimedDiscordDraft, notifySellerOfInterest, pendingTransactionPath } from "./seller-loop";
+import { getStripe, stripeStatus } from "./stripe";
+import type { PublicListing } from "./marketplace";
+
+/**
+ * The ONE checkout funnel (slice 16, spec §16.3). The web listing page
+ * (POST /api/checkout), the Buy button embed (which links the buyer
+ * here), and the public REST API (POST /api/v1/checkouts) all run this
+ * function — there is no second checkout to drift.
+ *
+ * A Stripe Checkout Session on the seller's Connect account
+ * (destination charge, fee as application_fee_amount), a one-hour
+ * soft reservation, and an unpaid order the Stripe webhook flips to
+ * paid. Fixed-price: price × quantity. Auctions: the winner paying
+ * for a reserved auction only. The seller must have a ready Connect
+ * account or the buyer gets a plain 409. Test mode only — the Stripe
+ * mode guard in src/lib/stripe refuses a mismatched key before any
+ * session is created.
+ *
+ * Merge note (slice 16 onto main 3f5dc06): the funnel re-applies, in
+ * this one place, what the web route carried before the refactor —
+ * the drop-claim path (slice 13: one unit per claim, session expiry,
+ * no reservation for drops), product-type naming (slice 14), coupons
+ * + referrals (slice 15), and the seller loop (slice 17: an
+ * unregistered seller's blocked attempt pings them on Discord). The
+ * order of operations is the old route's order, verbatim.
+ *
+ * Dependencies are injected so tests can run the whole funnel against
+ * fakes — no test ever hits Stripe, Discord, or the database live.
+ */
+
+export type CheckoutInput = {
+  listingId: string;
+  buyerId: string;
+  /** Display name for the order; null when the caller does not know it. */
+  buyerName: string | null;
+  /** Site origin for the success/cancel URLs, e.g. https://charsi-app.vercel.app. */
+  origin: string;
+  /** Optional caller-provided return URLs (API only) — https, validated by the route. */
+  successUrl?: string;
+  cancelUrl?: string;
+  /** A live-drop claim id (slice 13). A drop listing without one is rejected outright. */
+  dropClaimId?: string;
+  /** A coupon code for the listing seller (slice 15, fixed-price only). */
+  couponCode?: string | null;
+  /** A referral code, usually from ?ref= on a shared listing link (slice 15). */
+  referralCode?: string | null;
+  /** Raw Cookie header, for the /r/<sellerId> referral cookie (slice 15). */
+  cookieHeader?: string | null;
+};
+
+export type CheckoutSession = { id: string; url: string | null };
+
+export type CheckoutDeps = {
+  getListingFn?: typeof getListing;
+  getConnectAccountFn?: (sellerId: string) => Promise<ConnectAccountRow | null>;
+  refreshConnectAccountFn?: (sellerId: string) => Promise<ConnectAccountRow | null>;
+  getOrCreateStripeCustomerFn?: (userId: string) => Promise<string | null>;
+  createStripeSessionFn?: (params: Parameters<ReturnType<typeof getStripe>["checkout"]["sessions"]["create"]>[0]) => Promise<CheckoutSession>;
+  reserveListingFn?: typeof reserveListing;
+  extendAuctionPaymentWindowFn?: typeof extendAuctionPaymentWindow;
+  releaseReservationFn?: typeof releaseReservation;
+  createOrderFn?: typeof createOrder;
+  computeFeeFn?: typeof computeFee;
+  stripeStatusFn?: typeof stripeStatus;
+  getDropClaimFn?: typeof getDropClaim;
+  getDropInfoFn?: typeof getDropInfo;
+  getCouponForSellerFn?: typeof getCouponForSeller;
+  reserveCouponUseFn?: typeof reserveCouponUse;
+  releaseCouponUseFn?: typeof releaseCouponUse;
+  recordOrderAttributionFn?: typeof recordOrderAttribution;
+  isRegisteredSellerFn?: typeof isRegisteredSeller;
+  notifySellerOfInterestFn?: typeof notifySellerOfInterest;
+};
+
+export type CheckoutResult =
+  | { ok: true; url: string; orderId: string; testMode: boolean; amountCents: number; discountCents?: number; couponCode?: string | null }
+  | { ok: false; status: number; error: string; unconfigured?: boolean; sellerNotified?: boolean };
+
+const defaultDeps: Required<CheckoutDeps> = {
+  getListingFn: getListing,
+  getConnectAccountFn: getConnectAccount,
+  refreshConnectAccountFn: refreshConnectAccount,
+  getOrCreateStripeCustomerFn: getOrCreateStripeCustomer,
+  createStripeSessionFn: (params) => getStripe().checkout.sessions.create(params),
+  reserveListingFn: reserveListing,
+  extendAuctionPaymentWindowFn: extendAuctionPaymentWindow,
+  releaseReservationFn: releaseReservation,
+  createOrderFn: createOrder,
+  computeFeeFn: computeFee,
+  stripeStatusFn: stripeStatus,
+  getDropClaimFn: getDropClaim,
+  getDropInfoFn: getDropInfo,
+  getCouponForSellerFn: getCouponForSeller,
+  reserveCouponUseFn: reserveCouponUse,
+  releaseCouponUseFn: releaseCouponUse,
+  recordOrderAttributionFn: recordOrderAttribution,
+  isRegisteredSellerFn: isRegisteredSeller,
+  notifySellerOfInterestFn: notifySellerOfInterest,
+};
+
+/** Pure: the amount a checkout charges — winning bid for an auction, price × quantity for fixed. */
+export function checkoutAmountCents(listing: PublicListing): number {
+  return listing.listingType === "auction" ? (listing.currentBidCents ?? 0) : listing.priceCents * listing.quantity;
+}
+
+export async function createCheckoutSession(input: CheckoutInput, depsInput: CheckoutDeps = {}): Promise<CheckoutResult> {
+  const deps = { ...defaultDeps, ...depsInput };
+  if (!input.listingId) return { ok: false, status: 400, error: "Pick a listing first." };
+  const status = deps.stripeStatusFn();
+  if (status === "unconfigured" || status === "mismatched") {
+    return {
+      ok: false,
+      status: 503,
+      error: "Checkout isn’t set up. Set STRIPE_SECRET_KEY in Vercel (a test key outside Production, a live key in Production).",
+      unconfigured: true,
+    };
+  }
+  const testMode = status === "test";
+  const listing = await deps.getListingFn(input.listingId);
+  if (!listing) return { ok: false, status: 404, error: "No listing like that." };
+  if (listing.sellerId === input.buyerId) return { ok: false, status: 400, error: "That’s your own listing." };
+  // Slice 17: whether the seller ever signed in decides whether a
+  // blocked purchase attempt pings them (the loop) or just fails
+  // (the existing message). Null — table missing, lookup failed —
+  // reads as "cannot tell", so no DM ever fires on a guess.
+  const sellerUnregistered = (await deps.isRegisteredSellerFn(listing.sellerId)) === false;
+  // Slice 17: the purchase half of the loop. The DM goes only to
+  // this listing's own seller, once per listing per buyer, with a
+  // sign-up link landing on the listing. Best-effort — a failed DM
+  // never fails the checkout answer.
+  const pingPurchaseAttempt = async () => {
+    const result = await deps.notifySellerOfInterestFn({
+      listingId: listing.id,
+      sellerId: listing.sellerId,
+      cardLabel: `${listing.card?.name ?? listing.cardId} · ${listing.printLabel}`,
+      priceCents: listing.priceCents,
+      kind: "purchase",
+      refId: `${listing.id}:${input.buyerId}`,
+      buyerId: input.buyerId,
+      buyerName: input.buyerName ?? "A buyer",
+      listingUrl: `${input.origin}/listings/${listing.id}`,
+      signupUrl: buildSellerSignupLink(input.origin, pendingTransactionPath(listing.id, { kind: "purchase" })),
+    });
+    return result.sent;
+  };
+  // Live drops (slice 13): the claim id, if any. Validation runs
+  // inside the amount block below — after the seller-loop block
+  // above, so each side keeps its own hunk — and still before any
+  // Connect or reservation work below.
+  const dropClaimId = typeof input.dropClaimId === "string" ? input.dropClaimId : "";
+  const isAuction = listing.listingType === "auction";
+  let amountCents: number;
+  let dropClaim: DropClaim | null = null;
+  let dropSessionExpiresAt: number | null = null;
+  if (dropClaimId) {
+    // A drop claim is exactly one unit at the listing price, and
+    // the session expires when the claim does (checkDropClaimForCheckout,
+    // drops.ts — the tested money path).
+    const claim = await deps.getDropClaimFn(dropClaimId);
+    const dropInfo = await deps.getDropInfoFn(listing.id);
+    const checkedDrop = checkDropClaimForCheckout({
+      claim,
+      listingId: listing.id,
+      buyerId: input.buyerId,
+      priceCents: listing.priceCents,
+      dropInfo,
+      listingStatus: listing.status,
+    });
+    if (!checkedDrop.ok) {
+      return { ok: false, status: 409, error: checkedDrop.error };
+    }
+    dropClaim = checkedDrop.claim;
+    amountCents = checkedDrop.amountCents;
+    dropSessionExpiresAt = checkedDrop.sessionExpiresAt;
+  } else if (isAuction) {
+    // Auctions are won by bidding, never bought outright — the only
+    // checkout is the winner paying for a reserved auction.
+    if (listing.status !== "reserved" || listing.currentBidderId !== input.buyerId || listing.currentBidCents === null) {
+      return { ok: false, status: 409, error: "That auction isn’t waiting on your payment." };
+    }
+    amountCents = listing.currentBidCents;
+  } else {
+    // A drop listing without a claim id is never bought outright —
+    // the normal path would sell every copy at once.
+    const dropInfo = await deps.getDropInfoFn(listing.id);
+    const dropError = dropCheckoutWithoutClaimError(dropInfo);
+    if (dropError) {
+      return { ok: false, status: 409, error: dropError };
+    }
+    if (listing.status !== "active" && listing.status !== "reserved") {
+      // Slice 17: a purchase attempt on an unclaimed Discord draft
+      // is buyer interest too — the draft stays a draft, no order
+      // is created, and the seller gets the DM instead of the buyer
+      // getting a dead end.
+      if (listing.status === "draft" && isUnclaimedDiscordDraft(listing) && sellerUnregistered) {
+        const sellerNotified = await pingPurchaseAttempt();
+        return {
+          ok: false,
+          status: 409,
+          error: sellerNotified
+            ? "The seller hasn’t joined Charsi yet — we’ve DM’d them on Discord to claim this listing and set up payouts, so check back soon."
+            : "That listing isn’t for sale right now.",
+          sellerNotified,
+        };
+      }
+      return { ok: false, status: 409, error: "That listing isn’t for sale right now." };
+    }
+    // A fixed listing can hold several copies of one card — buying it
+    // buys them all, so the amount is price × quantity.
+    amountCents = listing.priceCents * listing.quantity;
+  }
+  // The seller must be payable (soft gate): without a ready Connect
+  // account there is nowhere for the destination charge to go.
+  let connect = await deps.getConnectAccountFn(listing.sellerId);
+  if (!connect || connect.onboardingStatus !== "ready") {
+    connect = await deps.refreshConnectAccountFn(listing.sellerId);
+  }
+  if (!connect || connect.onboardingStatus !== "ready") {
+    // Slice 17: an unregistered seller has no Connect account by
+    // definition — the blocked attempt is the loop's trigger, not
+    // just a dead end. A registered seller keeps the existing
+    // message; no DM, they already have an account page.
+    if (sellerUnregistered) {
+      const sellerNotified = await pingPurchaseAttempt();
+      return {
+        ok: false,
+        status: 409,
+        error: sellerNotified
+          ? "The seller hasn’t joined Charsi yet — we’ve DM’d them on Discord to claim this listing and set up payouts, so check back soon."
+          : "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon.",
+        sellerNotified,
+      };
+    }
+    return { ok: false, status: 409, error: "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon." };
+  }
+  // Slice 15 — coupons: only the listing seller's coupons, only on
+  // fixed-price listings (an auction's amount is the winning bid, not
+  // a price a coupon can cut). The use is reserved here, atomically,
+  // before the listing is reserved, so a bad coupon never locks the
+  // listing — and so the last use cannot be spent twice. The order
+  // records the code + discount below; that record is the §25
+  // `coupon.used` event's single creation point (see coupons.ts).
+  let discountCents = 0;
+  let appliedCouponCode: string | null = null;
+  let appliedCouponId: string | null = null;
+  let couponReserved = false;
+  if (input.couponCode) {
+    if (isAuction) return { ok: false, status: 400, error: "Coupons apply to fixed-price listings, not auctions." };
+    const coupon = await deps.getCouponForSellerFn(listing.sellerId, input.couponCode);
+    if (!coupon) return { ok: false, status: 400, error: "That coupon code doesn’t match this seller." };
+    const applied = applyCouponToPrice(coupon, amountCents);
+    if ("error" in applied) return { ok: false, status: 400, error: applied.error };
+    if (!(await deps.reserveCouponUseFn(coupon.id))) return { ok: false, status: 400, error: "That coupon has been used up." };
+    couponReserved = true;
+    appliedCouponId = coupon.id;
+    appliedCouponCode = normalizeCouponCode(coupon.code);
+    discountCents = applied.discountCents;
+    amountCents = applied.finalCents;
+  }
+  // Slice 15 — referrals: the referrer is whoever shared the link
+  // (usually the seller themself). A buyer referring themself is not
+  // attribution. Recorded on the order below, shown on the dashboard.
+  const referrerId = normalizeReferrerId(input.referralCode ?? referrerFromCookieHeader(input.cookieHeader ?? null), input.buyerId);
+  const fee = deps.computeFeeFn({ finalCents: amountCents, buyerId: input.buyerId, sellerId: listing.sellerId });
+  // A drop claim IS the hold — the listing is never reserved for a
+  // drop checkout, or one buyer would lock the whole drop for
+  // everyone else. Auctions extend their window; fixed listings
+  // reserve as before.
+  const reserved = dropClaim
+    ? true
+    : isAuction
+      ? await deps.extendAuctionPaymentWindowFn(listing.id, input.buyerId)
+      : await deps.reserveListingFn(listing.id, input.buyerId);
+  if (!reserved) {
+    // Someone else is paying — give the coupon use back too (slice 15).
+    if (couponReserved && appliedCouponId) await deps.releaseCouponUseFn(appliedCouponId).catch(() => undefined);
+    return { ok: false, status: 409, error: "Someone else is paying for that listing right now." };
+  }
+  // Slice 14: a non-card listing is named by its title, and the
+  // checkout line says plainly how it reaches the buyer — a download
+  // or a key is delivered after payment, a service is coordinated,
+  // a physical item ships like a card. Cards keep the grade/condition
+  // line they already had.
+  const name = listingDisplayTitle(listing);
+  const description =
+    listing.productType === "card"
+      ? `${listing.kind === "graded" ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw")} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`
+      : `${fulfillmentForProductType(listing.productType).buyerLine} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`;
+  let session: CheckoutSession;
+  try {
+    const customerId = await deps.getOrCreateStripeCustomerFn(input.buyerId);
+    session = await deps.createStripeSessionFn({
+      mode: "payment",
+      ...(customerId ? { customer: customerId } : {}),
+      // A drop Checkout Session expires when the claim does, so a
+      // payment can never land after the hold lapsed.
+      ...(dropSessionExpiresAt !== null ? { expires_at: dropSessionExpiresAt } : {}),
+      line_items: [
+        {
+          price_data: {
+            currency: listing.currency.toLowerCase(),
+            product_data: {
+              name,
+              description,
+            },
+            unit_amount: amountCents,
+          },
+          // Auctions are quantity 1 by construction; a fixed listing
+          // sells all its copies at once; a drop claim is one unit.
+          quantity: dropClaim || isAuction ? 1 : listing.quantity,
+        },
+      ],
+      payment_intent_data: {
+        application_fee_amount: fee.feeCents,
+        transfer_data: { destination: connect.stripeAccountId },
+      },
+      metadata: { listingId: listing.id, buyerId: input.buyerId, sellerId: listing.sellerId, auction: isAuction ? "true" : "false", feeCents: String(fee.feeCents), ...(dropClaim ? { dropClaimId: dropClaim.id } : {}) },
+      success_url: input.successUrl ?? `${input.origin}/listings/${listing.id}?checkout=success`,
+      cancel_url: input.cancelUrl ?? `${input.origin}/listings/${listing.id}?checkout=cancelled`,
+    });
+    if (!session.url) throw new Error("Stripe returned a Checkout Session with no URL.");
+  } catch (error) {
+    // The session didn't start: release the reservation right away
+    // instead of leaving the listing locked for an hour. A drop
+    // claim is not a reservation — it stays live so the buyer can
+    // retry checkout within the hour. And give the coupon use back,
+    // since no checkout is in flight (slice 15).
+    if (!dropClaim) await deps.releaseReservationFn(listing.id, input.buyerId).catch(() => undefined);
+    if (couponReserved && appliedCouponId) await deps.releaseCouponUseFn(appliedCouponId).catch(() => undefined);
+    throw error;
+  }
+  const orderId = await deps.createOrderFn({
+    listingId: listing.id,
+    buyerId: input.buyerId,
+    buyerName: input.buyerName,
+    sellerId: listing.sellerId,
+    finalCents: amountCents,
+    feeCents: fee.feeCents,
+    sellerReceivesCents: fee.sellerReceivesCents,
+    stripeCheckoutSessionId: session.id,
+    dropClaimId: dropClaim?.id ?? null,
+  });
+  if (!orderId) {
+    if (!dropClaim) await deps.releaseReservationFn(listing.id, input.buyerId).catch(() => undefined);
+    if (couponReserved && appliedCouponId) await deps.releaseCouponUseFn(appliedCouponId).catch(() => undefined);
+    return {
+      ok: false,
+      status: 503,
+      error: "Payments aren’t set up yet. Apply db/migrations/009_payments.sql in the Neon SQL Editor, then redeploy.",
+      unconfigured: true,
+    };
+  }
+  // Slice 15: record the coupon + referral on the order (best-effort
+  // — a pre-023 database answers false and checkout still succeeds).
+  await deps.recordOrderAttributionFn(orderId, {
+    couponCode: appliedCouponCode ?? undefined,
+    discountCents: discountCents > 0 ? discountCents : undefined,
+    referrerId: referrerId ?? undefined,
+  }).catch(() => undefined);
+  return { ok: true, url: session.url, orderId, testMode, amountCents, ...(discountCents > 0 ? { discountCents, couponCode: appliedCouponCode } : {}) };
+}

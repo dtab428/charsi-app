@@ -29,6 +29,7 @@ import { recordCharsiSale } from "./sale-sync";
 import { payDropClaim, releaseDropClaim } from "./drops";
 import { announceSale, saleCardLabel } from "./sales-announcements";
 import { deliverProductPurchase } from "./product-delivery";
+import { emitCharsiWebhook, type CharsiWebhookEventType } from "./charsi-webhooks";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -48,7 +49,17 @@ import type { OrderStatus } from "./orders";
  * charge.refunded, charge.dispute.created, charge.dispute.closed,
  * account.updated, payout.paid, payout.failed, plus the subscription
  * events below (slice 12, test mode only — they only record billing
- * state; no subscription is ever created from this code).
+ * state; no subscription is ever created from this code), plus
+ * invoice.payment_succeeded (slice 16, for its outbound webhooks).
+ *
+ * Slice 16 (spec §16.3) — outbound webhooks: when an order flips
+ * unpaid → paid, Charsi emits `sale.completed` (dedupe key per order,
+ * so a redelivered Stripe event never emits twice). Stripe
+ * subscription events are recorded only — `customer.subscription.deleted`
+ * emits `subscription.cancelled` and `invoice.payment_succeeded` (with
+ * a subscription) emits `subscription.renewed` — and never create a
+ * subscription, charge, or payout; billing state is slice 12's state
+ * machine. Emission never throws into a payment path.
  */
 
 export const ALLOWED_WEBHOOK_EVENTS = [
@@ -65,6 +76,7 @@ export const ALLOWED_WEBHOOK_EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
+  "invoice.payment_succeeded",
 ] as const;
 
 export type AllowedWebhookEvent = (typeof ALLOWED_WEBHOOK_EVENTS)[number];
@@ -72,6 +84,50 @@ export type AllowedWebhookEvent = (typeof ALLOWED_WEBHOOK_EVENTS)[number];
 /** Pure: is this event type one Charsi subscribes to? */
 export function isAllowedStripeEvent(type: string): type is AllowedWebhookEvent {
   return (ALLOWED_WEBHOOK_EVENTS as readonly string[]).includes(type);
+}
+
+/**
+ * Pure: map a Stripe billing event onto the Charsi outbound webhook it
+ * records (slice 16, spec §16.3). A deleted subscription is a
+ * cancellation; a paid invoice carrying a subscription is a renewal.
+ * Anything else is not a billing event Charsi emits — null means
+ * ignore. Record-only: the returned data never creates a subscription,
+ * charge, or payout; slice 12 owns billing state.
+ */
+export function charsiSubscriptionEvent(event: Stripe.Event): {
+  type: CharsiWebhookEventType;
+  dedupeKey: string;
+  data: Record<string, unknown>;
+} | null {
+  if (event.type === "customer.subscription.deleted") {
+    const sub = event.data.object as Stripe.Subscription;
+    const guildId = typeof sub.metadata?.guild_id === "string" ? sub.metadata.guild_id : null;
+    return {
+      type: "subscription.cancelled",
+      dedupeKey: `subscription-cancelled:${sub.id}`,
+      data: { stripeSubscriptionId: sub.id, guildId, status: sub.status },
+    };
+  }
+  if (event.type === "invoice.payment_succeeded") {
+    // The subscription id rides on the invoice two ways across Stripe
+    // API versions — the legacy `subscription` field, or the newer
+    // `subscription_details.subscription`. Read both; an invoice with
+    // neither is a one-off payment, not a renewal.
+    const invoice = event.data.object as Stripe.Invoice & {
+      subscription?: string | Stripe.Subscription | null;
+      subscription_details?: { subscription?: string | Stripe.Subscription | null } | null;
+    };
+    const rawSub = invoice.subscription ?? invoice.subscription_details?.subscription ?? null;
+    const subId = typeof rawSub === "string" ? rawSub : (rawSub?.id ?? null);
+    if (!subId) return null;
+    const guildId = typeof invoice.metadata?.guild_id === "string" ? invoice.metadata.guild_id : null;
+    return {
+      type: "subscription.renewed",
+      dedupeKey: `subscription-renewed:${invoice.id}`,
+      data: { stripeSubscriptionId: subId, guildId, amountCents: invoice.amount_paid ?? 0 },
+    };
+  }
+  return null;
 }
 
 /**
@@ -279,6 +335,18 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
       // on the first confirmed payment, never on a redelivery. A drop
       // sale announces too: it is a confirmed sale, for one unit.
       await announceConfirmedSale({ sellerId, listingId, amountCents, origin });
+      // Slice 16: the sale is confirmed — emit sale.completed once.
+      // The dedupe key is the order id, so a redelivered webhook (or
+      // an API confirm re-run) never emits the same sale twice.
+      // §25 seam: this is the single funnel for `sale.completed`.
+      await emitCharsiWebhook("sale.completed", `sale:${order.id}`, {
+        orderId: order.id,
+        listingId,
+        sellerId,
+        buyerId,
+        amountCents,
+        feeCents: order.feeCents,
+      });
     }
   }
   // A drop listing is NOT marked sold here — it stays live until its
@@ -345,6 +413,17 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
       // dispatch passes it); the announcement link just needs the
       // listing path.
       await announceConfirmedSale({ sellerId: order.sellerId, listingId: order.listingId, amountCents: intent.amount, origin });
+      // Slice 16: same sale.completed funnel as checkout.completed —
+      // the dedupe key (order id) is what keeps the two paths from
+      // emitting the same sale twice.
+      await emitCharsiWebhook("sale.completed", `sale:${order.id}`, {
+        orderId: order.id,
+        listingId: order.listingId,
+        sellerId: order.sellerId,
+        buyerId: order.buyerId,
+        amountCents: intent.amount,
+        feeCents: order.feeCents,
+      });
     }
   }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
@@ -429,7 +508,7 @@ async function handleAccountUpdated(event: Stripe.Event): Promise<WebhookHandleR
  * setBillingStatus (server-billing.ts), the `server.billing_status_changed`
  * event for slice 22.
  */
-async function handleSubscriptionEvent(event: Stripe.Event): Promise<WebhookHandleResult> {
+async function recordSubscriptionBilling(event: Stripe.Event): Promise<WebhookHandleResult> {
   const subscription = event.data.object as Stripe.Subscription;
   const guildId = typeof subscription.metadata?.guild_id === "string" ? subscription.metadata.guild_id : "";
   if (!guildId) return { handled: false, reason: "missing-guild" };
@@ -463,6 +542,23 @@ async function handlePayout(event: Stripe.Event, origin: string): Promise<Webhoo
   return { handled: true };
 }
 
+/**
+ * Slice 12 (record) + slice 16 (emit) compose: a Stripe subscription
+ * event records billing state AND emits its outbound webhook; an
+ * invoice event only emits (there is no subscription object to record
+ * state from). Neither creates a subscription, charge, or payout.
+ */
+async function handleSubscriptionEvent(event: Stripe.Event): Promise<WebhookHandleResult> {
+  let recorded: WebhookHandleResult | null = null;
+  if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
+    recorded = await recordSubscriptionBilling(event);
+  }
+  const mapped = charsiSubscriptionEvent(event);
+  if (mapped) await emitCharsiWebhook(mapped.type, mapped.dedupeKey, mapped.data);
+  if (recorded) return recorded;
+  return mapped ? { handled: true } : { handled: false, reason: "not-a-billing-event" };
+}
+
 /** Dispatch one verified Stripe event. Never throws for a missing 009 — those handlers report skipped. */
 export async function handleStripeEvent(event: Stripe.Event, origin: string = defaultSiteOrigin()): Promise<WebhookHandleResult> {
   switch (event.type) {
@@ -488,6 +584,7 @@ export async function handleStripeEvent(event: Stripe.Event, origin: string = de
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
+    case "invoice.payment_succeeded":
       return handleSubscriptionEvent(event);
     default:
       return { handled: false, reason: "not-subscribed" };
