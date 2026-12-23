@@ -159,6 +159,31 @@ test("stat strip shows — with the raw number cited inline when no graded quote
   assert.ok(html.includes("$3,200–$4,000"), "live range still shows");
 });
 
+test("stat strip market note wraps inside its column instead of pinning the strip to 320px", () => {
+  // The no-graded-quote note at max-w-xs (320px) with shrink-0 pinned
+  // the strip to 320px — wider than the desk panel's ~224px column at
+  // 390px, so the whole page went 474px wide and clipped on both edges.
+  // Below sm the note's block takes the full row and the note wraps
+  // inside it; sm+ keeps the old capped width.
+  const noGraded: FeedSummary = {
+    label: "PSA 8",
+    liveRange: "$3,200–$4,000",
+    liveCount: 2,
+    market: null,
+    marketNote: "No PSA 8 price in free feeds — raw card $1,900, stale since May 18, 2026",
+    marketSource: null,
+    marketWhen: null,
+    soldAvg7: null,
+    soldAvg7Note: null,
+  };
+  const html = renderToStaticMarkup(<MarketStrip summary={noGraded} />);
+  assert.ok(html.includes("No PSA 8 price in free feeds"), "the honesty copy is unchanged");
+  assert.ok(html.includes("stale since May 18, 2026"), "the raw number still carries its date");
+  assert.ok(html.includes("w-full min-w-0 sm:w-auto"), "the note block takes the full row below sm");
+  assert.ok(html.includes("max-w-full"), "the note wraps inside its column below sm");
+  assert.ok(html.includes("sm:max-w-xs"), "the note keeps its capped width at sm+");
+});
+
 test("stat strip omits Market gracefully when the feeds have none", () => {
   // Market is intermittently absent — the strip must handle it by
   // omitting the hero, never inventing a number.
@@ -206,10 +231,12 @@ test("no stat strip when the feed has no numbers at all", () => {
   assert.ok(!html.includes("Market summary"), "no strip with no numbers");
 });
 
-test("an empty auctions lane collapses to a single quiet line", () => {
+test("an empty auctions lane collapses to a quiet row, not a listing card", () => {
   // "Auctions · PSA 8 / No live listings right now. Open eBay to check."
   // is a placeholder for absent listings, not a listing — it must not
-  // render as a full-height card with a badge and a price.
+  // render as a full-height card with a badge and a price. Below sm the
+  // message drops to its own line in full instead of truncating to
+  // "No li…" in the desk panel's narrow column; at sm+ it is one line.
   const row = {
     id: "auction-link",
     source: "ebay" as const,
@@ -228,12 +255,17 @@ test("an empty auctions lane collapses to a single quiet line", () => {
   assert.ok(html.includes("No live listings right now"), "the message still reads");
   assert.ok(html.includes("Open eBay"), "the eBay link is still there");
   assert.ok(!html.includes("bg-[#c9503f]/25"), "no source badge on a quiet row");
+  assert.ok(html.includes("basis-full"), "the message gets its own line below sm");
+  assert.ok(html.includes("sm:truncate"), "the message still truncates to one line at sm+");
 });
 
-test("a listing title clamps to two lines", () => {
+test("a listing title gets a third line on narrow screens, two lines at sm+", () => {
   // Round 1 used hand-rolled -webkit-box properties alongside `block`,
   // which left the clamp unapplied — Dan's screenshot showed 3-line
   // titles. The built-in line-clamp utility owns the display value.
+  // Two lines still chops long titles in the desk panel's ~190px row
+  // at 390px ("2007 POKEMON / ESPEON GOLD STAR…"), so narrow screens
+  // get a third line and sm+ keeps two.
   const row = {
     id: "bin-1",
     source: "ebay" as const,
@@ -248,7 +280,10 @@ test("a listing title clamps to two lines", () => {
     order: 0,
   };
   const html = renderToStaticMarkup(<RowView row={row} />);
-  assert.ok(html.includes("line-clamp-2"), "title uses the two-line clamp");
+  assert.ok(html.includes("line-clamp-3"), "title gets a third line below sm");
+  assert.ok(html.includes("sm:line-clamp-2"), "title keeps two lines at sm+");
+  assert.ok(html.includes("basis-full"), "the badge drops above the title below sm, so the title gets the full row");
+  assert.ok(html.includes("sm:flex-1"), "the badge sits beside the title again at sm+");
   assert.ok(html.includes("Pokémon Umbreon/Noval ex 112/115"), "title text is still in the DOM");
 });
 
