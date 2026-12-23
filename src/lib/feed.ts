@@ -54,15 +54,35 @@ export type FeedSummary = {
   liveRange: string | null;
   /** Number of priced live listings. Null with none. */
   liveCount: number | null;
-  /** Market price, e.g. "$690". Null when the feeds have none. */
+  /** Market price, e.g. "$690". Null when the feeds have none — and, in
+      a graded view, null when no graded quote exists even if a raw
+      market price does: a raw number must never sit under a grade chip.
+      See marketNote. */
   market: string | null;
+  /** The honest hero when the graded view has no graded quote: "No PSA 8
+      price in free feeds — raw card $1,900, stale since May 18, 2026".
+      The UI renders "—" for Market with this text inline. Null when the
+      hero shows a real market price, or there is no raw number to cite. */
+  marketNote: string | null;
+  /** Source of the market price, e.g. "Scrydex" / "TCGplayer". Null with no market price. */
+  marketSource: string | null;
+  /** Freshness of the market price, e.g. "Refreshed Jun 2, 2026" or
+      "Stale since May 18, 2026". Null with no market price or no date. */
+  marketWhen: string | null;
   /** 7-day sold average, e.g. "$196.25". Null when none. */
   soldAvg7: string | null;
+  /** Source + scope + freshness of the 7-day sold average, e.g.
+      "Cardmarket · raw · As of Jul 12, 2026". Null with no average. */
+  soldAvg7Note: string | null;
 };
 
 export type Feed = {
   ended: FeedRow[];
   live: FeedRow[];
+  /** Market-price / reference rows — never sales. "Ended recently" is
+      for sales only; a market price, a lowest listing, or a link out to
+      sold listings belongs here, not there. */
+  reference: FeedRow[];
   more: FeedRow[];
   notice: string | null;
   empty: string | null;
@@ -84,6 +104,25 @@ function stamp(value: string | null | undefined): number {
   if (!value) return 0;
   const time = Date.parse(value.replace(/\//g, "-"));
   return Number.isNaN(time) ? 0 : time;
+}
+
+// Upstream dates more than 30 days old are stale, never current: a
+// market price refreshed May 18 must not render as today's price.
+const STALE_MS = 30 * 24 * 60 * 60 * 1000;
+function freshnessLabel(value: string | null | undefined, freshPrefix = "Refreshed"): string | null {
+  const date = quoteDate(value);
+  if (!date) return null;
+  const time = stamp(value);
+  if (!time) return `${freshPrefix} ${date}`;
+  return Date.now() - time > STALE_MS ? `Stale since ${date}` : `${freshPrefix} ${date}`;
+}
+
+function sourceName(source: FeedSource): string {
+  if (source === "scrydex") return "Scrydex";
+  if (source === "tcgplayer") return "TCGplayer";
+  if (source === "cardmarket") return "Cardmarket";
+  if (source === "ebay") return "eBay";
+  return "Pinned";
 }
 
 function time(value: string | null): number {
@@ -134,9 +173,11 @@ function laneLinkRow(card: PublicCard, lane: ListingLane, kind: "auction" | "bin
   };
 }
 
-function marketSub(variant: { label: string; low: number | null; high: number | null; currency: string }, show: MoneyFormat): string {
+function marketSub(variant: { label: string; low: number | null; high: number | null; currency: string }, show: MoneyFormat, source: FeedSource): string {
   const range = variant.low != null && variant.high != null ? ` Listings ${show(variant.low, variant.currency)}–${show(variant.high, variant.currency)}.` : "";
-  return `${variant.label} · Near Mint sales market.${range}`;
+  // The market price is a raw, Near Mint sales number — say so plainly,
+  // with the source, every time it renders.
+  return `${variant.label} · raw, Near Mint, from ${sourceName(source)} sales.${range}`;
 }
 
 // The lowest listing, labelled as what it is: the printing, the condition
@@ -189,6 +230,7 @@ export function buildFeed(input: {
   const show = input.format ?? money;
   const ended: FeedRow[] = [];
   const live: FeedRow[] = [];
+  const reference: FeedRow[] = [];
   const more: FeedRow[] = [];
   let notice: string | null = null;
   const keep = (source: FeedSource) => allowed(filters.source, source);
@@ -196,7 +238,18 @@ export function buildFeed(input: {
   // Summary inputs, filled by whichever branch runs: the market price for
   // the active view and the 7-day Cardmarket sold average, if either exists.
   let summaryMarket: { amount: number; currency: string } | null = null;
+  let summaryMarketSource: string | null = null;
+  let summaryMarketWhen: string | null = null;
+  let summaryMarketNote: string | null = null;
   let summarySold7: number | null = null;
+  let summarySold7Note: string | null = null;
+  // The 7-day Cardmarket average is a raw number in every view — label
+  // it with source + scope + freshness, or do not show it.
+  function soldAvg7Note(sales: { avg7: number | null } | null): string | null {
+    if (!sales || sales.avg7 == null) return null;
+    const fresh = freshnessLabel(quote?.cardmarket?.updatedAt, "As of");
+    return ["Cardmarket", "raw", fresh].filter(Boolean).join(" · ");
+  }
 
   if (filters.condition === "raw" || filters.condition === "all") {
     const wear: WearFilter = filters.condition === "all" ? "any" : filters.wear === "any" || isWear(filters.wear) ? filters.wear : "any";
@@ -208,11 +261,19 @@ export function buildFeed(input: {
     const nearMintHref = affiliateUrl(tcgplayerProductUrl(httpsHref(variant?.productUrl ?? quote?.productUrl, tcgplayerSearchUrl(card)), variant?.key, "NM"));
     const cardmarketHref = httpsHref(quote?.cardmarket?.url, cardmarketSearchUrl(card));
     const sales = saleAverages(quote, variant);
-    if (variant?.market != null) summaryMarket = { amount: variant.market, currency: variant.currency };
-    if (sales?.avg7 != null) summarySold7 = sales.avg7;
+    if (variant?.market != null) {
+      summaryMarket = { amount: variant.market, currency: variant.currency };
+      summaryMarketSource = sourceName(marketSource);
+      summaryMarketWhen = freshnessLabel(quote?.updatedAt);
+    }
+    if (sales?.avg7 != null) {
+      summarySold7 = sales.avg7;
+      summarySold7Note = soldAvg7Note(sales);
+    }
 
     if (keep("ebay")) {
-      ended.push({
+      // A link out to sold listings, not a sale — reference, not "Ended".
+      reference.push({
         id: "ebay-sold",
         source: "ebay",
         label: "Recent eBay sales",
@@ -230,15 +291,15 @@ export function buildFeed(input: {
     }
 
     if (variant && keep(marketSource) && (openWear || wear === "NM")) {
-      const stamped = quoteDate(quote?.updatedAt);
+      const stamped = freshnessLabel(quote?.updatedAt);
       if (variant.market != null) {
-        ended.push({
+        reference.push({
           id: "market",
           source: marketSource,
-          label: "Market price",
-          sub: marketSub(variant, show),
+          label: `${sourceName(marketSource)} market price`,
+          sub: marketSub(variant, show, marketSource),
           value: show(variant.market, variant.currency),
-          when: stamped ? `Refreshed ${stamped}` : null,
+          when: stamped,
           href: marketHref,
           link: false,
           at: stamp(quote?.updatedAt),
@@ -249,9 +310,9 @@ export function buildFeed(input: {
             id: "range",
             source: marketSource,
             label: "Price range",
-            sub: `${variant.label} · Mid ${show(variant.mid, variant.currency)}`,
+            sub: `${variant.label} · raw, Near Mint · Mid ${show(variant.mid, variant.currency)}`,
             value: `${show(variant.low, variant.currency)} – ${show(variant.high, variant.currency)}`,
-            when: null,
+            when: stamped,
             href: marketHref,
             link: false,
             at: 0,
@@ -261,13 +322,13 @@ export function buildFeed(input: {
       } else if (variant.low != null) {
         // No market price, but TCGplayer has live listings: show the
         // lowest listing as a lowest listing — never as a market price.
-        ended.push({
+        reference.push({
           id: "lowest-listing",
           source: marketSource,
           label: "Lowest listing",
           sub: lowestSub(variant),
           value: show(variant.low, variant.currency),
-          when: null,
+          when: stamped,
           href: lowestHref(card, quote, variant),
           link: false,
           at: 0,
@@ -277,7 +338,7 @@ export function buildFeed(input: {
         // The printing is known but TCGplayer has no market price and no
         // live listing price for it: link to the product page instead of
         // a dead "Market price —" row.
-        ended.push({
+        reference.push({
           id: "market-missing",
           source: "tcgplayer",
           label: "TCGplayer",
@@ -295,7 +356,7 @@ export function buildFeed(input: {
       if (input.ask === undefined) {
         /* the page is still asking TCGplayer for this condition */
       } else if (input.ask == null) {
-        ended.push({
+        reference.push({
           id: "ask-missing",
           source: marketSource,
           label: `${label} ask`,
@@ -308,13 +369,13 @@ export function buildFeed(input: {
           order: 0,
         });
       } else {
-        ended.push({
+        reference.push({
           id: "ask",
           source: marketSource,
           label: `${label} ask`,
           sub: `${variant?.label ?? "This printing"} · lowest TCGplayer listing.`,
           value: show(input.ask, "USD"),
-          when: null,
+          when: "Live now",
           href: marketHref,
           link: false,
           at: 0,
@@ -326,9 +387,9 @@ export function buildFeed(input: {
           id: "nm-market",
           source: marketSource,
           label: "Near Mint market",
-          sub: `${variant.label} · Near Mint sales market, kept beside this condition.`,
+          sub: `${variant.label} · raw, Near Mint, from ${sourceName(marketSource)} sales, kept beside this condition.`,
           value: show(variant.market, variant.currency),
-          when: null,
+          when: freshnessLabel(quote?.updatedAt),
           href: nearMintHref,
           link: false,
           at: 0,
@@ -336,7 +397,7 @@ export function buildFeed(input: {
         });
       }
     } else if (!variant && keep("tcgplayer")) {
-      ended.push({
+      reference.push({
         id: "market-missing",
         source: "tcgplayer",
         label: "TCGplayer",
@@ -352,8 +413,7 @@ export function buildFeed(input: {
 
     if (keep("cardmarket")) {
       if (sales) {
-        const stamped = quoteDate(quote?.cardmarket?.updatedAt);
-        const when = stamped ? `As of ${stamped}` : null;
+        const when = freshnessLabel(quote?.cardmarket?.updatedAt, "As of");
         const at = stamp(quote?.cardmarket?.updatedAt);
         const periods: [number | null, string][] = [
           [sales.avg1, "Yesterday"],
@@ -366,7 +426,7 @@ export function buildFeed(input: {
             id: `cardmarket-${index}`,
             source: "cardmarket",
             label: "Sold average",
-            sub: label,
+            sub: `${label} · raw, ungraded`,
             value: show(value, "EUR"),
             when,
             href: cardmarketHref,
@@ -376,10 +436,10 @@ export function buildFeed(input: {
           });
         });
         if (sales.trend != null) {
-          more.push({ id: "trend", source: "cardmarket", label: "Trend price", sub: null, value: show(sales.trend, "EUR"), when: null, href: cardmarketHref, link: false, at: 0, order: 1 });
+          more.push({ id: "trend", source: "cardmarket", label: "Trend price", sub: "Raw, ungraded", value: show(sales.trend, "EUR"), when, href: cardmarketHref, link: false, at: 0, order: 1 });
         }
         if (sales.low != null) {
-          more.push({ id: "low", source: "cardmarket", label: "Lowest listing", sub: null, value: show(sales.low, "EUR"), when: null, href: cardmarketHref, link: false, at: 0, order: 2 });
+          more.push({ id: "low", source: "cardmarket", label: "Lowest listing", sub: "Raw, ungraded", value: show(sales.low, "EUR"), when, href: cardmarketHref, link: false, at: 0, order: 2 });
         }
       } else {
         averages.push({
@@ -427,13 +487,14 @@ export function buildFeed(input: {
     const hits = (quote?.graded ?? []).filter((entry) => entry.company === grading.company && entry.grade === grading.grade);
     if (filters.source === "all") {
       hits.forEach((entry, index) => {
-        ended.push({
+        // A graded market quote is a market price, not a sale — reference.
+        reference.push({
           id: `graded-${entry.company}-${entry.grade}-${index}`,
           source: "scrydex",
           label: `${entry.company} ${entry.grade}`,
           sub: `Low ${show(entry.low, entry.currency)} · High ${show(entry.high, entry.currency)}`,
           value: show(entry.market, entry.currency),
-          when: null,
+          when: freshnessLabel(quote?.updatedAt),
           href: null,
           link: false,
           at: TOP - 1,
@@ -442,7 +503,7 @@ export function buildFeed(input: {
       });
     }
     if (keep("ebay")) {
-      ended.push({
+      reference.push({
         id: "ebay-sold-graded",
         source: "ebay",
         label: `Recent eBay sales · ${grading.company} ${grading.grade}${printingLabel}`,
@@ -466,14 +527,13 @@ export function buildFeed(input: {
     const rawVariant = quote?.variants.find((entry) => entry.key === variantKey) ?? pickVariant([], quote?.variants ?? []);
     const marketSource: FeedSource = quote?.source === "scrydex" ? "scrydex" : "tcgplayer";
     if (rawVariant && rawVariant.market != null && keep(marketSource)) {
-      const stamped = quoteDate(quote?.updatedAt);
-      ended.push({
+      reference.push({
         id: "raw-beside-grade",
         source: marketSource,
-        label: "Raw market price",
-        sub: `${rawVariant.label} · ungraded, not ${grading.company} ${grading.grade}`,
+        label: `${sourceName(marketSource)} market price`,
+        sub: `${rawVariant.label} · raw, Near Mint, from ${sourceName(marketSource)} sales`,
         value: show(rawVariant.market, rawVariant.currency),
-        when: stamped ? `Refreshed ${stamped}` : null,
+        when: freshnessLabel(quote?.updatedAt),
         href: affiliateUrl(tcgplayerProductUrl(httpsHref(rawVariant.productUrl ?? quote?.productUrl, tcgplayerSearchUrl(card)), rawVariant.key)),
         link: false,
         at: stamp(quote?.updatedAt),
@@ -482,13 +542,13 @@ export function buildFeed(input: {
     } else if (rawVariant && rawVariant.low != null && keep(marketSource)) {
       // No raw market price beside this grade, but TCGplayer has live
       // listings: the lowest listing, labelled as one.
-      ended.push({
+      reference.push({
         id: "raw-lowest-listing",
         source: marketSource,
         label: "Raw lowest listing",
-        sub: `${lowestSub(rawVariant)} · ungraded, not ${grading.company} ${grading.grade}`,
+        sub: `${lowestSub(rawVariant)} · ungraded`,
         value: show(rawVariant.low, rawVariant.currency),
-        when: null,
+        when: freshnessLabel(quote?.updatedAt),
         href: lowestHref(card, quote, rawVariant),
         link: false,
         at: stamp(quote?.updatedAt),
@@ -496,9 +556,24 @@ export function buildFeed(input: {
       });
     }
     const rawSales = saleAverages(quote, rawVariant);
-    if (hits.length > 0 && hits[0].market != null) summaryMarket = { amount: hits[0].market, currency: hits[0].currency };
-    else if (rawVariant?.market != null) summaryMarket = { amount: rawVariant.market, currency: rawVariant.currency };
-    if (rawSales?.avg7 != null) summarySold7 = rawSales.avg7;
+    // The hero Market in a graded view is the GRADED quote only. A raw
+    // market price never stands in for it: with no graded quote the hero
+    // is "—" and the raw number is cited inline, labelled raw, with its
+    // date (see marketNote). The durable fix — a grade-scoped sold
+    // median from price_sales/price_history — is a named follow-up, not
+    // this change.
+    if (hits.length > 0 && hits[0].market != null) {
+      summaryMarket = { amount: hits[0].market, currency: hits[0].currency };
+      summaryMarketSource = "Scrydex";
+      summaryMarketWhen = freshnessLabel(quote?.updatedAt);
+    } else if (rawVariant?.market != null) {
+      const fresh = freshnessLabel(quote?.updatedAt);
+      summaryMarketNote = `No ${grading.company} ${grading.grade} price in free feeds — raw card ${show(rawVariant.market, rawVariant.currency)}${fresh ? `, ${fresh.charAt(0).toLowerCase()}${fresh.slice(1)}` : ""}`;
+    }
+    if (rawSales?.avg7 != null) {
+      summarySold7 = rawSales.avg7;
+      summarySold7Note = soldAvg7Note(rawSales);
+    }
     if (rawSales && keep("cardmarket")) {
       const cardmarketHref = httpsHref(quote?.cardmarket?.url, cardmarketSearchUrl(card));
       const periods: [number | null, string, number][] = [
@@ -512,9 +587,9 @@ export function buildFeed(input: {
           id: `raw-cm-${order}`,
           source: "cardmarket",
           label: "Raw sold average",
-          sub: `${label} · ungraded`,
+          sub: `${label} · raw, ungraded`,
           value: show(value, "EUR"),
-          when: null,
+          when: freshnessLabel(quote?.cardmarket?.updatedAt, "As of"),
           href: cardmarketHref,
           link: false,
           at: stamp(quote?.cardmarket?.updatedAt),
@@ -523,14 +598,21 @@ export function buildFeed(input: {
       });
     }
     if (hits.length === 0) {
-      notice = `No ${grading.company} ${grading.grade} sold price in the free feeds. The market number above is the raw card. Live rows are ${grading.company} ${grading.grade} listings.`;
+      // The no-graded-quote half of this notice moved into the strip as
+      // marketNote (the "—" hero with the raw number cited inline); what
+      // stays here is the live-rows scope, which the strip renders too.
+      notice =
+        rawVariant?.market != null
+          ? `Live rows are ${grading.company} ${grading.grade} listings.`
+          : `No ${grading.company} ${grading.grade} sold price in the free feeds. Live rows are ${grading.company} ${grading.grade} listings.`;
     }
   }
 
   ended.sort((a, b) => b.at - a.at || a.order - b.order);
+  reference.sort((a, b) => b.at - a.at || a.order - b.order);
   more.sort((a, b) => a.order - b.order);
 
-  const empty = ended.length + live.length === 0 ? "Nothing from this source for this view. Try All sources." : null;
+  const empty = ended.length + live.length + reference.length === 0 ? "Nothing from this source for this view. Try All sources." : null;
   // The market answer, as labelled parts for the stat strip: the active
   // view, the live range over the priced listings (majority currency when
   // a lane mixes them), the market price, and the 7-day sold average. Any
@@ -562,14 +644,18 @@ export function buildFeed(input: {
       })()
     : null;
   const summary: FeedSummary | null =
-    liveGroup || summaryMarket || summarySold7 != null
+    liveGroup || summaryMarket || summarySold7 != null || summaryMarketNote != null
       ? {
           label: viewLabel,
           liveRange,
           liveCount: liveGroup ? liveGroup.prices.length : null,
           market: summaryMarket ? show(summaryMarket.amount, summaryMarket.currency) : null,
+          marketNote: summaryMarketNote,
+          marketSource: summaryMarketSource,
+          marketWhen: summaryMarketWhen,
           soldAvg7: summarySold7 != null ? show(summarySold7, "EUR") : null,
+          soldAvg7Note: summarySold7Note,
         }
       : null;
-  return { ended, live, more, notice, empty, summary };
+  return { ended, live, reference, more, notice, empty, summary };
 }

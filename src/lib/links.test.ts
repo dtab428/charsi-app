@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedImageUrl, ebaySearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
+import { allowedImageUrl, altSearchUrl, ebayKeywordTerms, ebaySearchUrl, facebookSearchUrl, fanaticsSearchUrl, goldinSearchUrl, searchPhrase, tcgplayerProductUrl, tcgplayerSearchUrl } from "./links";
 import type { PublicCard } from "./types";
 
 const umbreon = {
@@ -37,6 +37,11 @@ test("a played raw link asks TCGplayer and eBay for that wear", () => {
   const damaged = ebaySearchUrl(umbreon, "sold", null, "", "DMG");
   assert.equal(new URL(damaged).searchParams.get("_nkw")?.includes("damaged"), true);
   assert.equal(damaged.includes("Card%2520Condition"), false);
+  // The number is the bare catalog number, never the n/total fraction.
+  const keywords = new URL(ebay).searchParams.get("_nkw") ?? "";
+  assert.equal(keywords.includes("BW93"), true);
+  assert.equal(keywords.includes("BW93/101"), false);
+  assert.doesNotMatch(keywords, /\d+\/\d+/);
 });
 
 test("a 1st edition search asks for that printing and rejects Unlimited", () => {
@@ -61,7 +66,45 @@ test("a Japanese set name searches without 'Card' and without a split accent", (
   } as PublicCard;
   // "Pokémon Card VS" is listed as "Pokemon VS" — no seller writes
   // "Card", and the accent must deburr to "Pokemon", never "Poke mon".
-  assert.equal(searchPhrase(karen), "Pokemon Karen's Umbreon Pokemon VS 091/141");
+  // "091" has a leading zero, and no single number term covers both the
+  // "#091" and "91/141" title styles, so the number leaves the query
+  // entirely (the lane matchers enforce it client-side).
+  assert.equal(searchPhrase(karen), "Pokemon Karen's Umbreon Pokemon VS");
+  assert.equal(ebayKeywordTerms(karen), "Pokemon Karen's Umbreon Pokemon VS");
+});
+
+test("Gold Star Espeon searches #16, never the 16/17 fraction", () => {
+  // The Espeon bug (Dec 22): searchPhrase built "Pokemon Espeon Gold
+  // Star POP Series 5 16/17" and eBay exact-match failed on the
+  // fraction, so the click-through returned "no exact matches found"
+  // while the lane query "Pokemon Espeon Gold Star POP #16 PSA 8"
+  // returned exact matches. One shared builder now serves both.
+  const espeon = {
+    name: "Espeon ★",
+    setId: "pop5",
+    setName: "POP Series 5",
+    number: "16",
+    printedTotal: 17,
+  } as PublicCard;
+  assert.equal(ebayKeywordTerms(espeon), "Pokemon Espeon Gold Star POP Series 5 #16");
+  assert.equal(searchPhrase(espeon), "Pokemon Espeon Gold Star POP Series 5 #16");
+  const href = ebaySearchUrl(espeon, "bin", { company: "PSA", grade: "8" });
+  const url = new URL(href);
+  const keywords = url.searchParams.get("_nkw") ?? "";
+  assert.equal(keywords, "Pokemon Espeon Gold Star POP Series 5 #16");
+  assert.doesNotMatch(keywords, /\d+\/\d+/, "no set-total fraction in _nkw");
+  assert.doesNotMatch(keywords, /[()]/, "no parentheses in _nkw");
+  assert.equal(keywords.includes("PSA"), false, "grade is never a keyword in _nkw");
+  // Grade travels only as aspect params.
+  assert.equal(url.searchParams.get("Graded"), "Yes");
+  assert.equal(url.searchParams.get("Grade"), "8");
+  assert.equal(url.searchParams.get("Professional%20Grader"), "Professional%20Sports%20Authenticator%20%28PSA%29");
+  // The other outbound links share the fixed phrase — none of them may
+  // carry the fraction either.
+  assert.equal(new URL(goldinSearchUrl(espeon)).searchParams.get("q"), "Pokemon Espeon Gold Star POP Series 5 #16");
+  assert.equal(new URL(fanaticsSearchUrl(espeon)).searchParams.get("q"), "site:fanaticscollect.com Pokemon Espeon Gold Star POP Series 5 #16");
+  assert.equal(new URL(altSearchUrl(espeon)).searchParams.get("q"), "site:alt.xyz Pokemon Espeon Gold Star POP Series 5 #16");
+  assert.equal(new URL(facebookSearchUrl(espeon)).searchParams.get("query"), "Pokemon Espeon Gold Star POP Series 5 #16");
 });
 
 test("a gold-star card searches with the words, never the ★ glyph", () => {
@@ -72,7 +115,7 @@ test("a gold-star card searches with the words, never the ★ glyph", () => {
     number: "107",
     printedTotal: 107,
   } as PublicCard;
-  assert.equal(searchPhrase(star), "Pokemon Rayquaza Gold Star Deoxys 107/107");
+  assert.equal(searchPhrase(star), "Pokemon Rayquaza Gold Star Deoxys #107");
   assert.equal(tcgplayerSearchUrl(star).includes("★"), false);
   assert.equal(new URL(tcgplayerSearchUrl(star)).searchParams.get("q"), "Rayquaza Gold Star Deoxys 107");
 });
@@ -88,7 +131,8 @@ test("a graded eBay search uses Graded, Grade, and Professional Grader", () => {
   const keywords = url.searchParams.get("_nkw") ?? "";
   assert.equal(keywords.includes("PSA"), false);
   assert.equal(keywords.includes("Umbreon"), true);
-  assert.equal(keywords.includes("BW93/101"), true);
+  assert.equal(keywords.includes("BW93"), true);
+  assert.equal(keywords.includes("BW93/101"), false);
 });
 
 // December 15, 2026 — the Downloaded sheet left Karen's Umbreon and

@@ -73,13 +73,45 @@ function marketMarkup() {
   );
 }
 
-test("market lanes stack with Live now above Ended recently", () => {
+test("market lanes stack with Live now above Reference prices", () => {
   const html = marketMarkup();
   const liveAt = html.indexOf("Live now");
-  const endedAt = html.indexOf("Ended recently");
+  const refAt = html.indexOf("Reference prices");
   assert.ok(liveAt > -1, "Live now section renders");
-  assert.ok(endedAt > -1, "Ended recently section renders");
-  assert.ok(liveAt < endedAt, "Live now comes first in the DOM");
+  assert.ok(refAt > -1, "Reference prices section renders");
+  assert.ok(liveAt < refAt, "Live now comes first in the DOM");
+  // The feed carries no individual sale rows — market prices and links
+  // out to sales are reference, so "Ended recently" has nothing to show
+  // in the all-source view.
+  assert.equal(html.indexOf("Ended recently"), -1, "no sales rows, so no Ended recently section");
+});
+
+test("Ended recently renders only under the Cardmarket filter, with sales averages", () => {
+  const withSales: PriceQuote = {
+    ...quote,
+    cardmarket: { trend: null, avg1: null, avg7: 41, avg30: null, low: null, currency: "EUR", updatedAt: null, url: null, holo: null },
+  };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={card}
+        modifiers={[]}
+        quote={withSales}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ ...DEFAULT_FILTERS, source: "cardmarket" }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  const endedAt = html.indexOf("Ended recently");
+  assert.ok(endedAt > -1, "Ended recently section renders for sold averages");
+  assert.ok(html.includes("Sold average"), "sold average row is in Ended recently");
+  assert.ok(html.includes("€41.00"), "Cardmarket figure carries its currency");
+  assert.equal(html.indexOf("Reference prices"), -1, "no market rows are kept under this filter");
 });
 
 test("market summary is a stat strip with Market as the hero", () => {
@@ -87,7 +119,7 @@ test("market summary is a stat strip with Market as the hero", () => {
   // $2,640–$15,000 · 14 listings · Market $690 · Sold avg (7d) $196.25")
   // was not easy to parse. The strip keeps every number but labels them,
   // with Market largest and in the accent color.
-  const full: FeedSummary = { label: "PSA 8", liveRange: "$2,640–$15,000", liveCount: 14, market: "$690", soldAvg7: "$196.25" };
+  const full: FeedSummary = { label: "PSA 8", liveRange: "$2,640–$15,000", liveCount: 14, market: "$690", marketNote: null, marketSource: "Scrydex", marketWhen: "Refreshed Dec 20, 2026", soldAvg7: "$196.25", soldAvg7Note: "Cardmarket · raw · As of Dec 20, 2026" };
   const html = renderToStaticMarkup(<MarketStrip summary={full} />);
   assert.ok(html.includes("Market summary"), "strip is labelled");
   assert.ok(html.includes("text-3xl"), "hero value is the largest type in the strip");
@@ -97,17 +129,53 @@ test("market summary is a stat strip with Market as the hero", () => {
   assert.ok(html.includes(">14</div>"), "listing count still appears");
   assert.ok(html.includes("$196.25"), "sold average still appears");
   assert.ok(html.includes("Sold avg (7d)"), "sold average is labelled");
+  assert.ok(html.includes("Scrydex"), "market price carries its source");
+  assert.ok(html.includes("Refreshed Dec 20, 2026"), "market price carries its freshness");
+  assert.ok(html.includes("Cardmarket · raw"), "sold average carries source and scope");
+  assert.ok(html.includes("eBay · live listings"), "live range carries its source");
+});
+
+test("stat strip shows — with the raw number cited inline when no graded quote exists", () => {
+  // Gold Star Espeon, PSA 8: no graded quote, raw card $1,900 from
+  // May 18. The hero must be a dash — never the raw number under the
+  // grade chip — with the raw number cited inline, labelled raw, dated.
+  const noGraded: FeedSummary = {
+    label: "PSA 8",
+    liveRange: "$3,200–$4,000",
+    liveCount: 2,
+    market: null,
+    marketNote: "No PSA 8 price in free feeds — raw card $1,900, stale since May 18, 2026",
+    marketSource: null,
+    marketWhen: null,
+    soldAvg7: null,
+    soldAvg7Note: null,
+  };
+  const html = renderToStaticMarkup(<MarketStrip summary={noGraded} />);
+  assert.ok(html.includes("text-3xl"), "the dash is the hero");
+  assert.ok(html.includes(">—</div>"), "hero is a dash, not a number");
+  assert.ok(html.includes("No PSA 8 price in free feeds"), "the inline text explains the dash");
+  assert.ok(html.includes("raw card $1,900"), "the raw number is cited, labelled raw");
+  assert.ok(html.includes("stale since May 18, 2026"), "the raw number carries its date");
+  assert.ok(html.includes("$3,200–$4,000"), "live range still shows");
 });
 
 test("stat strip omits Market gracefully when the feeds have none", () => {
   // Market is intermittently absent — the strip must handle it by
   // omitting the hero, never inventing a number.
-  const noMarket: FeedSummary = { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: null, soldAvg7: null };
+  const noMarket: FeedSummary = { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: null, marketNote: null, marketSource: null, marketWhen: null, soldAvg7: null, soldAvg7Note: null };
   const html = renderToStaticMarkup(<MarketStrip summary={noMarket} />);
   assert.ok(!html.includes("text-3xl"), "no hero without a market price");
   assert.ok(html.includes("PSA 8"), "grade label still shows");
   assert.ok(html.includes("$3,200–$4,000"), "live range still shows");
   assert.ok(html.includes(">2</div>"), "listing count still shows");
+});
+
+test("the feed notice lives inside the strip, not below the feed", () => {
+  const full: FeedSummary = { label: "PSA 8", liveRange: "$2,640–$15,000", liveCount: 14, market: "$690", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null };
+  const html = renderToStaticMarkup(<MarketStrip summary={full} notice="Live rows are PSA 8 listings." />);
+  assert.ok(html.includes("Live rows are PSA 8 listings."), "notice renders in the strip");
+  assert.ok(html.indexOf("Live rows are PSA 8 listings.") > html.indexOf("Market summary"), "notice sits inside the strip element");
+  assert.ok(!marketMarkup().includes("border-dashed"), "no dashed notice box below the feed");
 });
 
 test("market summary strip renders the market hero on the card", () => {
@@ -257,7 +325,7 @@ test("stat strip leaves no blank cell when a card has no 7-day sold average", ()
   // Pokemon TCG fallback carries no Cardmarket block, so there is
   // genuinely no 7-day sold average — the strip omits the stat instead
   // of reserving a blank cell for it. Never invent a number.
-  const dp47: FeedSummary = { label: "All", liveRange: "$1.25–$1,550", liveCount: 17, market: "$629", soldAvg7: null };
+  const dp47: FeedSummary = { label: "All", liveRange: "$1.25–$1,550", liveCount: 17, market: "$629", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null };
   const html = renderToStaticMarkup(<MarketStrip summary={dp47} />);
   assert.ok(html.includes("$629"), "market hero still shows");
   assert.ok(html.includes("$1.25–$1,550"), "live range still shows");
@@ -288,4 +356,61 @@ test("a live row stacks the price below the title on narrow screens", () => {
   assert.ok(html.includes("sm:flex-row"), "row is three-across at sm+");
   assert.ok(html.includes("2007 Pokemon Diamond &amp; Pearl Black Star Promos"), "full title is in the DOM");
   assert.ok(html.includes("$16.50"), "price is still in the DOM");
+});
+
+test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, and a clean eBay link", () => {
+  // The Dec 22 bug, end to end at component level: raw TCGplayer market
+  // $1,900 refreshed May 18, 2026, no graded quote. The page must show
+  // "—" for Market with the raw number cited inline (labelled raw,
+  // stale-dated), the TCGplayer row under "Reference prices" saying what
+  // it is, no "Ended recently" section (no sales rows), and eBay
+  // click-throughs whose _nkw carries #16 — never the 16/17 fraction.
+  const espeon: PublicCard = {
+    ...card,
+    id: "pop5-16",
+    name: "Espeon ★",
+    setId: "pop5",
+    setName: "POP Series 5",
+    number: "16",
+    printedTotal: 17,
+  };
+  const espeonQuote: PriceQuote = {
+    source: "pokemon-tcg",
+    updatedAt: "2026-05-18",
+    productUrl: null,
+    variants: [{ key: "holofoil", label: "Holofoil", market: 1900, low: null, mid: null, high: null, currency: "USD", productUrl: null }],
+    cardmarket: null,
+    graded: [],
+    trends: [],
+  };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={espeon}
+        modifiers={[]}
+        quote={espeonQuote}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ source: "all", condition: "PSA", grade: "8", wear: "any" }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  assert.ok(html.includes("Market summary"), "strip renders");
+  assert.ok(html.includes(">—</div>"), "Market hero is a dash, not the raw $1,900");
+  assert.ok(html.includes("No PSA 8 price in free feeds"), "inline text explains the dash");
+  assert.ok(html.includes("raw card $1,900"), "raw number cited inline, labelled raw");
+  assert.ok(html.includes("stale since May 18, 2026"), "raw number carries its stale date");
+  assert.ok(html.includes("Live rows are PSA 8 listings."), "notice lives in the strip");
+  assert.ok(html.includes("Reference prices"), "Reference prices section renders");
+  assert.ok(html.includes("TCGplayer market price"), "TCGplayer row says what it is");
+  assert.ok(html.includes("raw, Near Mint, from TCGplayer sales"), "TCGplayer row states scope and source");
+  assert.ok(!html.includes("not PSA 8"), "no grade disclaimer inside a TCGplayer-badged row");
+  assert.equal(html.indexOf("Ended recently"), -1, "no sales rows, so no Ended recently section");
+  assert.ok(html.includes("_nkw=Pokemon+Espeon+Gold+Star+POP+Series+5+%2316"), "eBay link queries #16");
+  assert.ok(!html.includes("16%2F17"), "no 16/17 fraction in any eBay link");
+  assert.ok(!html.includes("16/17"), "no raw 16/17 fraction anywhere on the page");
 });

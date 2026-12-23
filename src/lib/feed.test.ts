@@ -78,14 +78,14 @@ test("summary leads with the live range, count, and market price", () => {
     lane("live", [listing(3093)]),
     lane("live", [listing(300), listing(450)]),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$3,093", liveCount: 3, market: "$250", soldAvg7: null });
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$3,093", liveCount: 3, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
 });
 
 test("summary leaves out parts with no data, and is null with no numbers at all", () => {
   const noData = feed(makeQuote([variant("normal", null)]), lane("empty", []), lane("empty", []));
   assert.equal(noData.summary, null);
   const marketOnly = feed(makeQuote([variant("holofoil", 250)]), lane("empty", []), lane("empty", []));
-  assert.deepEqual(marketOnly.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", soldAvg7: null });
+  assert.deepEqual(marketOnly.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
 });
 
 test("summary includes the 7-day sold average when Cardmarket has one", () => {
@@ -104,7 +104,7 @@ test("summary includes the 7-day sold average when Cardmarket has one", () => {
     lane("empty", []),
     lane("empty", []),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", soldAvg7: "€41.00" });
+  assert.deepEqual(result.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: "€41.00", soldAvg7Note: "Cardmarket · raw" });
 });
 
 test("graded view labels the summary with company and grade and uses the graded market", () => {
@@ -114,7 +114,7 @@ test("graded view labels the summary with company and grade and uses the graded 
     lane("live", [listing(4000)]),
     { source: "all", condition: "PSA", grade: "8", wear: "NM" },
   );
-  assert.deepEqual(result.summary, { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: "$3,093", soldAvg7: null });
+  assert.deepEqual(result.summary, { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: "$3,093", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
 });
 
 test("mixed-currency live listings use the majority currency", () => {
@@ -123,7 +123,7 @@ test("mixed-currency live listings use the majority currency", () => {
     lane("live", [listing(300), listing(400)]),
     lane("live", [listing(500, "EUR")]),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", soldAvg7: null });
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
 });
 
 // Karen's Umbreon: no market price anywhere, but TCGplayer has live
@@ -147,7 +147,7 @@ test("no market price but live TCGplayer listings shows the lowest listing, neve
   ]);
   quote.source = "tcgplayer";
   const result = feed(quote, lane("empty", []), lane("empty", []));
-  const row = result.ended.find((entry) => entry.id === "lowest-listing");
+  const row = result.reference.find((entry) => entry.id === "lowest-listing");
   assert.ok(row);
   assert.equal(row.label, "Lowest listing");
   assert.equal(row.value, "$2,000");
@@ -155,7 +155,8 @@ test("no market price but live TCGplayer listings shows the lowest listing, neve
   assert.match(row.sub ?? "", /2 listings/);
   assert.ok(row.href?.includes("/product/631878"));
   assert.ok(row.href?.includes("Condition=Lightly+Played"));
-  assert.equal(result.ended.some((entry) => entry.id === "market"), false);
+  assert.equal(result.reference.some((entry) => entry.id === "market"), false);
+  assert.equal(result.ended.some((entry) => entry.id === "lowest-listing"), false);
   assert.equal(result.ended.some((entry) => entry.sub === "No quote came back for this card"), false);
   // No market hero is invented from the listing low: no numbers at all
   // for the strip, so there is no summary.
@@ -176,11 +177,12 @@ test("a known printing with no market and no listing price links the product pag
     },
   ]);
   const result = feed(quote, lane("empty", []), lane("empty", []));
-  const row = result.ended.find((entry) => entry.id === "market-missing");
+  const row = result.reference.find((entry) => entry.id === "market-missing");
   assert.ok(row);
   assert.equal(row.sub, "Open the live page");
   assert.ok(row.href?.includes("/product/631878"));
-  assert.equal(result.ended.some((entry) => entry.id === "market"), false);
+  assert.equal(result.reference.some((entry) => entry.id === "market"), false);
+  assert.equal(result.ended.some((entry) => entry.id === "market-missing"), false);
 });
 
 test("graded view shows the raw lowest listing beside the grade", () => {
@@ -199,11 +201,118 @@ test("graded view shows the raw lowest listing beside the grade", () => {
     },
   ]);
   const result = feed(quote, lane("empty", []), lane("empty", []), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
-  const row = result.ended.find((entry) => entry.id === "raw-lowest-listing");
+  const row = result.reference.find((entry) => entry.id === "raw-lowest-listing");
   assert.ok(row);
   assert.equal(row.value, "$2,000");
   assert.match(row.sub ?? "", /Lightly Played/);
-  assert.match(row.sub ?? "", /ungraded, not PSA 8/);
+  // The grade disclaimer belongs on the hero number only — never inside
+  // a TCGplayer-badged row.
+  assert.match(row.sub ?? "", /ungraded/);
+  assert.doesNotMatch(row.sub ?? "", /not PSA 8/);
   assert.ok(row.href?.includes("/product/631878"));
+  assert.equal(result.ended.some((entry) => entry.id === "raw-lowest-listing"), false);
   assert.equal(result.summary, null);
+});
+
+// Gold Star Espeon, PSA 8 (Dec 22): the free feeds carry a raw TCGplayer
+// market of $1,900 refreshed May 18, 2026 and NO graded quote. The old
+// feed fell back to the raw number while the chip still said "PSA 8" —
+// the hero must be "—" with the raw number cited inline, labelled raw,
+// with its date, and the TCGplayer row must live in Reference prices,
+// never in "Ended recently".
+test("graded view with no graded quote shows — for Market and cites the raw price inline", () => {
+  const quote = { ...makeQuote([variant("holofoil", 1900)]), updatedAt: "2026-05-18" };
+  const result = feed(quote, lane("empty", []), lane("empty", []), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  assert.equal(result.summary?.label, "PSA 8");
+  assert.equal(result.summary?.market, null, "no graded quote, so no Market number under the grade chip");
+  assert.equal(result.summary?.marketNote, "No PSA 8 price in free feeds — raw card $1,900, stale since May 18, 2026");
+  assert.equal(result.summary?.marketSource, null);
+  const row = result.reference.find((entry) => entry.id === "raw-beside-grade");
+  assert.ok(row, "raw market row is in Reference prices");
+  assert.equal(row.label, "TCGplayer market price");
+  assert.equal(row.value, "$1,900");
+  assert.match(row.sub ?? "", /raw, Near Mint, from TCGplayer sales/);
+  assert.doesNotMatch(row.sub ?? "", /not PSA 8/);
+  assert.equal(row.when, "Stale since May 18, 2026");
+  assert.equal(result.ended.some((entry) => entry.id === "raw-beside-grade"), false);
+  assert.equal(result.ended.length, 0, "Ended recently holds sales only — no market rows");
+  assert.equal(result.notice, "Live rows are PSA 8 listings.");
+  assert.doesNotMatch(result.notice ?? "", /market number above is the raw card/);
+});
+
+// Upstream dates more than 30 days old are stale, never current.
+test("a fresh quote is Refreshed and an old one is Stale since", () => {
+  const freshDate = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const fresh = feed(
+    { ...makeQuote([variant("holofoil", 1900)]), updatedAt: freshDate },
+    lane("empty", []),
+    lane("empty", []),
+    { source: "all", condition: "PSA", grade: "8", wear: "NM" },
+  );
+  const freshRow = fresh.reference.find((entry) => entry.id === "raw-beside-grade");
+  assert.ok(freshRow);
+  assert.match(freshRow.when ?? "", /^Refreshed /);
+  assert.doesNotMatch(freshRow.when ?? "", /Stale/);
+  assert.match(fresh.summary?.marketNote ?? "", /refreshed /);
+  const stale = feed(
+    { ...makeQuote([variant("holofoil", 1900)]), updatedAt: "2026-05-18" },
+    lane("empty", []),
+    lane("empty", []),
+    { source: "all", condition: "raw", grade: "10", wear: "any" },
+  );
+  const staleRow = stale.reference.find((entry) => entry.id === "market");
+  assert.ok(staleRow);
+  assert.equal(staleRow.when, "Stale since May 18, 2026");
+  assert.equal(stale.summary?.market, "$1,900");
+  assert.equal(stale.summary?.marketWhen, "Stale since May 18, 2026");
+  assert.equal(stale.summary?.marketSource, "TCGplayer");
+});
+
+// "Ended recently" is for sales only: the only rows that may sit there
+// are sold averages. Market prices and links out to sales are reference.
+test("Ended recently holds only sales; market rows live in Reference prices", () => {
+  const quote = makeQuote(
+    [{ key: "holofoil", label: "Holofoil", market: 250, low: 200, mid: 250, high: 300, currency: "USD", productUrl: null }],
+    { trend: null, avg1: 40, avg7: 41, avg30: 42, low: 30, currency: "EUR", updatedAt: "2026-07-01", url: null, holo: null },
+  );
+  const result = feed(quote, lane("empty", []), lane("empty", []), { source: "cardmarket", condition: "PSA", grade: "8", wear: "NM" });
+  assert.ok(result.ended.length > 0, "sold averages render in Ended recently");
+  for (const row of result.ended) {
+    assert.equal(row.label, "Raw sold average");
+    assert.match(row.value, /^€/, "Cardmarket figures carry their currency");
+    assert.match(row.sub ?? "", /raw, ungraded/);
+    assert.equal(row.when, "Stale since Jul 1, 2026");
+  }
+  const all = feed(quote, lane("empty", []), lane("empty", []));
+  assert.equal(all.ended.length, 0, "no sales rows in the feed at all-source, so Ended recently is empty");
+  assert.ok(all.reference.some((entry) => entry.id === "market"), "market price is reference");
+  assert.ok(all.reference.some((entry) => entry.id === "ebay-sold"), "eBay sold link is reference");
+  assert.ok(all.more.some((entry) => entry.id === "range"), "price range stays in extra detail");
+});
+
+// Labelling rule: every price figure renders with source (its badge),
+// scope (grade/finish/condition in label or sub) and a freshness date
+// (its `when`), or it does not render. A sweep over the reference,
+// ended and extra-detail rows: any row whose value is a price must have
+// a `when`.
+test("every rendered price figure carries a freshness date", () => {
+  const quote = makeQuote(
+    [{ key: "holofoil", label: "Holofoil", market: 1900, low: 1800, mid: 1900, high: 2000, currency: "USD", productUrl: "https://www.tcgplayer.com/product/631878" }],
+    { trend: 45, avg1: 40, avg7: 41, avg30: 42, low: 30, currency: "EUR", updatedAt: "2026-07-01", url: null, holo: null },
+    [{ company: "PSA", grade: "8", market: 3093, low: 3000, high: 5000, currency: "USD" }],
+  );
+  quote.updatedAt = "2026-05-18";
+  const priced = /^[$€£¥]/;
+  for (const filters of [
+    { source: "all", condition: "PSA", grade: "8", wear: "NM" },
+    { source: "all", condition: "raw", grade: "10", wear: "any" },
+    { source: "cardmarket", condition: "PSA", grade: "8", wear: "NM" },
+  ] as Filters[]) {
+    const result = feed(quote, lane("empty", []), lane("empty", []), filters);
+    for (const row of [...result.reference, ...result.ended, ...result.more]) {
+      if (priced.test(row.value)) {
+        assert.ok(row.when, `${row.id} shows a price (${row.value}) with no freshness date`);
+      }
+    }
+  }
 });
