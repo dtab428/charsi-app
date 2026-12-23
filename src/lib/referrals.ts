@@ -7,7 +7,7 @@
  * as designed. The correct flow: a visitor opens /r/<sellerId>, Charsi
  * remembers the referrer in a cookie for 30 days, and when they create
  * their account through Discord OAuth the referrer is recorded on
- * their account at creation (users.referred_by, migration 029) — the
+ * their account at creation (users.referred_by, migration 030) — the
  * code is persisted through the OAuth flow inside the sealed state
  * payload (see src/app/api/auth/discord). Rewards trigger on the
  * referred user's later actions (first sale / purchase). What the
