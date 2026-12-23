@@ -1,5 +1,3 @@
-import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
-import { feeFramingLine } from "@/lib/server-billing";
 import { isRegisteredSeller } from "@/lib/seller-loop";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -13,6 +11,8 @@ import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
 type Params = Promise<{ id: string }>;
+import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
+import { feeFramingLine } from "@/lib/server-billing";
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -32,11 +32,6 @@ export default async function ListingPage({
   const listing = await getListing(id).catch(() => null);
   if (!listing) notFound();
   const user = await currentUser();
-  // Slice 12: the Seller badge for this listing's seller. Reads as
-  // "none" until migration 020 is applied — the page never errors for
-  // it. The badge label + line are computed here so the client component
-  // never imports a server-only module.
-  const sellerBadge = await getSellerBadge(listing.sellerId).catch(() => null);
   // Slice 17: the loop's landing — the offer the DM named (highlight
   // it for the seller), a purchase attempt (banner for the seller),
   // and whether this draft's seller has ever signed in (the offer
@@ -58,6 +53,11 @@ export default async function ListingPage({
   // the seller's Mark as sold waits on an unpaid order. A missing 009
   // reads as "no order" — the page never errors for it.
   const order = await getOrderForListing(listing.id).catch(() => null);
+  // Slice 12: the Seller badge for this listing's seller. Reads as
+  // "none" until migration 020 is applied — the page never errors for
+  // it. The badge label + line are computed here so the client component
+  // never imports a server-only module.
+  const sellerBadge = await getSellerBadge(listing.sellerId).catch(() => null);
   const orderUnpaid = order?.status === "unpaid";
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   const stripe = stripeStatus();

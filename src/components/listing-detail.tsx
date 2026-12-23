@@ -132,12 +132,12 @@ export function ListingDetail({
   highlightOfferId = null,
   pendingPurchase = false,
   sellerUnclaimed = false,
-  sellerBadge = null,
-  feeFraming = null,
   listing,
   viewerId,
   verification,
   paymentMode = "unconfigured",
+  sellerBadge = null,
+  feeFraming = null,
   canPayNow = false,
   orderUnpaid = false,
   sellerReputation = null,
@@ -148,15 +148,15 @@ export function ListingDetail({
   pendingPurchase?: boolean;
   /** Slice 17: this Discord draft's seller has never signed in — buyers may offer on it, and the bot DMs the seller. */
   sellerUnclaimed?: boolean;
-  /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
-  sellerBadge?: { label: string; line: string } | null;
-  /** Slice 12: the fee framing line, only for the seller themself. */
-  feeFraming?: string | null;
   listing: PublicListing;
   viewerId: string | null;
   verification?: ListingVerification | null;
   /** Stripe mode for this environment: test, live, or unconfigured. Drives the Buy button copy. */
   paymentMode?: "test" | "live" | "unconfigured";
+  /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
+  sellerBadge?: { label: string; line: string } | null;
+  /** Slice 12: the fee framing line, only for the seller themself. */
+  feeFraming?: string | null;
   /** The viewer is the buyer of an unpaid order on this listing — show Pay now. */
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */

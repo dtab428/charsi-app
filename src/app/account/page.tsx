@@ -58,10 +58,6 @@ const ANNOUNCE_NOTICES: Record<string, string> = {
 export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string }> }) {
   const user = await currentUser();
   const { alerts, payouts, announce } = (await searchParams) ?? {};
-  // Slice 12: the badge param is read separately — the signature above is
-  // shared with slice 10's announce param, so it cannot carry both.
-  const badge = ((await searchParams) as { badge?: string } | undefined)?.badge;
-  const badgeNotice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
 
   return (
     <div className="min-h-screen">
@@ -71,7 +67,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Account</h1>
           <p className="mt-2 text-sm text-[#b3a694]">Your listings, your offers, and your order history.</p>
         </div>
-        {badgeNotice ? <p className="text-sm text-[#ecd0ab]">{badgeNotice}</p> : null}
+        <BadgeNotice searchParams={searchParams} />
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
@@ -446,4 +442,13 @@ async function verifySellerBadge(formData: FormData) {
     if (error instanceof DatabaseUnavailableError) redirect("/account?badge=error");
     throw error;
   }
+}
+
+/** Slice 12: the Seller-badge grant notice, read from ?badge=... . A separate
+ * async component so the page signature (shared with slice 10's announce
+ * param) stays untouched. */
+async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string }> }) {
+  const { badge } = (await searchParams) ?? {};
+  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
+  return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
 }
