@@ -55,10 +55,12 @@ import { appOrigin } from "@/lib/session";
  *   at most; a failed DM is logged, not recorded, and never fails the
  *   pull.
  *
- * Schedule is daily (10:00 UTC in vercel.json): Vercel Hobby cron jobs
- * run at most once a day, and a more frequent expression fails the
- * deployment. Hourly needs Pro (or the newer Schedules beta) — flip
- * the schedule to `0 * * * *` when the project moves to Pro.
+ * Schedule is every 15 minutes via a Vercel Schedule (beta) in
+ * vercel.json (`schedules.discord-pull`, UTC): legacy Hobby cron
+ * jobs run at most once a day, so the old daily `0 10 * * *` cron
+ * entry was removed in the same change. Path schedules send the
+ * same `Authorization: Bearer <CRON_SECRET>` header as Cron Jobs,
+ * so cronGuard keeps working unchanged.
  * Until CRON_SECRET is set, cronGuard answers 503; until migration
  * 011 is applied, the pull reports no channels and does nothing.
  * Until the Message Content intent is on for the Charsi app in the
