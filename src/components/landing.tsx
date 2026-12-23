@@ -353,7 +353,7 @@ export function LandingPage() {
               See the tour
             </Link>
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Members never pay</p>
+          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Members use Charsi free</p>
           <div className="mt-10">
             <HeroVisual />
             <p className="sr-only">
@@ -435,8 +435,9 @@ export function LandingPage() {
           </ol>
           <div className="landing-reveal mt-8 rounded-2xl border border-white/10 bg-card p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
             <p className="leading-relaxed">
-              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 1% per sale</strong> for the server. Members never
-              pay.
+              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 1% per sale</strong> for the server, plus Stripe&apos;s
+              standard cut (~2.9% + 30¢ per sale). Members use the site free, and paid perks come later — roles and the Seller badge
+              are never sold to individual users.
             </p>
             <Link
               href={JOIN_HREF}

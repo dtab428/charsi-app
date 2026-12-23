@@ -34,7 +34,9 @@ describe("decided numbers", () => {
     assert.match(line, /13%/);
     assert.match(line, /1% Charsi/);
     assert.match(line, /\$19\/month/);
-    assert.match(line, /members never pay/);
+    assert.match(line, /Members use the site free/);
+    assert.match(line, /never sold to individual users/);
+    assert.doesNotMatch(line, /members never pay/);
   });
 });
 

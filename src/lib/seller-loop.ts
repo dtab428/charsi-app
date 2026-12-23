@@ -1,4 +1,5 @@
 import { dbOne, dbQuery, dbTx, isDbNotSetupError } from "./db";
+import { parseUserGuilds, saveUserGuilds } from "./discord-user-guilds";
 import { sendDiscordDM, type DiscordEmbed, type DiscordSendResult } from "./discord";
 
 /**
@@ -95,10 +96,17 @@ export function sharedGuildIds(userGuildIds: string[], enlistedGuildIds: string[
  * because this write did. A missed write only means the seller
  * still reads as unregistered until their next sign-in, and the
  * loop's DM still points them at the same pending transaction.
+ *
+ * Slice §35: `guildSnapshot` is the raw /users/@me/guilds list from
+ * this sign-in; it is snapshotted into user_discord_guilds (migration
+ * 027) so the /servers/join picker can list the servers the user
+ * owns or manages. When the caller has no snapshot (older callers),
+ * the previous snapshot is left alone.
  */
 export async function recordSignIn(
   user: { id: string; name: string; avatar: string | null },
   userGuildIds: string[],
+  guildSnapshot?: unknown,
 ): Promise<void> {
   try {
     await dbTx(async (query) => {
@@ -117,6 +125,13 @@ export async function recordSignIn(
     });
   } catch {
     // Sign-in stands without the record; see the doc comment above.
+  }
+  if (guildSnapshot !== undefined) {
+    try {
+      await saveUserGuilds(user.id, parseUserGuilds(guildSnapshot));
+    } catch {
+      // The picker reads empty until the next sign-in; sign-in stands.
+    }
   }
 }
 

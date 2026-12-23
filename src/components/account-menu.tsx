@@ -98,6 +98,9 @@ export function AccountMenu() {
       <Pressable href="/about" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
         About
       </Pressable>
+      <Pressable href="/servers/join" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+        Add your server
+      </Pressable>
       <Pressable href="/trades" sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
         Trades
       </Pressable>

@@ -6,6 +6,8 @@ import { CancelListingButton } from "@/components/cancel-listing-button";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { PayoutsSection } from "@/components/payouts-section";
 import { Button } from "@/components/ui/button";
+import { fetchGuildChannels } from "@/lib/discord-guild";
+import { billingLabel, listMonitoredChannels, listServersOwnedBy } from "@/lib/guild-config";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
@@ -195,6 +197,33 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
+  // Slice §35 (spec §35): the servers this user OWNS and enlisted —
+  // the "Your server" section, with Owner badge, pilot/subscription
+  // status, and which channels Charsi is reading. Ownership is the
+  // owner_id Discord verified at enlistment. Channel names come from
+  // the bot's guild read; when the bot cannot be reached the ids
+  // still show, so the section never hides what Charsi reads.
+  // Empty before migration 019.
+  let ownedServers: Awaited<ReturnType<typeof listServersOwnedBy>> = [];
+  const ownedChannels = new Map<string, { id: string; name: string }[]>();
+  try {
+    ownedServers = await listServersOwnedBy(userId);
+    for (const server of ownedServers) {
+      const monitored = await listMonitoredChannels(server.guildId).catch(() => []);
+      const enabled = monitored.filter((channel) => channel.enabled);
+      if (enabled.length === 0) {
+        ownedChannels.set(server.guildId, []);
+        continue;
+      }
+      const names = new Map((await fetchGuildChannels(server.guildId)).map((channel) => [channel.id, channel.name]));
+      ownedChannels.set(
+        server.guildId,
+        enabled.map((channel) => ({ id: channel.channelId, name: names.get(channel.channelId) ?? channel.channelId })),
+      );
+    }
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -216,9 +245,62 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your servers</h3>
+        {ownedServers.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {ownedServers.map((server) => {
+              const channels = ownedChannels.get(server.guildId) ?? [];
+              const iconUrl = server.branding.iconUrl;
+              return (
+                <li key={server.guildId} className="flex items-start gap-3 rounded-xl border border-white/10 p-3">
+                  {iconUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={iconUrl} alt="" width={40} height={40} className="size-10 shrink-0 rounded-full" />
+                  ) : (
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-medium">
+                      {server.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[#f3ecdf]">
+                      <span>Your server</span>
+                      <span className="truncate">{server.name}</span>
+                      <span className="rounded-full bg-[#d4a574] px-2 py-0.5 text-xs font-medium text-[#1c1814]">Owner</span>
+                    </p>
+                    <p className="mt-0.5 text-sm text-[#b3a694]">{billingLabel(server)}</p>
+                    <p className="mt-0.5 text-sm text-[#b3a694]">
+                      {channels.length > 0
+                        ? `Charsi is reading: ${channels.map((channel) => `#${channel.name}`).join(", ")}`
+                        : "Charsi is reading nothing from this server yet — no channels opted in."}
+                    </p>
+                    <p className="mt-1 text-sm">
+                      <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
+                        View storefront
+                      </Link>
+                      {" · "}
+                      <Link href={`/servers/${server.guildId}/settings`} className="text-[#ecd0ab] hover:underline">
+                        Settings
+                      </Link>
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-sm text-[#b3a694]">
+            You haven&apos;t enlisted a server yet. Enlist one and it shows up here as your server — with its pilot/subscription status
+            and the channels Charsi is reading.
+          </p>
+        )}
+        <p className="mt-3 text-sm">
+          <Link href="/servers/join" className="text-[#ecd0ab] hover:underline">
+            Add a server →
+          </Link>
+        </p>
         {sharedServers.length > 0 ? (
           <>
+            <h4 className="mt-4 mb-2 text-[10px] font-medium tracking-[0.16em] text-[#b3a694] uppercase">Servers you share with Charsi</h4>
             <ul className="flex flex-col gap-1">
               {sharedServers.map((server) => (
                 <li key={server.guildId} className="text-sm text-[#f3ecdf]">
@@ -227,11 +309,11 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
               ))}
             </ul>
             <p className="mt-2 text-sm text-[#b3a694]">
-              Servers you share with Charsi. Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
+              Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
             </p>
           </>
         ) : (
-          <p className="text-sm text-[#b3a694]">
+          <p className="mt-3 text-sm text-[#b3a694]">
             You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
           </p>
         )}
@@ -244,12 +326,12 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
         {sellerBadge ? (
           <div className="flex flex-col gap-2">
             <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
-            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; members never pay for roles or the badge.</p>
+            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the Seller badge are never sold to individual users.</p>
           </div>
         ) : (
           <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
             <p className="text-sm text-[#b3a694]">
-              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — members never pay for roles or the badge — and it is a trust signal, not a guarantee.
+              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — roles and the Seller badge are never sold to individual users — and it is a trust signal, not a guarantee.
             </p>
             <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
             <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">

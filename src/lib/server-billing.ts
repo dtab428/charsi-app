@@ -3,8 +3,9 @@ import { dbOne, dbQuery, isDbNotSetupError } from "./db";
 /**
  * Server subscription + billing (slice 12, spec §16.3, §17.3, §19.3).
  * The revenue model, decided Dec 22 — free 30-day pilot, then $19/month
- * server subscription + 1% per sale through Charsi. Members never pay;
- * the server admin pays for usage + the per-sale take.
+ * server subscription + 1% per sale through Charsi + Stripe's standard
+ * cut (~2.9% + 30¢). Members use the site free, and paid perks come
+ * later; roles and the Seller badge are never sold to individual users.
  *
  * Stripe TEST MODE ONLY. Nothing here creates a charge, a subscription,
  * or a payout, and nothing here assumes a charge pattern: the
@@ -106,13 +107,15 @@ export function billingStatusLabel(status: BillingStatus, daysLeft: number | nul
 }
 
 /**
- * Pure: the fee framing for sellers (§19.3). Stripe processing ~3% +
- * Charsi 1% = ~4% total, vs eBay ~13%+. The $19/month server
- * subscription is separate — the server admin pays it, members never
- * pay.
+ * Pure: the fee framing for sellers (§19.3, full math §17.4). Stripe
+ * processing ~3% + Charsi 1% = ~4% total, vs eBay ~13%+. The $19/month
+ * server subscription is separate — the server pays it. Members use
+ * the site free, and paid perks come later; roles and the Seller badge
+ * are never sold to individual users. Who bears Stripe's cut — buyer
+ * or seller — is still open (§17.4).
  */
 export function feeFramingLine(): string {
-  return "About 4% total per sale — ~3% Stripe processing + 1% Charsi — vs eBay's ~13%+. Your server's $19/month subscription covers the rest; members never pay.";
+  return "About 4% total per sale — ~3% Stripe processing + 1% Charsi — vs eBay's ~13%+. Your server's $19/month subscription covers the rest. Members use the site free, and paid perks come later; roles and the Seller badge are never sold to individual users.";
 }
 
 /**

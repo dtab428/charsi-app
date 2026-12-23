@@ -61,7 +61,9 @@ test("landing states the owner pricing from the spec", () => {
   const rendered = html();
   assert.match(rendered, /Free 30-day pilot/);
   assert.match(rendered, /\$19\/mo \+ 1% per sale/);
-  assert.match(rendered, /Members never pay/);
+  assert.match(rendered, /Members use Charsi free/);
+  assert.match(rendered, /never sold to individual users/);
+  assert.doesNotMatch(rendered, /Members never pay/);
 });
 
 test("landing animated panels reserve fixed height so loops cannot shift layout", () => {

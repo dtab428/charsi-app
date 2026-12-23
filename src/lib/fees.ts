@@ -11,9 +11,10 @@
  *
  * The fee model is DECIDED (Dec 22, spec §17.3): free 30-day pilot,
  * then $19/month server subscription + 1% per sale through Charsi.
- * Members never pay. The 1% is Charsi's take; Stripe's processing
- * (~3%) is separate and who absorbs it is still part of the open
- * dispute / chargeback design (§17.4) — the existing checkout already
+ * Members use the site free, and paid perks come later; roles and the
+ * Seller badge are never sold to individual users. The 1% is Charsi's
+ * take; Stripe's processing (~3%) is separate and who absorbs it is
+ * still part of the open dispute / chargeback design (§17.4) — the existing checkout already
  * uses destination charges with application_fee_amount, so the 1%
  * flows through that plumbing, but no live payments move until §17.4
  * is decided. When the model changes, only this function changes —

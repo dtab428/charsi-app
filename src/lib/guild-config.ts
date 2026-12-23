@@ -20,8 +20,11 @@ import { isSnowflake } from "./discord-scrape";
  *   storefront opt-in — storefront_enabled
  *   enlisting owner — owner_id
  *
- * Billing (spec §17.3, decided Dec 22): free 30-day pilot, then $19/month
- * server subscription + 1% per sale through Charsi; members never pay.
+ * Billing (spec §17.3, decided Dec 22; fee language §17.4): free
+ * 30-day pilot, then $19/month server subscription + 1% per sale
+ * through Charsi + Stripe's standard cut (~2.9% + 30¢) — never
+ * "just 1%". Members use the site free, and paid perks come later;
+ * roles and the Seller badge are never sold to individual users.
  * This slice stores the status only. No payment collection, no Stripe
  * subscription calls, no live payments — that is slice 12, and Stripe
  * stays test mode only.
@@ -277,13 +280,15 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
   return Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)));
 }
 
-/** Pure: one-line billing state for the owner settings page. */
+/** Pure: one-line billing state for the owner settings page — full math (§17.4), never "just 1%". */
 export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
-    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 1% per sale`;
+    return days === null
+      ? "Free 30-day pilot"
+      : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 1% per sale + Stripe's ~2.9% + 30¢ per sale`;
   }
-  if (config.billingStatus === "active") return "Active — $19/mo + 1% per sale";
+  if (config.billingStatus === "active") return "Active — $19/mo + 1% per sale + Stripe's ~2.9% + 30¢ per sale";
   if (config.billingStatus === "past_due") return "Past due — update billing to keep the storefront live";
   return "Cancelled";
 }
@@ -387,6 +392,22 @@ export async function listStorefronts(): Promise<GuildConfig[]> {
     return rows.map(toGuildConfig);
   } catch (error) {
     if (isDbNotSetupError(error)) return [testServerDefault()];
+    throw error;
+  }
+}
+
+/**
+ * The servers this user OWNS and has enlisted (slice §35, spec §35) —
+ * the account page's "Your server" section. Ownership is the
+ * owner_id Discord verified at enlistment, not a name match. Empty
+ * before migration 019.
+ */
+export async function listServersOwnedBy(userId: string): Promise<GuildConfig[]> {
+  try {
+    const rows = await dbQuery<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE enabled AND owner_id = $1 ORDER BY name`, [userId]);
+    return rows.map(toGuildConfig);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
     throw error;
   }
 }
