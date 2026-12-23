@@ -107,7 +107,7 @@ describe("searchEbayNew", () => {
     const rayUrl = new URL(seenUrls.find((url) => url.includes("Rayquaza"))!);
     assert.equal(rayUrl.searchParams.get("q"), "Pokemon Rayquaza ex 039 -reverse");
     assert.doesNotMatch(rayUrl.searchParams.get("q")!, /[()]/, "query must not use parens");
-    assert.doesNotMatch(rayUrl.searchParams.get("q")!, /\d+\/\d+/, "query must not use a set-total fraction");
+    assert.doesNotMatch(rayUrl.searchParams.get("q")!, /\d+\/\d+/, "default number format carries no fraction");
     assert.doesNotMatch(rayUrl.searchParams.get("q")!, /PSA|BGS|CGC/, "favorites carry no grade, so no grade filter");
     assert.equal(rayUrl.searchParams.get("sort"), "newlyListed");
     assert.equal(rayUrl.searchParams.get("category_ids"), "183454");

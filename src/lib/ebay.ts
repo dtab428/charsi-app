@@ -1,6 +1,6 @@
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
-import { asciiWords, affiliateUrl, ebaySearchUrl, searchCardName, searchSetTerm } from "./links";
+import { asciiWords, affiliateUrl, ebayKeywordTerms, ebaySearchUrl, gradeKeywordTerms, searchCardName, searchSetTerm } from "./links";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -51,47 +51,18 @@ function lane(card: PublicCard, kind: "auction" | "bin", status: ListingLane["st
   const printing = scope.printing;
   const grading = scope.grade && scope.grade !== "raw" ? scope.grade : null;
   const finish = finishOf(printing) === "reverse" ? "reverse holo" : finishOf(printing) === "holo" ? "holo" : "";
-  return { status, listings, searchUrl: ebaySearchUrl(card, kind, grading, finish, scope.wear ?? null, editionOf(printing)), notice };
+  return { status, listings, searchUrl: ebaySearchUrl(card, kind, grading, finish, scope.wear ?? null, editionOf(printing), scope.grade === "raw"), notice };
 }
 
-function searchQuery(card: PublicCard, scope: ListingScope): string {
-  // searchCardName swaps the catalog's ★ for the words "Gold Star" — the
-  // glyph is then gone before the non-ASCII strip, so no star glyph ever
-  // reaches the query. Sellers write the words, not the glyph.
-  // The set term is the shared searchSetTerm: "Pokémon Card VS" becomes
-  // "Pokemon VS", never "Poke mon Card VS" — a combining accent turned
-  // into a space matches no token, and no seller writes "Card".
-  const name = asciiWords(searchCardName(card));
-  const rawNumber = card.number.trim();
-  const digits = rawNumber.replace(/^0+(?=\d)/, "");
-  // Nintendo Black Star Promos are numbered 039 on the card, and sellers
-  // title them "Black Star Promo" — the catalog set name plus the short
-  // number returns nothing from eBay, so search the printed number only,
-  // the same shape links.ts already uses for the "Open eBay" link.
-  const nintendoPromo = card.setId === "np" && /^\d+$/.test(digits);
-  // eBay matches numbers as literal tokens: "091" and "91" are different
-  // terms, and sellers write both for the same card ("#091" and "91/141"
-  // for Karen's Umbreon) — so no single number term covers both styles,
-  // and the stripped form silently drops every copy titled with the
-  // printed number. For a number with a leading zero, leave the number
-  // out of the query: the name + set terms still narrow the search, and
-  // listingMatchesNumber enforces the number with zero-aware regexes.
-  // (10,266 of the catalog's cards have a leading-zero number, mostly
-  // Japanese.) The Nintendo promo branch above still searches "039".
-  const leadingZero = /^\d+$/.test(rawNumber) && digits !== rawNumber;
-  // No parentheses anywhere in q: a (39/40, #39) group makes eBay run a
-  // strict search with no partial-match fallback, and sellers write #039
-  // and never 39/40, so the lane came back empty. Plain terms let eBay
-  // relax; the client matchers still enforce the exact number, printing
-  // and grade.
-  const number = nintendoPromo ? digits.padStart(3, "0") : leadingZero ? "" : /^\d+$/.test(digits) ? `#${digits}` : card.number;
-  // A Japanese set name is not a term eBay sellers use — strip it the same
-  // way as the name, so a Japanese card searches on its English alias plus
-  // number instead of coming back empty. English set names are ASCII, so
-  // this is a no-op for them.
-  const set = nintendoPromo ? "" : searchSetTerm(card.setName);
-  const grade = scope.grade && scope.grade !== "raw" ? `${scope.grade.company} ${scope.grade.grade}` : scope.grade === "raw" ? "-PSA -BGS -CGC -SGC -TAG -graded" : "";
-  return ["Pokemon", name, set, number, finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
+/** Exported for the link/lane agreement test: the lane query words. */
+export function searchQuery(card: PublicCard, scope: ListingScope): string {
+  // The keyword tokens are the shared ebayKeywordTerms (links.ts) — the
+  // same tokens the "Open eBay" link puts in _nkw, so the lane and the
+  // link can never disagree. The grade words are the shared
+  // gradeKeywordTerms (links.ts) — the link's _nkw carries the same
+  // words, so a click-through shows what the lane shows.
+  const grade = gradeKeywordTerms(scope.grade && scope.grade !== "raw" ? scope.grade : null, scope.grade === "raw");
+  return [ebayKeywordTerms(card), finishClause(finishOf(scope.printing)), editionClause(editionOf(scope.printing)), grade]
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, test } from "node:test";
 import { getCatalog, toPublic } from "./catalog";
-import { marketFor } from "./ebay";
+import { marketFor, searchQuery } from "./ebay";
+import { ebaySearchUrl } from "./links";
 import { listingMatchesNumber } from "./listing-match";
 
 // Rayquaza ex 039 PSA 8 showed an empty live lane while Dark Dragonite
@@ -74,10 +75,19 @@ describe("marketFor live lanes", () => {
     assert.equal(queries.filter((q) => q.includes("Rayquaza")).length, 2);
     for (const q of queries) {
       assert.doesNotMatch(q, /[()]/, `query must not use parens: ${q}`);
-      assert.doesNotMatch(q, /\d+\/\d+/, `query must not use a set-total fraction: ${q}`);
+      assert.doesNotMatch(q, /\d+\/\d+/, `default-format query carries no fraction: ${q}`);
     }
     assert.equal(queries.find((q) => q.includes("Rayquaza")), "Pokemon Rayquaza ex 039 -reverse PSA 8");
     assert.equal(queries.find((q) => q.includes("Dragonite")), "Pokemon Dark Dragonite Team Rocket Returns #15 reverse PSA 8");
+
+    // The lane's own search links keep their kind: a live auction lane
+    // stays auction-scoped (only an empty auction lane's row is
+    // re-pointed at Buy It Now — see the feed tests).
+    const rayResult2 = out.results.find((entry) => entry.id === "np-39")!;
+    assert.equal(new URL(rayResult2.auctions.searchUrl).searchParams.get("LH_Auction"), "1");
+    assert.equal(new URL(rayResult2.auctions.searchUrl).searchParams.get("_nkw"), "Pokemon Rayquaza ex 039 holo PSA 8");
+    assert.equal(new URL(rayResult2.buyNow.searchUrl).searchParams.get("LH_BIN"), "1");
+    assert.equal(new URL(rayResult2.buyNow.searchUrl).searchParams.get("_nkw"), "Pokemon Rayquaza ex 039 holo PSA 8");
 
     const rayResult = out.results.find((entry) => entry.id === "np-39")!;
     assert.equal(rayResult.auctions.status, "live");
@@ -183,6 +193,22 @@ describe("marketFor gold-star cards", () => {
       ],
     );
   });
+});
+
+// Dec 22 follow-up: the Espeon page's click-through link carried "#16"
+// but not "PSA 8", while the lane query carried both — link and lane
+// disagreed. For the Espeon scope (no printing, PSA 8) the link's _nkw
+// must carry exactly the lane query's words.
+test("Espeon click-through _nkw carries the lane query's words", () => {
+  const catalog = getCatalog();
+  const espeon = toPublic(catalog, catalog.cards.find((card) => card.id === "pop5-16")!);
+  const scope = { printing: null, grade: { company: "PSA", grade: "8" } };
+  const laneQuery = searchQuery(espeon, scope);
+  assert.equal(laneQuery, "Pokemon Espeon Gold Star POP Series 5 #16 PSA 8");
+  const linkNkw = new URL(ebaySearchUrl(espeon, "bin", { company: "PSA", grade: "8" })).searchParams.get("_nkw");
+  assert.equal(linkNkw, laneQuery);
+  const auctionNkw = new URL(ebaySearchUrl(espeon, "auction", { company: "PSA", grade: "8" })).searchParams.get("_nkw");
+  assert.equal(auctionNkw, laneQuery);
 });
 
 // Karen's Umbreon (ja-VS1-091): every live listing is titled "2001

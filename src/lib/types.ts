@@ -71,6 +71,13 @@ export type PublicCard = {
   nativeName?: string;
   /** Set name in the set's own language, when the display set name is an English alias. */
   nativeSetName?: string;
+  /**
+   * How sellers write this card's number in eBay titles, when it is not
+   * the default `#<digits>`. "fraction" means the `n/total` form — e.g.
+   * Espeon 4/113, whose sellers write "4/113" (160 eBay results, Dec 22).
+   * Absent means the default. See ebayKeywordTerms in links.ts.
+   */
+  sellerNumberFormat?: "fraction";
 };
 
 export type ResolveStatus = "matched" | "ambiguous" | "unmatched";
