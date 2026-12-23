@@ -21,11 +21,13 @@ export const metadata: Metadata = { title: "Account · Charsi" };
 
 const ALERT_NOTICES: Record<string, string> = {
   saved: "Alerts saved. You’ll get one message when a card on your wishlist gets a new listing.",
-  "saved-nochannel": "Alerts saved for email. The Discord channel choice needs the database update (migration 010) before it can be saved.",
   disabled: "Listing alerts turned off.",
   invalid: "Enter a valid email address.",
   error: "Alerts live in the database, which isn’t configured yet.",
 };
+// "saved-nochannel" is not in ALERT_NOTICES: it gets its own banner below
+// instead of a one-line note, because the email saved but the channel choice
+// did not — and that must be impossible to miss.
 
 const PAYOUT_NOTICES: Record<string, string> = {
   done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
@@ -50,7 +52,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsOutcome={alerts ?? null} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} />
         )}
       </main>
     </div>
@@ -87,7 +89,7 @@ async function saveAlertEmail(formData: FormData) {
   redirect(`/account?alerts=${outcome}`);
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payoutsNotice }: { userId: string; userName: string; alertsOutcome: string | null; alertsNotice: string | null; payoutsNotice: string | null }) {
   let listings = null as Awaited<ReturnType<typeof listListings>> | null;
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
@@ -152,6 +154,17 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice }: { 
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
+        {alertsOutcome === "saved-nochannel" ? (
+          <div role="alert" className="mb-4 rounded-xl border-2 border-amber-400/70 bg-amber-400/15 p-4">
+            <p className="text-base font-bold text-[#ffd98a]">Your channel choice did NOT save — alerts are still set to email.</p>
+            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
+              Your email was saved, but the Discord choice could not be saved yet: the alerts table needs the database update (migration 010) applied in Neon first. Until then, alerts will go to your email, not Discord.
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
+              To fix it, paste migration 010 into Neon, then come back here, pick your channel again, and save.
+            </p>
+          </div>
+        ) : null}
         {alertsUnconfigured ? (
           <p className="text-sm text-[#b3a694]">Alerts live in the database, which isn’t configured yet.</p>
         ) : (
