@@ -1,6 +1,6 @@
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
-import { asciiWords, ebaySearchUrl, searchCardName, searchSetTerm } from "./links";
+import { asciiWords, affiliateUrl, ebaySearchUrl, searchCardName, searchSetTerm } from "./links";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -187,6 +187,15 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, m
     const url = safeEbayUrl(item.itemWebUrl);
     const title = typeof item.title === "string" ? item.title.slice(0, 140) : "";
     if (!url || !title) continue;
+    // §24: every outbound eBay sale link carries the affiliate tag, the
+    // same pattern as the TCGplayer links — tagged here, at the source,
+    // so the feed lanes, the Discord /listings embeds and the alert
+    // emails all share the same tagged URL instead of each surface
+    // tagging (or forgetting to tag) it again. affiliateUrl is a
+    // no-op without NEXT_PUBLIC_EBAY_CAMPAIGN_ID, and leaves an
+    // already-tagged URL alone, so the feed's own affiliateUrl call
+    // stays harmless.
+    const taggedUrl = affiliateUrl(url);
     const amount = listingAmount(item);
     const thumb = item.thumbnailImages && Array.isArray(item.thumbnailImages) ? (item.thumbnailImages[0] as { imageUrl?: unknown } | undefined) : undefined;
     const picture = item.image && typeof item.image === "object" ? (item.image as { imageUrl?: unknown }).imageUrl : thumb?.imageUrl;
@@ -211,7 +220,7 @@ function listingsFrom(payload: unknown, card: PublicCard, scope: ListingScope, m
     const shipValue = numberOrNull(shipping?.shippingCost?.value);
     listings.push({
       title,
-      url,
+      url: taggedUrl,
       image,
       price: amount.amount,
       currency: amount.currency,

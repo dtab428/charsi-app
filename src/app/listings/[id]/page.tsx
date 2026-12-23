@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { ListingDetail } from "@/components/listing-detail";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
+import { getOpenGiveawayForListing } from "@/lib/giveaways";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
 import { getSellerReputation, reputationLine } from "@/lib/reputation";
@@ -61,6 +62,9 @@ export default async function ListingPage({
   const sellerBadge = await getSellerBadge(listing.sellerId).catch(() => null);
   const orderUnpaid = order?.status === "unpaid";
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
+  // Slice 15: an open giveaway for this listing, if the seller runs
+  // one — a missing 023 reads as no giveaway, never an error page.
+  const giveaway = await getOpenGiveawayForListing(listing.id).catch(() => null);
   const stripe = stripeStatus();
   const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
   // Live drop (slice 13): the drop's status + the viewer's own live
@@ -88,6 +92,11 @@ export default async function ListingPage({
           highlightOfferId={highlightOfferId}
           pendingPurchase={pendingPurchase}
           sellerUnclaimed={sellerUnclaimed}
+          giveaway={
+            giveaway
+              ? { id: giveaway.id, title: giveaway.title, endsAt: giveaway.endsAt, entryCount: giveaway.entryCount }
+              : null
+          }
           verification={
             verification
               ? {

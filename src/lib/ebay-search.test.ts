@@ -522,3 +522,59 @@ describe("BIN lane cap is 120, auctions stay at 32", () => {
     );
   });
 });
+
+// Slice 15, spec §24: live eBay listing URLs are tagged at the source
+// (searchEbayNew), so the Discord /listings embeds and the alert emails
+// — which read these rows directly — carry the affiliate tag too, not
+// just the feed lanes.
+describe("searchEbayNew affiliate tags", () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    process.env.EBAY_CLIENT_ID = "test-client-id";
+    process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+    process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID = "123456789";
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/identity/v1/oauth2/token")) {
+        return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          itemSummaries: [
+            {
+              itemId: "v1|abc|0",
+              title: "2006 Pokemon Rayquaza ex Holo Black Star Promo #039 PSA 8 Near Mint",
+              itemWebUrl: "https://www.ebay.com/itm/123456789012",
+              price: { value: "4300", currency: "USD" },
+              condition: "Used",
+              itemCreationDate: "2026-11-20T00:00:00.000Z",
+              itemEndDate: "2026-12-06T18:15:00.000Z",
+            },
+          ],
+        }),
+      };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    delete process.env.NEXT_PUBLIC_EBAY_CAMPAIGN_ID;
+  });
+
+  it("tags the listing URL with the campaign id", async () => {
+    const catalog = getCatalog();
+    const ray = toPublic(catalog, catalog.cards.find((card) => card.id === "np-39")!);
+    // Wear NM keeps this out of the earlier tests' cache key (same card,
+    // same printing/grade, no wear) so the lane is fetched fresh here.
+    const out = await marketFor([{ card: ray, printing: "holo", grade: { company: "PSA", grade: "8" }, wear: "NM" }]);
+    const listing = out.results[0]!.auctions.listings[0]!;
+    const url = new URL(listing.url);
+    assert.equal(url.searchParams.get("campid"), "123456789");
+    assert.equal(url.searchParams.get("mkcid"), "1");
+  });
+});

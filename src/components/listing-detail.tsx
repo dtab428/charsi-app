@@ -143,6 +143,7 @@ export function ListingDetail({
   canPayNow = false,
   orderUnpaid = false,
   drop = null,
+  giveaway = null,
   sellerReputation = null,
 }: {
   /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
@@ -166,6 +167,8 @@ export function ListingDetail({
   orderUnpaid?: boolean;
   /** Live drop state (slice 13) — null when this listing is not a drop. */
   drop?: DropView | null;
+  /** Slice 15: an open giveaway for this listing, if the seller runs one. */
+  giveaway?: { id: string; title: string; endsAt: string | null; entryCount: number } | null;
   /** Slice 10: the seller's unified reputation line (spec §19.3), computed by the page. Null when it could not be read. */
   sellerReputation?: string | null;
 }) {
@@ -208,6 +211,19 @@ export function ListingDetail({
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimMessage, setClaimMessage] = useState<string | null>(null);
+  // Slice 15: a coupon code for this seller's listing (fixed-price
+  // only — auctions reject coupons server-side), and the referral
+  // remembered from ?ref= on a shared listing link (/r/<sellerId>
+  // remembers it in a cookie instead). Both ride along to checkout.
+  const [couponCode, setCouponCode] = useState("");
+  useEffect(() => {
+    try {
+      const ref = new URLSearchParams(window.location.search).get("ref");
+      if (ref) window.sessionStorage.setItem("charsi_ref", ref);
+    } catch {
+      // No storage available — checkout still works, without attribution.
+    }
+  }, []);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
@@ -426,10 +442,20 @@ export function ListingDetail({
   async function startCheckout() {
     setCheckoutBusy(true);
     setCheckoutError(null);
+    let referralCode: string | null = null;
+    try {
+      referralCode = window.sessionStorage.getItem("charsi_ref");
+    } catch {
+      referralCode = null;
+    }
     const response = await fetch("/api/checkout", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ listingId: listing.id }),
+      body: JSON.stringify({
+        listingId: listing.id,
+        ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
+        ...(referralCode ? { referralCode } : {}),
+      }),
     });
     const payload = (await response.json()) as { error?: string; url?: string };
     if (!response.ok || !payload.url) {
@@ -1484,30 +1510,51 @@ export function ListingDetail({
                       )}
                     </div>
                   ) : (
-                    <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                      <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{canPayNow ? "Pay for this copy" : "Buy this copy"}</h3>
-                      <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
-                        {checkoutBusy
-                          ? "Starting checkout…"
-                          : canPayNow
-                            ? "Pay now"
-                            : paymentMode === "live"
-                              ? "Buy"
-                              : "Buy — test checkout"}
-                      </Button>
-                      <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                        {paymentMode === "unconfigured"
-                          ? "Checkout isn’t set up yet."
-                          : canPayNow
-                            ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
-                            : paymentMode === "live"
-                              ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
-                              : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
+                  <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                    <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{canPayNow ? "Pay for this copy" : "Buy this copy"}</h3>
+                    {giveaway ? (
+                      <p className="mb-3 rounded-xl border border-[#d4a574]/40 bg-[#d4a574]/10 p-3 text-sm text-[#f3ecdf]">
+                        Giveaway:{" "}
+                        <Link href={`/giveaways/${giveaway.id}`} className="hover:underline">
+                          {giveaway.title}
+                        </Link>{" "}
+                        <span className="text-[#b3a694]">
+                          · {giveaway.entryCount} {giveaway.entryCount === 1 ? "entry" : "entries"} — one entry per person, winner picked at random.
+                        </span>
                       </p>
-                      {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
-                    </div>
+                    ) : null}
+                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
+                      {checkoutBusy
+                        ? "Starting checkout…"
+                        : canPayNow
+                          ? "Pay now"
+                          : paymentMode === "live"
+                            ? "Buy"
+                            : "Buy — test checkout"}
+                    </Button>
+                    {forSale && !canPayNow ? (
+                      <label className="mt-3 flex max-w-xs flex-col gap-1 text-sm text-[#f3ecdf]">
+                        Coupon code (optional)
+                        <input
+                          value={couponCode}
+                          onChange={(event) => setCouponCode(event.target.value)}
+                          placeholder="WELCOME10"
+                          className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                        />
+                      </label>
+                    ) : null}
+                    <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                      {paymentMode === "unconfigured"
+                        ? "Checkout isn’t set up yet."
+                        : canPayNow
+                          ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
+                          : paymentMode === "live"
+                            ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                            : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
+                    </p>
+                    {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
+                  </div>
                   )}
-
                   <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                     <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
                     {isDrop ? <p className="text-sm text-[#b3a694]">Drops sell by claim — offers aren’t taken on a drop.</p> : null}
