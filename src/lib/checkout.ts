@@ -6,7 +6,6 @@ import { getListing } from "./marketplace-store";
 import { createOrder, extendAuctionPaymentWindow, recordOrderAttribution, releaseReservation, reserveListing } from "./order-store";
 import { fulfillmentForProductType } from "./product-types";
 import { listingDisplayTitle } from "./public-listing";
-import { normalizeReferrerId, referrerFromCookieHeader } from "./referrals";
 import { buildSellerSignupLink, isRegisteredSeller, isUnclaimedDiscordDraft, notifySellerOfInterest, pendingTransactionPath } from "./seller-loop";
 import { getStripe, stripeStatus } from "./stripe";
 import type { PublicListing } from "./marketplace";
@@ -52,10 +51,6 @@ export type CheckoutInput = {
   dropClaimId?: string;
   /** A coupon code for the listing seller (slice 15, fixed-price only). */
   couponCode?: string | null;
-  /** A referral code, usually from ?ref= on a shared listing link (slice 15). */
-  referralCode?: string | null;
-  /** Raw Cookie header, for the /r/<sellerId> referral cookie (slice 15). */
-  cookieHeader?: string | null;
 };
 
 export type CheckoutSession = { id: string; url: string | null };
@@ -267,10 +262,12 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
     discountCents = applied.discountCents;
     amountCents = applied.finalCents;
   }
-  // Slice 15 — referrals: the referrer is whoever shared the link
-  // (usually the seller themself). A buyer referring themself is not
-  // attribution. Recorded on the order below, shown on the dashboard.
-  const referrerId = normalizeReferrerId(input.referralCode ?? referrerFromCookieHeader(input.cookieHeader ?? null), input.buyerId);
+  // Slice 15 (redesigned, spec §16.3): referrals are NOT attributed
+  // at checkout — a /r/ link cannot attribute a purchase, so no
+  // referrer is read here and none is recorded on the order.
+  // Attribution happens at sign-up (users.referred_by, migration
+  // 025); the old orders.referrer_id column keeps its history but
+  // nothing writes it anymore.
   const fee = deps.computeFeeFn({ finalCents: amountCents, buyerId: input.buyerId, sellerId: listing.sellerId });
   // A drop claim IS the hold — the listing is never reserved for a
   // drop checkout, or one buyer would lock the whole drop for
@@ -360,12 +357,11 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
       unconfigured: true,
     };
   }
-  // Slice 15: record the coupon + referral on the order (best-effort
-  // — a pre-023 database answers false and checkout still succeeds).
+  // Slice 15: record the coupon on the order (best-effort — a pre-023
+  // database answers false and checkout still succeeds).
   await deps.recordOrderAttributionFn(orderId, {
     couponCode: appliedCouponCode ?? undefined,
     discountCents: discountCents > 0 ? discountCents : undefined,
-    referrerId: referrerId ?? undefined,
   }).catch(() => undefined);
   return { ok: true, url: session.url, orderId, testMode, amountCents, ...(discountCents > 0 ? { discountCents, couponCode: appliedCouponCode } : {}) };
 }

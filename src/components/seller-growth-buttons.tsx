@@ -23,7 +23,8 @@ export function ReferralLinkBox({ referralLink }: { referralLink: string }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-[#b3a694]">
-        Share this link — anyone who buys through it is counted as your referral on the order, and shows up in the numbers above.
+        Share this link — anyone who signs up through it is counted as your referral. A purchase through the link alone doesn&apos;t count:
+        attribution happens when they create their account.
       </p>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input

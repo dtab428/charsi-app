@@ -21,8 +21,8 @@ export const metadata: Metadata = { title: "Seller dashboard · Charsi" };
  * orders, products and customers — payment-confirmed sales only — plus
  * coupons, the referral link, and giveaways. Everything here is the
  * caller's own data (§9 safety). When payments (009) is not applied
- * the page shows the setup notice instead of zeros; coupon/referral
- * numbers read zero until 023 lands.
+ * the page shows the setup notice instead of zeros; coupon numbers
+ * read zero until 023 lands, referral numbers until 025 lands.
  */
 export default async function SellerDashboardPage() {
   const user = await currentUser();
@@ -96,8 +96,16 @@ async function SellerBody({ userId }: { userId: string }) {
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Referrals</h3>
         <p className="text-sm text-[#f3ecdf]">
-          {dashboard.referralOrderCount} sale{dashboard.referralOrderCount === 1 ? "" : "s"} came through your link · {money(dashboard.referralRevenueCents / 100, "USD")}
+          {dashboard.referralSignupCount} {dashboard.referralSignupCount === 1 ? "person" : "people"} signed up through your link ·{" "}
+          {dashboard.referralActivatedCount} completed a first sale or purchase
         </p>
+        <p className="mt-1 text-sm text-[#b3a694]">
+          Referrals count at sign-up: someone who creates their Charsi account through your link is yours, and their first sale or purchase is
+          what a future reward would trigger on. The reward itself hasn&apos;t been decided yet.
+        </p>
+        {!dashboard.referralAvailable ? (
+          <p className="mt-2 text-xs text-[#b3a694]">Referral numbers need migration 025 — apply it in Neon and they start counting.</p>
+        ) : null}
         <div className="mt-3">
           <ReferralLinkBox referralLink={referralLinkForSeller(origin, userId)} />
         </div>
@@ -127,7 +135,7 @@ async function SellerBody({ userId }: { userId: string }) {
           <p className="mt-4 text-sm text-[#b3a694]">No coupons yet — create one above. Buyers apply it at checkout on your fixed-price listings.</p>
         )}
         {!dashboard.attributionAvailable ? (
-          <p className="mt-3 text-xs text-[#b3a694]">Coupon and referral numbers need migration 023 — apply it in Neon and they start counting.</p>
+          <p className="mt-3 text-xs text-[#b3a694]">Coupon numbers need migration 023 — apply it in Neon and they start counting.</p>
         ) : null}
       </section>
 
