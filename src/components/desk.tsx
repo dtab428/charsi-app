@@ -735,10 +735,6 @@ export function Desk() {
         ) : null}
       </main>
 
-      <footer className="mx-auto max-w-[1200px] px-4 pt-4 pb-10 text-xs leading-relaxed text-[#b3a694]">
-        Card data and images are © Pokémon, Nintendo, Creatures, and GAME FREAK. Charsi isn’t affiliated with them, or with eBay, TCGplayer, Cardmarket, Goldin, Facebook, or Discord. Prices come from TCGdex (TCGplayer and Cardmarket) unless a Scrydex key is connected. eBay listings load with an eBay application key. Goldin, Facebook Marketplace, and Discord are links and hand-typed notes, not a scrape.
-      </footer>
-
       <Dialog open={zoom != null} onOpenChange={(open) => !open && setZoom(null)}>
         <DialogContent className="bg-[#1c1814] sm:max-w-3xl">
           {zoom ? (

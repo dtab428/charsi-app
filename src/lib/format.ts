@@ -167,3 +167,28 @@ export function sheetDate(): string {
     year: "numeric",
   }).format(new Date());
 }
+
+/**
+ * Order-history polish (§32): a plain relative date for an ISO date
+ * ("2026-11-14" → "3 weeks ago"), falling back to the short date when the
+ * input is not a plain date. Pure — `now` is injectable for tests.
+ */
+export function relativeDateLabel(value: string, now = new Date()): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const days = Math.round((today.getTime() - date.getTime()) / (24 * 60 * 60 * 1000));
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  if (days < 30) {
+    const weeks = Math.round(days / 7);
+    return weeks === 1 ? "1 week ago" : `${weeks} weeks ago`;
+  }
+  if (days < 365) {
+    const months = Math.round(days / 30);
+    return months === 1 ? "1 month ago" : `${months} months ago`;
+  }
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(date);
+}

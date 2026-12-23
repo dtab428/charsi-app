@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMe } from "@/components/account-menu";
 
 /**
  * Slice 25 — the logged-out front door. Signed-in users never see this:
@@ -303,6 +304,14 @@ const HOW_STEPS = [
 
 export function LandingPage() {
   const rootRef = useReveal();
+  // Auth-aware CTAs (§28): the landing is the logged-out front door, but
+  // /about renders it for signed-in users too — they must never see a
+  // "Sign in with Discord" button while signed in. Until the session is
+  // known the sign-in CTA still renders (same as the header's loading
+  // state), so the signed-out first paint is unchanged.
+  const { me, known } = useMe();
+  const signedIn = known && me?.user != null;
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div ref={rootRef} className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
@@ -310,20 +319,60 @@ export function LandingPage() {
           <Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">
             Charsi
           </Link>
-          <div className="flex items-center gap-2">
+          {/* Desktop CTAs (§38.1): hidden below md so the mobile header is
+              one row — the hero below carries both CTAs, so nothing is
+              lost by moving the header's copies into the menu. */}
+          <div className="hidden items-center gap-2 md:flex">
             <Link
               href={JOIN_HREF}
               className="inline-flex h-9 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground"
             >
               Add Charsi to your server
             </Link>
-            <Link
-              href={SIGNIN_HREF}
-              className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
-            >
-              Sign in with Discord
-            </Link>
+            {signedIn ? (
+              <Link
+                href="/"
+                className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
+              >
+                Go to your Desk
+              </Link>
+            ) : (
+              <Link
+                href={SIGNIN_HREF}
+                className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
+              >
+                Sign in with Discord
+              </Link>
+            )}
           </div>
+          <button
+            type="button"
+            className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10 md:hidden"
+            aria-expanded={menuOpen}
+            aria-controls="landing-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? "Close menu" : "Menu"}
+          </button>
+          {menuOpen ? (
+            <div id="landing-menu" className="absolute inset-x-0 top-full z-40 flex flex-col items-start gap-1 border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+              <Link
+                href={JOIN_HREF}
+                className="inline-flex h-9 w-full items-center rounded-lg bg-primary px-2 text-sm font-medium text-primary-foreground"
+              >
+                Add Charsi to your server
+              </Link>
+              {signedIn ? (
+                <Link href="/" className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10">
+                  Go to your Desk
+                </Link>
+              ) : (
+                <Link href={SIGNIN_HREF} className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10">
+                  Sign in with Discord
+                </Link>
+              )}
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -353,7 +402,7 @@ export function LandingPage() {
               See the tour
             </Link>
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Members never pay</p>
+          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Then $19/mo + 2% per sale, paid by the seller</p>
           <div className="mt-10">
             <HeroVisual />
             <p className="sr-only">
@@ -435,8 +484,8 @@ export function LandingPage() {
           </ol>
           <div className="landing-reveal mt-8 rounded-2xl border border-white/10 bg-card p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
             <p className="leading-relaxed">
-              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 1% per sale</strong> for the server. Members never
-              pay.
+              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 2% per sale</strong>, paid by the seller —
+              about 5% total with Stripe.
             </p>
             <Link
               href={JOIN_HREF}
@@ -462,12 +511,21 @@ export function LandingPage() {
             >
               Add Charsi to your server
             </Link>
-            <Link
-              href={SIGNIN_HREF}
-              className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
-            >
-              Sign in with Discord
-            </Link>
+            {signedIn ? (
+              <Link
+                href="/"
+                className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
+              >
+                Go to your Desk
+              </Link>
+            ) : (
+              <Link
+                href={SIGNIN_HREF}
+                className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
+              >
+                Sign in with Discord
+              </Link>
+            )}
           </div>
           <p className="mx-auto mt-10 max-w-xl text-xs leading-relaxed text-muted-foreground">
             Tour scenes follow the Charsi feature set. Scenes marked &ldquo;Live in beta&rdquo; run in the test server

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
 import { Geist, Instrument_Serif } from "next/font/google";
 import { CurrencyProvider } from "@/components/currency";
+import { SiteFooter } from "@/components/site-footer";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
@@ -23,13 +23,14 @@ export const metadata: Metadata = {
   description: "Lay down a Pokémon card list. Pull the pictures, then open the market around each card.",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geist.variable} ${serif.variable} dark h-full antialiased`}>
       <body className="min-h-full bg-background font-sans text-foreground">
         <CurrencyProvider>
           <TooltipProvider>
             {children}
+            <SiteFooter />
             <Toaster />
           </TooltipProvider>
         </CurrencyProvider>
