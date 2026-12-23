@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS discord_imports (
   guild_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,
   author_id TEXT NOT NULL,
-  listing_id TEXT REFERENCES listings (id),
+  listing_id UUID REFERENCES listings (id),
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'skipped', 'failed')),
   message_text TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
