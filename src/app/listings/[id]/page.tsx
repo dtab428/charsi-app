@@ -6,6 +6,7 @@ import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
 import { isRegisteredSeller } from "@/lib/seller-loop";
+import { getSellerReputation, reputationLine } from "@/lib/reputation";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -54,6 +55,11 @@ export default async function ListingPage({
   const canPayNow = orderUnpaid && order?.buyerId === user?.id;
   const stripe = stripeStatus();
   const paymentMode = stripe === "test" || stripe === "live" ? stripe : "unconfigured";
+  // Slice 10: the seller's unified reputation score (spec §19.3) —
+  // completed sales, disputes, account age. No guild context on the
+  // web, so the role part is not counted here; Discord embeds count
+  // it. A missing 009 reads as no sales yet, never an error page.
+  const reputation = await getSellerReputation(listing.sellerId).catch(() => null);
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -63,6 +69,7 @@ export default async function ListingPage({
           viewerId={user?.id ?? null}
           paymentMode={paymentMode}
           canPayNow={canPayNow}
+          sellerReputation={reputation ? reputationLine(reputation) : null}
           orderUnpaid={orderUnpaid}
           highlightOfferId={highlightOfferId}
           pendingPurchase={pendingPurchase}
