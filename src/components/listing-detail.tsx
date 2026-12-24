@@ -223,14 +223,16 @@ export function ListingDetail({
   // Slice 15: a coupon code for this seller's listing (fixed-price
   // only — auctions reject coupons server-side), and the referral
   // remembered from ?ref= on a shared listing link (/r/<sellerId>
-  // remembers it in a cookie instead). Both ride along to checkout.
+  // remembers it in a cookie instead). The referral is stored in the
+  // same 30-day cookie the /r/ route sets, so a later sign-in can
+  // attribute it at account creation — it never rides to checkout.
   const [couponCode, setCouponCode] = useState("");
   useEffect(() => {
     try {
       const ref = new URLSearchParams(window.location.search).get("ref");
-      if (ref) window.sessionStorage.setItem("charsi_ref", ref);
+      if (ref) document.cookie = `charsi_ref=${encodeURIComponent(ref)}; Path=/; Max-Age=2592000; SameSite=Lax`;
     } catch {
-      // No storage available — checkout still works, without attribution.
+      // No cookie available — sign-up still works, without attribution.
     }
   }, []);
   const [reprice, setReprice] = useState("");
@@ -451,19 +453,12 @@ export function ListingDetail({
   async function startCheckout() {
     setCheckoutBusy(true);
     setCheckoutError(null);
-    let referralCode: string | null = null;
-    try {
-      referralCode = window.sessionStorage.getItem("charsi_ref");
-    } catch {
-      referralCode = null;
-    }
     const response = await fetch("/api/checkout", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         listingId: listing.id,
         ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
-        ...(referralCode ? { referralCode } : {}),
       }),
     });
     const payload = (await response.json()) as { error?: string; url?: string };

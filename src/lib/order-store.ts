@@ -190,11 +190,14 @@ export async function getOrderDropClaimId(orderId: string): Promise<string | nul
 }
 
 /**
- * Record coupon + referral attribution on an order (slice 15,
- * migration 023). Best-effort: a pre-023 database has no such columns,
- * so the update fails and this returns false — checkout never fails
- * for it, the order simply carries no attribution. Callers pass only
- * the fields they have; omitted fields are left alone.
+ * Record coupon attribution on an order (slice 15, migration 023).
+ * Best-effort: a pre-023 database has no such columns, so the update
+ * fails and this returns false — checkout never fails for it, the
+ * order simply carries no attribution. Callers pass only the fields
+ * they have; omitted fields are left alone. The referrerId field is
+ * kept for the rows checkout used to write (pre-redesign): attribution
+ * now happens at sign-up, not at checkout (spec §16.3), so nothing
+ * passes a referrer anymore.
  */
 export async function recordOrderAttribution(
   orderId: string,

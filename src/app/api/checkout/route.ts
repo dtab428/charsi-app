@@ -13,10 +13,11 @@ import { createCheckoutSession } from "@/lib/checkout";
  * soft reservation, and an unpaid order the webhook flips to paid.
  *
  * Merge note (slice 16 onto main): the funnel carries the drop-claim
- * path (slice 13), product-type naming (slice 14), coupons +
- * referrals (slice 15), and the seller loop (slice 17) — the web
- * route passes their inputs through (dropClaimId, couponCode,
- * referralCode, cookie) and surfaces sellerNotified / discountCents.
+ * path (slice 13), product-type naming (slice 14), coupons
+ * (slice 15), and the seller loop (slice 17) — the web route passes
+ * their inputs through (dropClaimId, couponCode) and surfaces
+ * sellerNotified / discountCents. Referrals are NOT passed through:
+ * attribution happens at sign-up, not at checkout (spec §16.3).
  */
 export async function POST(request: Request) {
   const checked = await guardWrite(request, "checkout");
@@ -26,7 +27,6 @@ export async function POST(request: Request) {
   if (!listingId) return Response.json({ error: "Pick a listing first." }, { status: 400 });
   const dropClaimId = typeof input?.dropClaimId === "string" ? input.dropClaimId : undefined;
   const couponCode = typeof input?.couponCode === "string" ? input.couponCode : undefined;
-  const referralCode = typeof input?.referralCode === "string" ? input.referralCode : undefined;
   try {
     const result = await createCheckoutSession({
       listingId,
@@ -35,8 +35,6 @@ export async function POST(request: Request) {
       origin: appOrigin(request),
       dropClaimId,
       couponCode,
-      referralCode,
-      cookieHeader: request.headers.get("cookie"),
     });
     if (!result.ok) {
       return Response.json(
