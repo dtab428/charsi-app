@@ -102,19 +102,33 @@ export function sharedGuildIds(userGuildIds: string[], enlistedGuildIds: string[
  * 027) so the /servers/join picker can list the servers the user
  * owns or manages. When the caller has no snapshot (older callers),
  * the previous snapshot is left alone.
+ *
+ * Slice 15 (redesigned, spec §16.3): `referredBy` is the referrer
+ * recorded on the account at creation — attribution at sign-up. The
+ * first referrer wins: an existing row keeps the referrer it already
+ * has, so a returning user is never re-attributed. When migration
+ * 030 (users.referred_by) is not applied yet, the write with the
+ * column fails and is retried without it — the identity row still
+ * lands, only the attribution is missed until 030 is applied.
  */
 export async function recordSignIn(
   user: { id: string; name: string; avatar: string | null },
   userGuildIds: string[],
   guildSnapshot?: unknown,
+  referredBy?: string | null,
 ): Promise<void> {
-  try {
+  const write = async (withReferrer: boolean) => {
     await dbTx(async (query) => {
       await query(
-        `INSERT INTO users (id, name, avatar_url, first_seen_at, last_seen_at)
-         VALUES ($1, $2, $3, now(), now())
-         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now()`,
-        [user.id, user.name, user.avatar],
+        withReferrer
+          ? `INSERT INTO users (id, name, avatar_url, first_seen_at, last_seen_at, referred_by)
+             VALUES ($1, $2, $3, now(), now(), $4)
+             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now(),
+               referred_by = COALESCE(users.referred_by, EXCLUDED.referred_by)`
+          : `INSERT INTO users (id, name, avatar_url, first_seen_at, last_seen_at)
+             VALUES ($1, $2, $3, now(), now())
+             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now()`,
+        withReferrer ? [user.id, user.name, user.avatar, referredBy] : [user.id, user.name, user.avatar],
       );
       const enlisted = await query<{ guild_id: string }>(`SELECT guild_id FROM discord_servers WHERE enabled`);
       const shared = sharedGuildIds(userGuildIds, enlisted.map((row) => row.guild_id));
@@ -123,8 +137,21 @@ export async function recordSignIn(
         await query(`INSERT INTO user_guilds (user_id, guild_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user.id, guildId]);
       }
     });
+  };
+  try {
+    await write(Boolean(referredBy));
   } catch {
-    // Sign-in stands without the record; see the doc comment above.
+    // Pre-030 database: the referred_by column is not there yet.
+    // Retry without it so the identity row still lands.
+    if (referredBy) {
+      try {
+        await write(false);
+      } catch {
+        // Sign-in stands without the record; see the doc comment above.
+      }
+    }
+    // Without a referrer there is nothing to retry; sign-in stands
+    // without the record (see the doc comment above).
   }
   if (guildSnapshot !== undefined) {
     try {

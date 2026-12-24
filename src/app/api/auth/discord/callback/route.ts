@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { referrerForSignup } from "@/lib/referrals";
 import { appOrigin, discordConfigured, OAUTH_COOKIE, sessionCookie, unseal } from "@/lib/session";
 import { landingPath, recordSignIn } from "@/lib/seller-loop";
 
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${OAUTH_COOKIE}=`))
     ?.slice(OAUTH_COOKIE.length + 1);
-  const expected = unseal<{ state: string; next?: unknown }>(stored);
+  const expected = unseal<{ state: string; next?: unknown; ref?: unknown }>(stored);
   if (!code || !state || !expected || expected.state !== state) return fail("failed");
 
   try {
@@ -82,7 +83,14 @@ export async function GET(request: Request) {
       avatar: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64` : null,
       provider: "discord" as const,
     };
-    await recordSignIn(sessionUser, guildIds, guildSnapshot);
+    // Slice 15 (redesigned, spec §16.3): attribution at sign-up.
+    // The referrer rode through the OAuth flow in the sealed state
+    // payload; it is recorded on the account at creation — first
+    // referrer wins, a returning user is never re-attributed, and
+    // referring yourself is not attribution. Best-effort, like the
+    // rest of recordSignIn: a missed write never fails the sign-in.
+    const referrerId = referrerForSignup(typeof expected.ref === "string" ? expected.ref : null, user.id);
+    await recordSignIn(sessionUser, guildIds, guildSnapshot, referrerId);
     const cookie = sessionCookie(sessionUser);
     if (!cookie) return fail("unconfigured");
     // Slice 17: land directly on the pending transaction when the
