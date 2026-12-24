@@ -1,11 +1,12 @@
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
 
 /**
- * Server subscription + billing (slice 12, spec §16.3, §17.3, §19.3).
- * The revenue model, decided Dec 23 (superseding Dec 22's 1%) — free
- * 30-day pilot, then $19/month server subscription + 2% per sale
- * through Charsi, paid by the seller, plus Stripe ~2.9% + 30¢ (~5%
- * total); the server owner pays only the $19/month.
+ * Server subscription + billing (slice 12, spec §16.3, §17.4, §19.3).
+ * The revenue model, decided Dec 23 — free 30-day pilot, then $19/month
+ * server subscription + 2% per sale, paid by the seller, + Stripe
+ * ~2.9% + 30¢ (~3%), about 5% total on a sale. The server owner pays
+ * ONLY the $19/month subscription, never the per-sale cut. Members
+ * use the site free, and paid perks come later.
  *
  * Stripe TEST MODE ONLY. Nothing here creates a charge, a subscription,
  * or a payout, and nothing here assumes a charge pattern: the
@@ -32,9 +33,9 @@ import { dbOne, dbQuery, isDbNotSetupError } from "./db";
  */
 
 export const PILOT_DAYS = 30;
-/** $19/month server subscription, in cents (decided Dec 22). */
+/** $19/month server subscription, in cents (decided Dec 23). */
 export const SERVER_SUBSCRIPTION_CENTS = 1900;
-/** Charsi's per-sale take, in basis points: 2% (decided Dec 23). */
+/** Charsi's per-sale take, in basis points: 2% (decided Dec 23, spec §17.4). */
 export const PLATFORM_FEE_BPS = 200;
 /** Stripe card-processing estimate, in basis points: ~3% (§19.3). */
 export const STRIPE_PROCESSING_BPS_ESTIMATE = 300;
@@ -108,12 +109,14 @@ export function billingStatusLabel(status: BillingStatus, daysLeft: number | nul
 
 /**
  * Pure: the fee framing for sellers (§19.3). Stripe processing ~3% +
- * Charsi 1% = ~4% total, vs eBay ~13%+. The $19/month server
- * subscription is separate — the server admin pays it, members never
- * pay.
+ * Charsi 2% = ~5% total, vs eBay ~13%+. On a $100 sale that is ~$3.20
+ * Stripe + $2.00 Charsi = ~$5.20 total, paid by the seller. The
+ * $19/month server subscription is separate — the server owner pays
+ * only that, never the per-sale cut. Members use the site free, and
+ * paid perks come later.
  */
 export function feeFramingLine(): string {
-  return "About 5% total per sale — ~2.9% Stripe processing + 2% Charsi, paid by the seller — vs eBay's ~13%+. Your server's $19/month subscription covers the rest.";
+  return "About 5% total per sale — ~3% Stripe processing + 2% Charsi — vs eBay's ~13%+. On a $100 sale that's about $3.20 Stripe + $2.00 Charsi = ~$5.20 total, paid by the seller. The server owner pays only the $19/month subscription; members use the site free, and paid perks come later.";
 }
 
 /**

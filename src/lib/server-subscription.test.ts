@@ -14,19 +14,19 @@ import {
 // through a fake client; no live service is ever hit.
 
 describe("saleBreakdown", () => {
-  it("shows the full math on a $100 sale: ~$3.20 Stripe + $1.00 Charsi", () => {
+  it("shows the full math on a $100 sale: ~$3.20 Stripe + $2.00 Charsi", () => {
     const breakdown = saleBreakdown(10000);
     assert.equal(breakdown.stripeCents, 320);
-    assert.equal(breakdown.charsiCents, 100);
-    assert.equal(breakdown.totalCents, 420);
-    assert.equal(breakdown.remainingCents, 9580);
+    assert.equal(breakdown.charsiCents, 200);
+    assert.equal(breakdown.totalCents, 520);
+    assert.equal(breakdown.remainingCents, 9480);
   });
 
-  it("scales: a $10 sale is $0.59 Stripe + $0.10 Charsi", () => {
+  it("scales: a $10 sale is $0.59 Stripe + $0.20 Charsi", () => {
     const breakdown = saleBreakdown(1000);
     assert.equal(breakdown.stripeCents, 59);
-    assert.equal(breakdown.charsiCents, 10);
-    assert.equal(breakdown.totalCents, 69);
+    assert.equal(breakdown.charsiCents, 20);
+    assert.equal(breakdown.totalCents, 79);
   });
 
   it("a $0 sale takes nothing", () => {
@@ -34,12 +34,12 @@ describe("saleBreakdown", () => {
     assert.deepEqual(breakdown, { saleCents: 0, stripeCents: 0, charsiCents: 0, totalCents: 0, remainingCents: 0 });
   });
 
-  it("the one-line framing names both cuts and the open question", () => {
+  it("the one-line framing names both cuts and the seller as payer", () => {
     const line = saleBreakdownLine(10000);
     assert.match(line, /\$3\.20 to Stripe/);
-    assert.match(line, /\$1\.00 to Charsi/);
-    assert.match(line, /\$4\.20 total/);
-    assert.match(line, /still open/);
+    assert.match(line, /\$2\.00 to Charsi/);
+    assert.match(line, /\$5\.20 total/);
+    assert.match(line, /paid by the seller/);
     assert.doesNotMatch(line, /just 1%/);
   });
 });

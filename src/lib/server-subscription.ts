@@ -20,18 +20,18 @@ import { getStripe, stripeStatus } from "./stripe";
  * already has a subscription id stored returns it instead of
  * creating a second one.
  *
- * Fee math (§17.4, decided): $19/month + 1% per sale through Charsi
- * + Stripe's standard cut (~2.9% + 30¢). Who bears the Stripe fee —
- * buyer or seller — is OPEN and is not decided here; the breakdown
- * below shows the total taken from a sale, not who pays it.
+ * Fee math (§17.4, decided Dec 23): $19/month + 2% per sale through
+ * Charsi, paid by the seller, + Stripe's standard cut (~2.9% + 30¢)
+ * — about 5% total on a sale. The breakdown below shows the total
+ * taken from a sale.
  */
 
 /** Free pilot / subscription trial length in days (spec §17.3). */
 export const SUBSCRIPTION_TRIAL_DAYS = 30;
 /** $19/month server subscription, in cents. */
 export const SUBSCRIPTION_MONTHLY_CENTS = 1900;
-/** Charsi's per-sale take, in basis points: 1%. */
-export const SUBSCRIPTION_PER_SALE_BPS = 100;
+/** Charsi's per-sale take, in basis points: 2% (decided Dec 23, spec §17.4). */
+export const SUBSCRIPTION_PER_SALE_BPS = 200;
 /** Stripe's standard card-processing cut, in basis points: ~2.9%. */
 export const STRIPE_CUT_BPS = 290;
 /** Stripe's standard per-transaction fee, in cents: 30¢. */
@@ -42,7 +42,7 @@ export type SaleBreakdown = {
   saleCents: number;
   /** Stripe's standard cut in cents (~2.9% + 30¢). */
   stripeCents: number;
-  /** Charsi's 1% in cents. */
+  /** Charsi's 2% in cents. */
   charsiCents: number;
   /** Total taken from the sale in cents (Stripe + Charsi). */
   totalCents: number;
@@ -52,7 +52,7 @@ export type SaleBreakdown = {
 
 /**
  * Pure: the full price math for one sale. On a $100 sale that is
- * ~$3.20 Stripe + $1.00 Charsi = ~$4.20 total — never "just 1%".
+ * ~$3.20 Stripe + $2.00 Charsi = ~$5.20 total — never "just 2%".
  */
 export function saleBreakdown(saleCents: number): SaleBreakdown {
   const sale = Math.max(0, Math.round(saleCents));
@@ -66,7 +66,7 @@ export function saleBreakdown(saleCents: number): SaleBreakdown {
 export function saleBreakdownLine(saleCents: number): string {
   const breakdown = saleBreakdown(saleCents);
   const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-  return `On a ${dollars(breakdown.saleCents)} sale: ${dollars(breakdown.stripeCents)} to Stripe (~2.9% + 30¢) + ${dollars(breakdown.charsiCents)} to Charsi (1%) = ${dollars(breakdown.totalCents)} total. Who pays Stripe's cut — buyer or seller — is still open.`;
+  return `On a ${dollars(breakdown.saleCents)} sale: ${dollars(breakdown.stripeCents)} to Stripe (~2.9% + 30¢) + ${dollars(breakdown.charsiCents)} to Charsi (2%) = ${dollars(breakdown.totalCents)} total, paid by the seller.`;
 }
 
 export class StripeNotTestModeError extends Error {

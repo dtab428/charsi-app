@@ -119,9 +119,10 @@ export default async function JoinServerPage({
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Add your server</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
             Turn your Discord server into a marketplace. Your members&apos; trade posts become listings, and your server gets a branded
-            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, plus Stripe&apos;s
-            standard cut (~2.9% + 30¢). Members use the site free, and paid perks come later — roles and the Seller badge are never
-            sold to individual users.
+            storefront on Charsi — free for 30 days, then ${monthlyDollars}/month + {perSalePercent}% per sale, paid by the seller,
+            plus Stripe&apos;s standard cut (~2.9% + 30¢). The server owner pays only the ${monthlyDollars}/month subscription, never the
+            per-sale cut. Members use the site free, and paid perks come later — roles and the Seller badge are never sold to
+            individual users.
           </p>
         </div>
 

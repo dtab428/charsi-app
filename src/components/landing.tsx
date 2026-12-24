@@ -484,8 +484,9 @@ export function LandingPage() {
           </ol>
           <div className="landing-reveal mt-8 rounded-2xl border border-white/10 bg-card p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
             <p className="leading-relaxed">
-              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 2% per sale</strong>, paid by the seller —
-              about 5% total with Stripe.
+              <strong>Free 30-day pilot</strong>, then <strong>$19/mo + 2% per sale</strong>, paid by the seller, plus Stripe
+              ~2.9% + 30¢ — about 5% total on a sale (on $100, about $3.20 Stripe + $2.00 Charsi = ~$5.20). The server owner
+              pays only the $19/mo subscription. Members use the site free, and paid perks come later.
             </p>
             <Link
               href={JOIN_HREF}

@@ -21,7 +21,7 @@ import type { PublicListing } from "./marketplace";
  *
  * Slice 12 dependency (unmerged — PR #30, branch discord-slice-12):
  * this slice does NOT rebuild it. Drop claim orders go through the
- * existing computeFee seam in src/lib/fees.ts as-is, so the 1% take
+ * existing computeFee seam in src/lib/fees.ts as-is, so the 2% take
  * flows automatically when slice 12 merges. The integration points
  * slice 12 (and slice 11's guild config) will wire at merge time are
  * named in the PR body, not built here: the Seller badge on the drop
