@@ -248,6 +248,56 @@ export async function saveDigest(input: {
   }
 }
 
+/**
+ * Overwrite the stored digest for a server + period + start — the
+ * manual "Check again" refresh. Same row as saveDigest, but a second
+ * write replaces the summary/highlights/notes/stats instead of
+ * no-op-ing: a refresh that found new posts must show the new digest,
+ * not the stale one. The cron/page path keeps using saveDigest, so a
+ * re-run there can never clobber a good digest. generated_at moves to
+ * now() so the next refresh can tell what is new since this one.
+ */
+export async function replaceDigest(input: {
+  guildId: string;
+  period: DigestPeriod;
+  periodStart: string;
+  periodEnd: string;
+  summary: string;
+  highlights: DigestHighlight[];
+  notes: DigestNote[];
+  stats: DigestStats;
+}): Promise<ServerDigest | null> {
+  try {
+    const row = await dbOne<Parameters<typeof toDigest>[0]>(
+      `INSERT INTO server_digests (guild_id, period, period_start, period_end, summary, highlights, notes, stats)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (guild_id, period, period_start) DO UPDATE SET
+         period_end = EXCLUDED.period_end,
+         summary = EXCLUDED.summary,
+         highlights = EXCLUDED.highlights,
+         notes = EXCLUDED.notes,
+         stats = EXCLUDED.stats,
+         generated_at = now()
+       RETURNING ${DIGEST_COLS}`,
+      [
+        input.guildId,
+        input.period,
+        input.periodStart,
+        input.periodEnd,
+        input.summary,
+        JSON.stringify(input.highlights),
+        JSON.stringify(input.notes),
+        JSON.stringify(input.stats),
+      ],
+    );
+    if (row) return toDigest(row);
+    return getLatestDigest(input.guildId, input.period);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
 const IMPORT_COLS_WITH_NAME =
   "message_id, channel_id, author_id, author_name, listing_id, status, message_text, created_at";
 const IMPORT_COLS = "message_id, channel_id, author_id, listing_id, status, message_text, created_at";

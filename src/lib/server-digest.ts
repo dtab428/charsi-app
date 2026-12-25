@@ -8,6 +8,7 @@ import {
   hasEarlierListing,
   listGuildListingsInWindow,
   listRecentImports,
+  replaceDigest,
   saveDigest,
   type DigestHighlight,
   type DigestListing,
@@ -17,6 +18,9 @@ import {
   type DigestStats,
   type ServerDigest,
 } from "./server-digest-store";
+
+// Re-exported so the refresh route and button can type the period.
+export type { DigestPeriod };
 
 /**
  * Server digests — generation (spec §27, slice 24).
@@ -259,6 +263,8 @@ export type DigestDeps = {
   summarize?: (prompt: string) => Promise<GeminiResult>;
   resolveUsernames?: (ids: string[]) => Promise<Map<string, string>>;
   cardName?: (cardId: string) => string;
+  /** Refresh only: minimum gap between two regenerations for one server + period. */
+  cooldownMs?: number;
 };
 
 async function defaultResolveUsernames(ids: string[]): Promise<Map<string, string>> {
@@ -444,6 +450,116 @@ export async function getOrGenerateDigest(
   const latest = await getLatest(guildId, period);
   if (latest && latest.periodStart === window.periodStart) return latest;
   return generateDigest(guildId, period, serverName, deps);
+}
+
+export type RefreshStatus = "regenerated" | "nothing-new" | "quiet" | "checked-recently";
+
+export type RefreshDigestResult = {
+  status: RefreshStatus;
+  /** The digest to show: the fresh one after a regeneration, the stored one otherwise. Null when the window is quiet. */
+  digest: ServerDigest | null;
+  /** New since the stored digest was generated (0 when there was no stored digest). */
+  newMessages: number;
+  newListings: number;
+  /** True when a stored digest for this window already existed. */
+  hadDigest: boolean;
+};
+
+/** Five minutes between two regenerations for one server + period — a manual button must not hammer the Gemini free tier. */
+export const DIGEST_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+
+function plural(count: number, singular: string): string {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+/** Plain-language result for the refresh button — what happened, in one sentence, never a spinner with no answer. */
+export function refreshStatusMessage(result: RefreshDigestResult): string {
+  if (result.status === "regenerated") {
+    if (!result.hadDigest) {
+      return `Digest generated — ${plural(result.newMessages, "message")} and ${plural(result.newListings, "new listing")} in this window.`;
+    }
+    return `Digest updated — ${plural(result.newMessages, "new message")} and ${plural(result.newListings, "new listing")} since the last digest.`;
+  }
+  if (result.status === "nothing-new") {
+    return "Nothing new since your last digest — no new posts or listings in this window.";
+  }
+  if (result.status === "checked-recently") {
+    if (result.newMessages > 0 || result.newListings > 0) {
+      return `Checked just now — ${plural(result.newMessages, "new message")} and ${plural(result.newListings, "new listing")} since then. Try again in a few minutes.`;
+    }
+    return "Checked just now — try again in a few minutes.";
+  }
+  return "Still quiet — no posts or listings in this window yet.";
+}
+
+/**
+ * The manual "Check again" refresh for one server + period.
+ *
+ * Re-checks the current (last complete) window against the stored
+ * digest: when nothing arrived since the stored digest was generated,
+ * it answers "nothing-new" and spends no Gemini call; when new posts
+ * or listings arrived, it regenerates through the same generateDigest
+ * path the cron uses — but saving with replaceDigest, so the fresh
+ * digest overwrites the stale stored one (saveDigest would no-op on
+ * the UNIQUE and return the old row). A quiet window stores nothing
+ * and reports "quiet", same as the page. A refresh within the
+ * cooldown of the last generation answers "checked-recently" without
+ * regenerating, so the button cannot hammer the summarizer.
+ */
+export async function refreshDigest(
+  guildId: string,
+  period: DigestPeriod,
+  serverName: string,
+  deps: DigestDeps = {},
+): Promise<RefreshDigestResult> {
+  const now = deps.now ?? new Date();
+  const window = periodWindow(period, now);
+  const cooldownMs = deps.cooldownMs ?? DIGEST_REFRESH_COOLDOWN_MS;
+  const listImports = deps.listImports ?? listRecentImports;
+  const listListings = deps.listListings ?? listGuildListingsInWindow;
+  const getLatest = deps.getLatest ?? getLatestDigest;
+
+  const [imports, listings] = await Promise.all([
+    listImports(guildId, window.start, window.end),
+    listListings(guildId, window.start, window.end),
+  ]);
+  const latest = await getLatest(guildId, period);
+  const current = latest !== null && latest.periodStart === window.periodStart;
+
+  if (imports.length === 0 && listings.length === 0) {
+    return { status: "quiet", digest: current ? latest : null, newMessages: 0, newListings: 0, hadDigest: current };
+  }
+
+  if (!current) {
+    const fresh = await generateDigest(guildId, period, serverName, { ...deps, now });
+    return {
+      status: fresh ? "regenerated" : "quiet",
+      digest: fresh,
+      newMessages: imports.length,
+      newListings: listings.length,
+      hadDigest: false,
+    };
+  }
+
+  const generatedAt = new Date(latest.generatedAt).getTime();
+  const newMessages = imports.filter((message) => new Date(message.createdAt).getTime() > generatedAt).length;
+  const newListings = listings.filter(
+    (listing) => Math.max(new Date(listing.createdAt).getTime(), new Date(listing.updatedAt).getTime()) > generatedAt,
+  ).length;
+
+  if (now.getTime() - generatedAt < cooldownMs) {
+    return { status: "checked-recently", digest: latest, newMessages, newListings, hadDigest: true };
+  }
+  if (newMessages === 0 && newListings === 0) {
+    return { status: "nothing-new", digest: latest, newMessages: 0, newListings: 0, hadDigest: true };
+  }
+
+  const fresh = await generateDigest(guildId, period, serverName, {
+    ...deps,
+    now,
+    save: deps.save ?? replaceDigest,
+  });
+  return { status: "regenerated", digest: fresh ?? latest, newMessages, newListings, hadDigest: true };
 }
 
 export type DueDigestResult = {

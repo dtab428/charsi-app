@@ -11,6 +11,8 @@ import {
   parseDigestResponse,
   periodLabel,
   periodWindow,
+  refreshDigest,
+  refreshStatusMessage,
   type DigestDeps,
 } from "./server-digest";
 import type { DigestListing, DigestMessage, DigestPeriod, DigestStats, ServerDigest } from "./server-digest-store";
@@ -335,6 +337,201 @@ describe("getOrGenerateDigest", () => {
     assert.ok(result);
     assert.equal(result.periodStart, "2026-12-14");
     assert.equal(result.summary, "Fresh.");
+  });
+});
+
+describe("refreshDigest", () => {
+  const NOW = new Date("2026-12-24T15:00:00Z");
+  // Weekly window for NOW is Dec 14–21; the stored digest below covers it.
+  const stored = () => digest({ periodStart: "2026-12-14", periodEnd: "2026-12-21", generatedAt: "2026-12-21T07:00:00.000Z" });
+
+  function deps(overrides: Partial<DigestDeps> = {}): DigestDeps {
+    return {
+      now: NOW,
+      listImports: async () => [message()],
+      listListings: async () => [listing()],
+      getLatest: async () => stored(),
+      hasEarlier: async () => true,
+      save: async (input) => digest({ ...input, id: 9, generatedAt: NOW.toISOString() }),
+      resolveUsernames: async () => new Map(),
+      summarize: async () => Promise.resolve({ ok: true, text: JSON.stringify({ summary: "Fresh.", highlights: [], notes: [] }) }),
+      cardName,
+      ...overrides,
+    };
+  }
+
+  it("reports quiet and stores nothing when the window has no content", async () => {
+    let saved = 0;
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({
+        listImports: async () => [],
+        listListings: async () => [],
+        getLatest: async () => null,
+        save: async () => {
+          saved += 1;
+          return null;
+        },
+      }),
+    );
+    assert.equal(result.status, "quiet");
+    assert.equal(result.digest, null);
+    assert.equal(result.hadDigest, false);
+    assert.equal(saved, 0);
+    assert.match(refreshStatusMessage(result), /Still quiet/);
+  });
+
+  it("keeps the stored digest when the window went quiet after it was built", async () => {
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({ listImports: async () => [], listListings: async () => [] }),
+    );
+    assert.equal(result.status, "quiet");
+    assert.equal(result.digest?.id, stored().id);
+    assert.equal(result.hadDigest, true);
+  });
+
+  it("says nothing-new and spends no Gemini call when nothing arrived since the stored digest", async () => {
+    let summarized = 0;
+    let saved = 0;
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({
+        // Both rows predate the stored digest's generatedAt (Dec 21 07:00).
+        listImports: async () => [message({ createdAt: "2026-12-20T10:00:00.000Z" })],
+        listListings: async () => [listing({ createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" })],
+        summarize: async () => {
+          summarized += 1;
+          return Promise.resolve({ ok: true, text: "{}" });
+        },
+        save: async () => {
+          saved += 1;
+          return null;
+        },
+      }),
+    );
+    assert.equal(result.status, "nothing-new");
+    assert.equal(result.digest?.id, stored().id);
+    assert.equal(summarized, 0);
+    assert.equal(saved, 0);
+    assert.match(refreshStatusMessage(result), /Nothing new since your last digest/);
+  });
+
+  it("regenerates when new content arrived after the stored digest", async () => {
+    let saved = 0;
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({
+        // Late-content case: the stored digest was generated mid-window
+        // (before the window's last imports landed, e.g. a backfill),
+        // and a message + listing arrived after it.
+        getLatest: async () =>
+          digest({ periodStart: "2026-12-14", periodEnd: "2026-12-21", generatedAt: "2026-12-20T12:00:00.000Z" }),
+        listImports: async () => [message({ createdAt: "2026-12-20T18:00:00.000Z" })],
+        listListings: async () => [listing({ createdAt: "2026-12-20T18:00:00.000Z", updatedAt: "2026-12-20T18:00:00.000Z" })],
+        save: async (input) => {
+          saved += 1;
+          return digest({ ...input, id: 9, generatedAt: NOW.toISOString() });
+        },
+      }),
+    );
+    assert.equal(result.status, "regenerated");
+    assert.equal(result.newMessages, 1);
+    assert.equal(result.newListings, 1);
+    assert.equal(result.digest?.summary, "Fresh.");
+    assert.equal(result.digest?.id, 9);
+    assert.equal(saved, 1);
+    assert.match(refreshStatusMessage(result), /Digest updated — 1 new message and 1 new listing/);
+  });
+
+  it("answers checked-recently instead of regenerating inside the cooldown", async () => {
+    let saved = 0;
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({
+        // Stored digest for this window, generated 2 minutes before NOW.
+        // The window's message predates it, so nothing is new — the
+        // cooldown is what stops the regeneration here.
+        getLatest: async () => digest({ periodStart: "2026-12-14", periodEnd: "2026-12-21", generatedAt: "2026-12-24T14:58:00.000Z" }),
+        listImports: async () => [message({ createdAt: "2026-12-20T10:00:00.000Z" })],
+        listListings: async () => [listing({ createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" })],
+        save: async () => {
+          saved += 1;
+          return null;
+        },
+      }),
+    );
+    assert.equal(result.status, "checked-recently");
+    assert.equal(result.newMessages, 0);
+    assert.equal(saved, 0);
+    assert.match(refreshStatusMessage(result), /Checked just now — try again in a few minutes/);
+  });
+
+  it("generates the first digest when none is stored for the window", async () => {
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({ getLatest: async () => null }),
+    );
+    assert.equal(result.status, "regenerated");
+    assert.equal(result.hadDigest, false);
+    assert.equal(result.digest?.summary, "Fresh.");
+    assert.match(refreshStatusMessage(result), /Digest generated — 1 message and 1 new listing/);
+  });
+
+  it("generates when the stored digest is for an older window", async () => {
+    const result = await refreshDigest(
+      GUILD,
+      "weekly",
+      "dan's server 2",
+      deps({ getLatest: async () => digest({ periodStart: "2026-12-07", periodEnd: "2026-12-14" }) }),
+    );
+    assert.equal(result.status, "regenerated");
+    assert.equal(result.digest?.periodStart, "2026-12-14");
+  });
+});
+
+describe("refreshStatusMessage", () => {
+  const base = { digest: null, newMessages: 0, newListings: 0, hadDigest: false } as const;
+
+  it("names the counts on a first digest and on an update", () => {
+    assert.equal(
+      refreshStatusMessage({ ...base, status: "regenerated", newMessages: 3, newListings: 1 }),
+      "Digest generated — 3 messages and 1 new listing in this window.",
+    );
+    assert.equal(
+      refreshStatusMessage({ ...base, status: "regenerated", hadDigest: true, newMessages: 1, newListings: 2 }),
+      "Digest updated — 1 new message and 2 new listings since the last digest.",
+    );
+  });
+
+  it("says nothing-new and quiet plainly", () => {
+    assert.equal(
+      refreshStatusMessage({ ...base, status: "nothing-new", hadDigest: true }),
+      "Nothing new since your last digest — no new posts or listings in this window.",
+    );
+    assert.equal(
+      refreshStatusMessage({ ...base, status: "quiet" }),
+      "Still quiet — no posts or listings in this window yet.",
+    );
+  });
+
+  it("mentions new arrivals in the checked-recently message", () => {
+    assert.equal(
+      refreshStatusMessage({ ...base, status: "checked-recently", hadDigest: true, newMessages: 2, newListings: 0 }),
+      "Checked just now — 2 new messages and 0 new listings since then. Try again in a few minutes.",
+    );
   });
 });
 
