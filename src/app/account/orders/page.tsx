@@ -9,6 +9,7 @@ import { orderImageUrl } from "@/lib/order-images";
 import { listOrdersForUser } from "@/lib/order-store";
 import type { Order, OrderStatus } from "@/lib/orders";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
+import { SUBSCRIPTION_PLAN_NAME, listSubscriptionPaymentsForOwner, subscriptionPeriodLabel, type SubscriptionPayment } from "@/lib/subscription-payments";
 import { currentUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Order History · Charsi" };
@@ -51,6 +52,9 @@ async function OrderHistoryBody({ userId }: { userId: string }) {
   }
   const purchases = realOrders.filter((order) => order.role !== "sold");
   const sales = realOrders.filter((order) => order.role === "sold");
+  // Migration 039: the owner's plan payments — reads as [] until 039
+  // is applied, so the section simply stays empty meanwhile.
+  const planPayments = await listSubscriptionPaymentsForOwner(userId);
 
   return (
     <div className="flex flex-col gap-6">
@@ -69,6 +73,15 @@ async function OrderHistoryBody({ userId }: { userId: string }) {
           <OrderRows orders={sales} />
         ) : (
           <p className="text-sm text-[#b3a694]">No sales yet.</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Server subscriptions · {planPayments.length}</h3>
+        {planPayments.length > 0 ? (
+          <SubscriptionRows payments={planPayments} />
+        ) : (
+          <p className="text-sm text-[#b3a694]">No plan payments yet — your server&apos;s $19/month charges and renewals will show here, with a receipt for each.</p>
         )}
       </section>
 
@@ -143,6 +156,43 @@ function OrderRows({ orders }: { orders: Order[] }) {
           </Link>
         </li>
       ))}
+    </ul>
+  );
+}
+
+/**
+ * Plan payments, one row each — same shape as a card order row, with a
+ * plain "Plan" tile instead of card art and the billed period in the
+ * meta line. Each row opens its receipt.
+ */
+function SubscriptionRows({ payments }: { payments: SubscriptionPayment[] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-white/10">
+      {payments.map((payment) => {
+        const period = subscriptionPeriodLabel(payment);
+        return (
+          <li key={payment.id}>
+            <Link href={`/account/subscriptions/${payment.id}`} className="flex items-center gap-3 px-1 py-2.5 text-sm hover:bg-white/5">
+              <span className="flex w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 py-3 text-[10px] font-medium tracking-wide text-[#d4a574] uppercase">
+                Plan
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-[#f3ecdf]">
+                  {payment.serverName} · {SUBSCRIPTION_PLAN_NAME}
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <StatusPill status={payment.status} />
+                  <span className="text-xs text-[#b3a694]">
+                    {payment.kind === "initial" ? "First charge" : "Renewal"} · {relativeDateLabel(payment.paidAt.toISOString())}
+                    {period ? ` · ${period}` : ""}
+                  </span>
+                </span>
+              </span>
+              <span className="shrink-0 font-serif text-lg text-[#f3ecdf]">{money(payment.amountCents / 100, payment.currency.toUpperCase())}</span>
+            </Link>
+          </li>
+        );
+      })}
     </ul>
   );
 }

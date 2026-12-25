@@ -173,7 +173,7 @@ async function leaveServer(formData: FormData) {
   redirect(`/account?servers=${removed ? "left" : "error"}`);
 }
 
-/** Remove / unsubscribe a server the caller owns (§38.2, §35): scraping stops, storefront goes dark, billing cancels. */
+/** Remove a server the caller owns (§38.2, §35): scraping stops, storefront goes dark, billing cancels immediately. This is the immediate path — cancelling the plan instead (settings → Plan & billing) keeps paid access until the end of the period. */
 async function removeServer(formData: FormData) {
   "use server";
   const user = await currentUser();
@@ -368,18 +368,29 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
                       View storefront →
                     </Link>
                     {isOwner ? (
-                      <Link href={`/servers/${server.guildId}/settings`} className="text-[#ecd0ab] hover:underline">
-                        Server settings
-                      </Link>
+                      <>
+                        <Link href={`/servers/${server.guildId}/settings`} className="text-[#ecd0ab] hover:underline">
+                          Server settings
+                        </Link>
+                        <Link href={`/servers/${server.guildId}/settings?cancel=confirm`} className="text-[#ecd0ab] hover:underline">
+                          Cancel plan
+                        </Link>
+                      </>
                     ) : null}
                   </p>
                   {isOwner ? (
-                    <form action={removeServer} className="mt-2">
-                      <input type="hidden" name="guild_id" value={server.guildId} />
-                      <Button type="submit" size="sm" variant="ghost">
-                        Remove server / unsubscribe
-                      </Button>
-                    </form>
+                    <div className="mt-2">
+                      <form action={removeServer}>
+                        <input type="hidden" name="guild_id" value={server.guildId} />
+                        <Button type="submit" size="sm" variant="ghost">
+                          Remove server
+                        </Button>
+                      </form>
+                      <p className="mt-1 text-xs text-[#b3a694]">
+                        Removing the server ends its plan immediately and the storefront goes dark. To keep access until the end of the paid
+                        period, cancel the plan instead.
+                      </p>
+                    </div>
                   ) : (
                     <form action={leaveServer} className="mt-2">
                       <input type="hidden" name="guild_id" value={server.guildId} />

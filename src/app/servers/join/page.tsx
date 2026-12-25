@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
+import { BillingModeBadge } from "@/components/billing-mode-badge";
+import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
 import { looksLikeTradingChannel } from "@/lib/discord-channels";
 import { fetchGuildChannels } from "@/lib/discord-guild";
@@ -47,8 +49,14 @@ const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscri
  *      out by unchecking; chat channels start unchecked. A saved
  *      choice always wins over the name guess. Then enlist.
  *   4. Start the free 30-day pilot and set up the $19/month Stripe
- *      subscription (test mode only, §17.4) — full price math on the
- *      page, never "just 1%", never "members never pay".
+ *      subscription — full price math on the page, never "just 2%",
+ *      never "paid by the server" (the server owner pays only the
+ *      $19/mo). In test mode the setup runs against Stripe test
+ *      keys; in pre-launch production (no live keys yet) it registers
+ *      the plan for after the pilot instead — no live payment until
+ *      live keys exist. Either way the page looks the same: the mode
+ *      shows only as a small badge (+ red border in test mode), never
+ *      as an "unavailable" wall. Secondary detail lives in tooltips.
  *
  * Server-driven steps via ?step= / ?guild=: no client state, and the
  * header + account page link straight in ("Add your server").
@@ -120,7 +128,11 @@ export default async function JoinServerPage({
   }
   const stripe = stripeStatus();
   const hasSubscription = Boolean(billing?.stripeSubscriptionId);
+  const registered = Boolean(billing?.subscriptionRequestedAt);
   const pilotDays = pickedEnlisted ? pilotDaysRemaining(pickedEnlisted) : null;
+  // The billing card keeps its shape in every mode; test mode only
+  // adds the red border (BillingModeBadge carries the label).
+  const billingCardClass = stripe === "test" ? "rounded-2xl border border-red-400/60 bg-[#1c1814] p-4" : CARD;
 
   const nextFor = (targetStep: number) =>
     `/api/auth/discord?next=${encodeURIComponent(targetStep > 2 ? `/servers/join?step=${targetStep}&guild=${guildParam}` : "/servers/join")}`;
@@ -396,7 +408,10 @@ export default async function JoinServerPage({
         ) : step === 4 ? (
           <section className="flex flex-col gap-4">
             <div className={CARD}>
-              <h2 className="text-base font-medium">Step 4 — Free 30-day pilot + $19/month subscription</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-medium">Step 4 — Free 30-day pilot + $19/month subscription</h2>
+                <BillingModeBadge stripe={stripe} />
+              </div>
               <p className="mt-2 text-sm text-[#b3a694]">
                 {pickedName ? (
                   <>
@@ -407,8 +422,13 @@ export default async function JoinServerPage({
                 {pilotDays !== null && pilotDays > 0 ? ` Your pilot has ${pilotDays} ${pilotDays === 1 ? "day" : "days"} left.` : ""}
               </p>
             </div>
-            <div className={CARD}>
-              <h3 className="text-sm font-medium text-[#ecd0ab]">The full price math</h3>
+            <div className={billingCardClass}>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-medium text-[#ecd0ab]">The full price math</h3>
+                <Tooltip label="Who pays what">
+                  Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
+                </Tooltip>
+              </div>
               <ul className="mt-2 flex flex-col gap-1 text-sm text-[#f3ecdf]">
                 <li>Free 30-day pilot — no charge while it runs.</li>
                 <li>Then ${monthlyDollars}/month, per server.</li>
@@ -416,9 +436,6 @@ export default async function JoinServerPage({
                 <li>Plus Stripe&apos;s standard cut, ~2.9% + 30¢ per sale.</li>
               </ul>
               <p className="mt-3 text-sm text-[#b3a694]">{saleBreakdownLine(10000)}</p>
-              <p className="mt-2 text-sm text-[#b3a694]">
-                Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
-              </p>
             </div>
             {pickedEnlisted ? (
               hasSubscription ? (
@@ -430,26 +447,28 @@ export default async function JoinServerPage({
                     </Link>
                   </p>
                 </div>
-              ) : stripe === "test" ? (
+              ) : registered ? (
+                <div className={CARD}>
+                  <p className="text-sm text-[#f3ecdf]">
+                    Plan registered — the $19/month starts when your pilot ends. No live payment moves until live keys are connected.
+                  </p>
+                  <p className="mt-2 text-sm text-[#b3a694]">
+                    <Link href={`/servers/join?step=done&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
+                      Finish →
+                    </Link>
+                  </p>
+                </div>
+              ) : (
                 <form method="post" action={`/api/servers/${guildParam}/subscription`} className={`flex flex-col gap-3 ${CARD}`}>
                   <p className="text-sm text-[#b3a694]">
-                    Set up the subscription now so billing continues when the pilot ends. This runs in Stripe test mode — no real money
-                    moves, and nothing is charged during the 30-day trial.
+                    {stripe === "test"
+                      ? "Set up the subscription now so billing continues when the pilot ends — nothing is charged during the 30-day trial."
+                      : "Set up the plan now so billing starts when the pilot ends — no live payment until live keys are connected."}
                   </p>
                   <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
-                    Start the free pilot + set up the $19/month subscription (test mode)
+                    Start the free pilot + set up the $19/month subscription
                   </button>
                 </form>
-              ) : (
-                <div className={CARD}>
-                  <p className="text-sm text-[#b3a694]">
-                    Subscription setup is unavailable in this environment right now (Stripe here: {stripe}). Your 30-day pilot still
-                    runs — set the subscription up from a Preview deploy, where Stripe runs in test mode.
-                  </p>
-                  <Link href={`/servers/${guildParam}`} className="mt-3 inline-block rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
-                    Continue to your storefront →
-                  </Link>
-                </div>
               )
             ) : (
               <p className={CARD}>
@@ -471,7 +490,12 @@ export default async function JoinServerPage({
                   </>
                 ) : null}
                 {pickedEnlisted ? billingLabel(pickedEnlisted) : ""} The storefront is live, the bot reads the channels you opted
-                in, and the subscription is set up in Stripe test mode.
+                in, and{" "}
+                {hasSubscription
+                  ? "the subscription is set up."
+                  : registered
+                    ? "the plan is registered — billing starts when the pilot ends."
+                    : "the subscription is not set up yet — set it up from step 4."}
               </p>
             </div>
             {backfillRuns.length > 0 ? (

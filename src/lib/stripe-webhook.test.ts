@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { charsiSubscriptionEvent, isAllowedStripeEvent, orderInputForCompletedSale, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession } from "./stripe-webhook";
+import { charsiSubscriptionEvent, isAllowedStripeEvent, orderInputForCompletedSale, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession, subscriptionPaymentInputForInvoice } from "./stripe-webhook";
 import type Stripe from "stripe";
 
 describe("isAllowedStripeEvent", () => {
@@ -108,6 +108,76 @@ describe("charsiSubscriptionEvent", () => {
     assert.equal(charsiSubscriptionEvent(noSub), null);
     const other = { type: "customer.subscription.updated", data: { object: { id: "sub_1" } } } as unknown as Stripe.Event;
     assert.equal(charsiSubscriptionEvent(other), null);
+  });
+});
+
+// Migration 039: a paid subscription invoice maps onto the plan-payment
+// row the order history and receipt read. Kind is decided by the
+// handler (first payment for the subscription = initial), never here.
+describe("subscriptionPaymentInputForInvoice", () => {
+  it("maps a renewal invoice: guild, subscription, amount, period", () => {
+    const invoice = {
+      id: "in_123",
+      subscription: "sub_123",
+      amount_paid: 1900,
+      currency: "usd",
+      created: 1790000000,
+      period_start: 1787408000,
+      period_end: 1790000000,
+      metadata: { guild_id: "guild-1" },
+      lines: { data: [] },
+    } as unknown as Stripe.Invoice;
+    assert.deepEqual(subscriptionPaymentInputForInvoice(invoice), {
+      guildId: "guild-1",
+      stripeSubscriptionId: "sub_123",
+      stripeInvoiceId: "in_123",
+      amountCents: 1900,
+      currency: "usd",
+      periodStart: new Date(1787408000 * 1000),
+      periodEnd: new Date(1790000000 * 1000),
+      paidAt: new Date(1790000000 * 1000),
+    });
+  });
+
+  it("reads the subscription from subscription_details and the guild from its metadata", () => {
+    const invoice = {
+      id: "in_124",
+      subscription: null,
+      subscription_details: { subscription: { id: "sub_9", metadata: { guild_id: "guild-9" } } },
+      amount_paid: 1900,
+      currency: "USD",
+      created: 1790000000,
+      period_start: null,
+      period_end: null,
+      metadata: {},
+      lines: { data: [{ period: { start: 1787408000, end: 1790000000 } }] },
+    } as unknown as Stripe.Invoice;
+    const input = subscriptionPaymentInputForInvoice(invoice);
+    assert.equal(input?.guildId, "guild-9");
+    assert.equal(input?.stripeSubscriptionId, "sub_9");
+    assert.equal(input?.currency, "usd");
+    assert.deepEqual(input?.periodStart, new Date(1787408000 * 1000));
+    assert.deepEqual(input?.periodEnd, new Date(1790000000 * 1000));
+  });
+
+  it("is null for a one-off invoice and for a subscription invoice with no guild anywhere", () => {
+    const oneOff = {
+      id: "in_125",
+      subscription: null,
+      subscription_details: null,
+      amount_paid: 500,
+      metadata: { guild_id: "guild-1" },
+      lines: { data: [] },
+    } as unknown as Stripe.Invoice;
+    assert.equal(subscriptionPaymentInputForInvoice(oneOff), null);
+    const noGuild = {
+      id: "in_126",
+      subscription: "sub_1",
+      amount_paid: 1900,
+      metadata: {},
+      lines: { data: [] },
+    } as unknown as Stripe.Invoice;
+    assert.equal(subscriptionPaymentInputForInvoice(noGuild), null);
   });
 });
 
