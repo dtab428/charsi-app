@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { RuneIcon } from "@/components/charsi-icons";
 
 /**
  * Wishlist toggle for a sealed product (the watch itself). Adding the
@@ -76,10 +77,11 @@ export function SealedWatchButton({ productId, productName }: { productId: strin
         type="button"
         onClick={toggle}
         disabled={loading || busy}
-        className="min-h-11 rounded-full border border-[#d4a574]/40 px-5 text-sm font-medium text-[#f3ecdf] transition-colors hover:bg-[#d4a574]/10 disabled:opacity-50"
+        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#d4a574]/40 px-5 text-sm font-medium text-[#f3ecdf] transition-colors hover:bg-[#d4a574]/10 disabled:opacity-50"
         aria-label={entryId ? `Stop watching ${productName}` : `Watch ${productName}`}
       >
-        {loading ? "Checking your wishlist…" : entryId ? "Watching ✓ — tap to stop" : "Watch this product"}
+        <RuneIcon className="size-4 shrink-0 text-[#d4a574]" />
+        {loading ? "Checking your wishlist…" : entryId ? "Watching — tap to stop" : "Watch this product"}
       </button>
       <p className="text-xs text-[#b3a694]">
         Watching alerts you on new listings and new sales for this product. Set the two switches on your wishlist entry.

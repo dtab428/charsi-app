@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ExternalLink } from "lucide-react";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { DatabaseUnavailableError } from "@/lib/db";
@@ -111,18 +112,18 @@ export default async function FakeWatchPage({
                         href={ebayPermalink(entry.ebayItemId)}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[#ecd0ab] hover:underline"
+                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
                       >
-                        View on eBay ↗
+                        View on eBay <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>
                     ) : entry.sourceUrl ? (
                       <a
                         href={entry.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[#ecd0ab] hover:underline"
+                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
                       >
-                        Original link ↗
+                        Original link <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>
                     ) : null}
                     {entry.imageUrls.map((url, index) => (
@@ -131,9 +132,9 @@ export default async function FakeWatchPage({
                         href={url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[#ecd0ab] hover:underline"
+                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
                       >
-                        Screenshot {entry.imageUrls.length > 1 ? index + 1 : ""} ↗
+                        Screenshot {entry.imageUrls.length > 1 ? index + 1 : ""} <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>
                     ))}
                   </div>

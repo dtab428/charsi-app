@@ -2,8 +2,10 @@
 
 import Image from "next/image";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GradeWheel, GraderLogo } from "@/components/grade-picker";
+import { EmberIcon } from "@/components/charsi-icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/ripple";
@@ -175,7 +177,9 @@ export function RowView({ row }: { row: FeedRow }) {
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1 py-1 text-xs">
         <span className="shrink-0 font-medium text-[#d4a574]">{row.label}</span>
         {row.sub ? <span className="order-3 min-w-0 basis-full text-[#b3a694] sm:order-none sm:basis-auto sm:truncate">{row.sub}</span> : null}
-        <span className="order-2 ml-auto shrink-0 whitespace-nowrap text-[#d4a574] sm:order-none">{row.value} ↗</span>
+        <span className="order-2 ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[#d4a574] sm:order-none">
+          {row.value} <ExternalLink className="size-3 shrink-0" aria-hidden />
+        </span>
       </span>
     );
     return (
@@ -214,13 +218,16 @@ export function RowView({ row }: { row: FeedRow }) {
       </span>
       <span className="shrink-0 text-right">
         {row.link ? (
-          <span className="block text-sm whitespace-nowrap text-[#d4a574]">{row.value} ↗</span>
+          <span className="inline-flex items-center gap-1 text-sm whitespace-nowrap text-[#d4a574]">
+            {row.value} <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+          </span>
         ) : (
           <span className="block font-serif text-xl leading-none whitespace-nowrap text-[#f3ecdf]">{row.value}</span>
         )}
         {row.when ? <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">{row.when}</span> : null}
         {row.pctOfMarket ? (
           <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">
+            {row.pctOfMarket.band === "under" ? <EmberIcon className="mr-1 inline size-3 shrink-0 text-[#e8a04c]" label="Hot deal" /> : null}
             {dealBandLabel(row.pctOfMarket.band)} · {row.pctOfMarket.pct}% of market value · market {money(row.pctOfMarket.marketCents / 100, "USD")}
           </span>
         ) : null}
@@ -253,8 +260,8 @@ export function RowView({ row }: { row: FeedRow }) {
             </DialogHeader>
             <Image src={photo} alt={row.label} width={800} height={800} unoptimized className="mx-auto max-h-[70vh] w-full rounded-lg bg-[#2a241e] object-contain" />
             {row.href ? (
-              <a href={row.href} target="_blank" rel="noreferrer" className="text-sm text-[#d4a574] hover:underline">
-                Open this listing on eBay ↗
+              <a href={row.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-[#d4a574] hover:underline">
+                Open this listing on eBay <ExternalLink className="size-3.5 shrink-0" aria-hidden />
               </a>
             ) : null}
           </DialogContent>

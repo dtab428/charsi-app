@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { PokeballIcon } from "@/components/charsi-icons";
 import { DatabaseSetupNotice, ListingGrid } from "@/components/listings";
 import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
@@ -129,9 +130,12 @@ export default async function StorefrontPage({
             ) : null}
           </div>
         ) : (
-          <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
-            Nothing listed from this server yet. Members list cards from their collection, or post in the server&apos;s trade channels and the bot drafts a listing.
-          </p>
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
+            <PokeballIcon className="size-10 shrink-0 text-[#d4a574]" label="No listings yet" />
+            <p>
+              Nothing listed from this server yet. Members list cards from their collection, or post in the server&apos;s trade channels and the bot drafts a listing.
+            </p>
+          </div>
         )}
       </main>
     </div>

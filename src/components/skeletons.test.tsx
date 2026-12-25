@@ -87,7 +87,7 @@ test("tile actions flow after the content and never crush the list link", () => 
   const collection = readFileSync(new URL("../components/collection.tsx", import.meta.url), "utf8");
   assert.match(collection, /<div className="flex flex-wrap items-center gap-2 pt-3">/);
   assert.doesNotMatch(collection, /mt-auto flex items-center gap-2 pt-3/);
-  assert.match(collection, /className="ml-auto shrink-0 whitespace-nowrap text-sm text-\[#ecd0ab\] hover:underline"/);
+  assert.match(collection, /className="ml-auto inline-flex shrink-0 items-center gap-1\.5 whitespace-nowrap text-sm text-\[#ecd0ab\] hover:underline"/);
   const skeleton = html(<CollectionGridSkeleton count={1} />);
   assert.doesNotMatch(skeleton, /mt-auto/);
   assert.match(skeleton, /flex flex-wrap items-center gap-2 pt-3/);
