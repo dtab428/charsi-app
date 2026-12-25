@@ -35,6 +35,16 @@ export type CompSummary = {
   gradeScope: string;
   /** Plain median of all-in prices over usable sales, cents, or null. */
   medianCents: number | null;
+  /**
+   * Plain median of usable in-window sales, cents, or null — the
+   * listing-header aggregate. Unlike medianCents, never nulled by the
+   * §34.4 hide rule: the header shows it WITH the low–high range, so
+   * a wide spread reads as a wide market instead of "no market
+   * price". Callers that show it must show the range alongside, and
+   * must never feed it into a % of market value — the % still hides
+   * with the estimate (see market-value.ts dealForPrice).
+   */
+  medianCentsUnfiltered: number | null;
   /** Recency + bid-count weighted median, cents, or null. */
   weightedMedianCents: number | null;
   lowCents: number | null;
@@ -230,9 +240,15 @@ export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = 
   const confidence: CompSummary["confidence"] = recentCount >= 5 ? "high" : recentCount >= 3 ? "medium" : "low";
   const sortedPrices = [...prices].sort((a, b) => a - b);
   const estimateHidden = wildDisagreement(prices);
+  // The plain median, computed once: the estimate (medianCents) is
+  // nulled when the rule fires, but the header aggregate
+  // (medianCentsUnfiltered) keeps it — shown with the range, never
+  // as a lone estimate.
+  const plainMedian = medianCentsOf(prices);
   return {
     gradeScope,
-    medianCents: estimateHidden ? null : medianCentsOf(prices),
+    medianCents: estimateHidden ? null : plainMedian,
+    medianCentsUnfiltered: plainMedian,
     weightedMedianCents: estimateHidden
       ? null
       : weightedMedian(usable.map((input) => ({ price: input.priceCents, weight: recencyWeight(input.soldAt, asOf) * bidWeight(input) }))),
