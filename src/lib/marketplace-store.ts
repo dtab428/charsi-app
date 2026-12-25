@@ -113,6 +113,31 @@ function toPublicListing(row: ListingRow): PublicListing {
 }
 
 /**
+ * Sample listings (migration 045) never appear as real listings — not
+ * in the marketplace, not in My Listings, not on a seller page. The
+ * sample listings behind sample orders are status 'sold', so the
+ * marketplace (active-only) never sees them anyway; this covers the
+ * status-'all' paths (My Listings, seller-page existence checks).
+ * Read best-effort: a pre-045 database has no flag and nothing is
+ * filtered, the way lot items and product info are read.
+ */
+export async function getSampleListingIds(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  try {
+    const rows = await dbQuery<{ id: string }>(`SELECT id FROM listings WHERE id = ANY($1) AND is_sample`, [ids]);
+    return new Set(rows.map((row) => row.id));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Pure: drop the listings whose ids are flagged sample. Tested in marketplace-store.test.ts. */
+export function withoutSampleListings<T extends { id: string }>(listings: T[], sampleIds: Set<string>): T[] {
+  if (sampleIds.size === 0) return listings;
+  return listings.filter((listing) => !sampleIds.has(listing.id));
+}
+
+/**
  * A listing's product type + title (slice 14, spec §16.3), read
  * best-effort: null when the columns are not there yet (migration 022)
  * or the row is missing. Pre-migration reads as a card — which every
@@ -237,10 +262,12 @@ export async function listListings(filters: {
   // read, with its close emails, instead of showing as still active.
   const finalized = await Promise.all(rows.map((row) => finalizeListingRow(row)));
   const listings = finalized.map(toPublicListing);
+  // Sample listings never surface as real listings (migration 045).
+  const visible = withoutSampleListings(listings, await getSampleListingIds(listings.map((listing) => listing.id)));
   // Slice 14 product type + title, best-effort (see toPublicListing).
-  await attachProductInfo(listings);
+  await attachProductInfo(visible);
   // Lot items, best-effort (migration 034).
-  return attachLotItems(listings);
+  return attachLotItems(visible);
 }
 
 export async function getListing(id: string): Promise<PublicListing | null> {
@@ -498,11 +525,17 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
     itemParams,
   );
   const items = rows.map(toPublicListing);
+  // Sample listings never surface as real listings (migration 045).
+  // The total counts the same page's rows, so it drops by exactly the
+  // samples removed from this page; samples are status 'sold', so the
+  // active-only marketplace count never includes them in the first place.
+  const sampleIds = await getSampleListingIds(items.map((item) => item.id));
+  const visible = withoutSampleListings(items, sampleIds);
   // Slice 14 product type + title, best-effort (see toPublicListing).
-  await attachProductInfo(items);
+  await attachProductInfo(visible);
   // Lot items, best-effort (migration 034).
-  await attachLotItems(items);
-  return { items, total: math.total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
+  await attachLotItems(visible);
+  return { items: visible, total: total - (items.length - visible.length), page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
 }
 
 export async function createListing(input: {

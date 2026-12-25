@@ -11,8 +11,6 @@
  */
 import type { Order } from "./orders";
 
-export const SEED_ORDERS_NOTE = "Demo orders — real orders show above these.";
-
 export const SEED_ORDERS: Order[] = [
   {
     id: "demo-1001",
