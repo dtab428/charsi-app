@@ -47,7 +47,7 @@ export function typedView(
     const company = COMPANIES.find((entry) => entry === grading.company);
     if (company) {
       const allowed = GRADES[company];
-      if (grading.grade === null) return { condition: company, grade: allowed[0] ?? "10", wear: "NM" };
+      if (grading.grade === null) return { condition: company, grade: "10", wear: "NM" };
       const wanted = Number(grading.grade);
       const nearest = allowed.includes(grading.grade) ? grading.grade : allowed.slice().sort((a, b) => Math.abs(Number(a) - wanted) - Math.abs(Number(b) - wanted))[0];
       return { condition: company, grade: nearest ?? "10", wear: "NM" };

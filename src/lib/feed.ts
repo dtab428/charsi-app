@@ -18,7 +18,11 @@ const WHOLE = ["10", "9", "8", "7", "6", "5", "4", "3", "2", "1"];
 const HALVES = ["10", "9.5", "9", "8.5", "8", "7.5", "7", "6.5", "6", "5.5", "5", "4", "3", "2", "1"];
 export const GRADES: Record<Company, string[]> = {
   PSA: WHOLE,
-  BGS: HALVES,
+  // BGS grades a 10 as Pristine — the wheel offers it as the top
+  // option ("10 Pristine"), above the plain 10. It is a real grade
+  // string elsewhere in the system (popcount "PRI", sales data), so
+  // validation accepts it anywhere a BGS grade is checked.
+  BGS: ["10 Pristine", ...HALVES],
   CGC: HALVES,
   TAG: HALVES,
   SGC: HALVES,
