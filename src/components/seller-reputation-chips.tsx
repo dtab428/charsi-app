@@ -1,6 +1,6 @@
 "use client";
 
-import { accountAgeLabel, reputationBandInfo, reputationExplainer, type ReputationScore } from "@/lib/reputation";
+import { accountAgeLabel, reputationBandInfo, reputationExplainer, type ReputationScore } from "@/lib/reputation-pure";
 import { Tooltip } from "@/components/tooltip";
 
 const CHIP =

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { computeReputationScore } from "@/lib/reputation";
+import { computeReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "./seller-reputation-chips";
 
 function html(score: ReturnType<typeof computeReputationScore>): string {

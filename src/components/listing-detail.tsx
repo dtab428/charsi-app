@@ -12,7 +12,7 @@ import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
-import type { ReputationScore } from "@/lib/reputation";
+import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
 import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
