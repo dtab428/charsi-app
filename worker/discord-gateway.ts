@@ -28,9 +28,14 @@ import { handleGatewayMessageCreate } from "@/lib/discord-gateway";
 import { sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
 
 const DISCORD_API = "https://discord.com/api/v10";
-// GUILDS (1) + GUILD_MESSAGES (512). MESSAGE_CONTENT is deliberately
-// NOT requested — the handler fetches message content over REST.
-const INTENTS = 1 | 512;
+// GUILDS (1) + GUILD_MESSAGES (512) + DIRECT_MESSAGES (4096). The
+// DM intent is what lets the bot hear DMs at all — the bug-report
+// intake lives in DMs (src/lib/bug-report-dm.ts), so without it a
+// user DMing "I found a bug..." would never reach the handler.
+// MESSAGE_CONTENT is deliberately NOT requested — the handler
+// fetches each message back over REST, which always includes
+// content. DIRECT_MESSAGES is not a privileged intent.
+const INTENTS = 1 | 512 | 4096;
 const HEARTBEAT_SLACK_MS = 5_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
@@ -157,7 +162,9 @@ async function main(): Promise<void> {
       .then(async () => {
         const started = Date.now();
         const result = await handleGatewayMessageCreate({ catalog, event, origin });
-        if (result.outcome === "drafted" || result.drafted > 0) {
+        if (result.outcome === "bug-report") {
+          log("info", "gateway.message.bug-report", { messageId: event.id, channelId: event.channel_id });
+        } else if (result.outcome === "drafted" || result.drafted > 0) {
           const dms = await sendWishlistDMsForDrafts({ catalog, origin, draftedListings: result.draftedListings });
           log("info", "gateway.message.drafted", {
             messageId: event.id,

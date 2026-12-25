@@ -7,7 +7,11 @@
  * Categories are the eBay-style set Dan named: order not received,
  * order taking too long, order not as described (listing said near
  * mint, card arrived worse), plus damaged and wrong-item, which fit
- * the same funnel naturally. No other categories are invented here.
+ * the same funnel naturally. "bug" is a sixth ticket category, not
+ * an order problem: a bug report is a ticket with category "bug"
+ * (Dec 25, Dan's bug-report flow) — it carries no order snapshot and
+ * no funnel prompts, and it never appears in the order funnel's
+ * category list (TICKET_CATEGORIES stays the five).
  *
  * The order snapshot is the order's facts frozen at ticket time —
  * order id, card, grade, buyer, seller, price, order date, carrier,
@@ -19,9 +23,12 @@
 
 import type { TrackingStatus } from "./carriers";
 
-export type TicketCategory = "not_received" | "taking_too_long" | "not_as_described" | "damaged" | "wrong_item";
+export type TicketCategory = "not_received" | "taking_too_long" | "not_as_described" | "damaged" | "wrong_item" | "bug";
 
 export const TICKET_CATEGORIES: TicketCategory[] = ["not_received", "taking_too_long", "not_as_described", "damaged", "wrong_item"];
+
+/** Every ticket category, order problems plus bug reports — the store's guard, not the order funnel's list. */
+export const ALL_TICKET_CATEGORIES: TicketCategory[] = [...TICKET_CATEGORIES, "bug"];
 
 export function isTicketCategory(value: unknown): value is TicketCategory {
   return (
@@ -29,7 +36,8 @@ export function isTicketCategory(value: unknown): value is TicketCategory {
     value === "taking_too_long" ||
     value === "not_as_described" ||
     value === "damaged" ||
-    value === "wrong_item"
+    value === "wrong_item" ||
+    value === "bug"
   );
 }
 
@@ -38,6 +46,7 @@ export function ticketCategoryLabel(category: TicketCategory): string {
   if (category === "taking_too_long") return "Order taking too long";
   if (category === "not_as_described") return "Order not as described";
   if (category === "damaged") return "Item arrived damaged";
+  if (category === "bug") return "Bug report";
   return "Wrong item received";
 }
 
@@ -47,6 +56,7 @@ export function ticketCategoryHint(category: TicketCategory): string {
   if (category === "taking_too_long") return "It shipped but is past its delivery estimate — even a couple of days late counts.";
   if (category === "not_as_described") return "The listing said one thing (e.g. near mint) and the card you got is worse.";
   if (category === "damaged") return "The card or packaging arrived damaged in shipping.";
+  if (category === "bug") return "Something on the site or the bot is broken — what happened, and where?";
   return "You got a different card than the one you ordered.";
 }
 
@@ -64,6 +74,13 @@ export function ticketCategoryNeedsPhotos(category: TicketCategory): boolean {
  * wrong-item.
  */
 export function ticketFunnelPrompts(category: TicketCategory): string[] {
+  if (category === "bug") {
+    // Bug reports are not an order funnel — the bug form asks its
+    // own two questions (what happened, where), so there are no
+    // funnel prompts here. Callers that render "what support needs
+    // next" must skip the section when this is empty.
+    return [];
+  }
   if (category === "not_received") {
     return [
       "Confirm the shipping address the order was sent to.",

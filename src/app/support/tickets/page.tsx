@@ -3,11 +3,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { BugReportForm } from "@/components/bug-report-form";
 import { TicketOrderForm } from "@/components/ticket-order-form";
 import { TicketPhotoForm } from "@/components/ticket-photo-form";
 import { carrierTrackingUrl, detectCarrier, trackingStatusLabel, type TrackingStatusValue } from "@/lib/carriers";
 import { buildAnnouncementEmbed, sendChannelMessage } from "@/lib/discord";
 import { getGuildConfig, listDiscordServers } from "@/lib/discord-scrape-store";
+import { buildBugTicketMessage, bugTicketSubject, notifyDanOfBugReport, parseBugWhere } from "@/lib/bug-report";
 import { getListing } from "@/lib/marketplace-store";
 import { emitNotification } from "@/lib/notifications";
 import { getOrderRow } from "@/lib/order-store";
@@ -31,7 +33,7 @@ import { defaultTicketStore, parseTicketMessage, ticketStatusLabel } from "@/lib
 
 export const metadata: Metadata = { title: "Support tickets · Charsi" };
 
-type Search = Promise<{ id?: string; status?: string; notice?: string; order?: string }>;
+type Search = Promise<{ id?: string; status?: string; notice?: string; order?: string; bug?: string }>;
 
 const NOTICES: Record<string, string> = {
   replied: "Reply sent.",
@@ -42,6 +44,8 @@ const NOTICES: Record<string, string> = {
   "no-channel": "That server has no announcements channel configured.",
   created: "Ticket opened — support already has your order, card, price, and tracking.",
   "created-dm-failed": "Ticket opened. The Discord DM didn’t go through (the bot may not be able to DM you) — the ticket is on the site either way.",
+  "bug-created": "Bug report filed — Dan’s been pinged and will look at it.",
+  "bug-created-dm-failed": "Bug report filed. The ping to Dan didn’t go through — the ticket is in the queue on the site either way.",
   error: "That didn’t save right now.",
 };
 
@@ -119,6 +123,39 @@ async function createOrderTicket(formData: FormData) {
     if (!sent.ok) notice = "created-dm-failed";
   }
   redirect(`/support/tickets?id=${ticket.id}&notice=${notice}`);
+}
+
+/**
+ * File a bug report from the site (?bug=1): what happened, where,
+ * optional screenshot. A ticket with category "bug" — same store,
+ * no order attached — and Dan gets pinged (DM + feed) so the report
+ * reaches him instead of sitting in the queue. A failed ping never
+ * blocks the ticket; the notice says so plainly.
+ */
+async function createBugTicket(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/support/tickets?notice=error");
+  const message = parseTicketMessage(formData.get("message"));
+  const where = parseBugWhere(formData.get("where"));
+  if (!message) redirect("/support/tickets?bug=1&notice=error");
+  const photoUrls = formData
+    .getAll("photoUrls")
+    .filter((url): url is string => typeof url === "string" && url.startsWith("https://"))
+    .slice(0, 4);
+  const ticket = await defaultTicketStore.create({
+    reporterId: user.id,
+    reporterName: user.name,
+    subject: bugTicketSubject(where),
+    message: buildBugTicketMessage(message, where),
+    listingId: null,
+    orderId: null,
+    source: "web",
+    category: "bug",
+    photoUrls,
+  });
+  const notified = await notifyDanOfBugReport(ticket, defaultSiteOrigin()).catch(() => ({ adminConfigured: false, dm: null, feedCreated: false }));
+  redirect(`/support/tickets?id=${ticket.id}&notice=${notified.dm?.ok ? "bug-created" : "bug-created-dm-failed"}`);
 }
 
 /** Reply to a ticket — reporter following up, or an admin. Manual only; no auto-replies in this slice. */
@@ -236,7 +273,7 @@ async function postAnnouncement(formData: FormData) {
 }
 
 export default async function SupportTicketsPage({ searchParams }: { searchParams?: Search }) {
-  const { id, status, notice, order } = (await searchParams) ?? {};
+  const { id, status, notice, order, bug } = (await searchParams) ?? {};
   const user = await currentUser();
   return (
     <div className="min-h-screen">
@@ -254,6 +291,8 @@ export default async function SupportTicketsPage({ searchParams }: { searchParam
             <p className="text-[#f3ecdf]">Sign in with Discord to see your tickets.</p>
             <AccountMenu />
           </div>
+        ) : bug ? (
+          <BugReportSection />
         ) : order ? (
           <OrderTicketSection orderId={order} userId={user.id} />
         ) : id ? (
@@ -262,6 +301,20 @@ export default async function SupportTicketsPage({ searchParams }: { searchParam
           <TicketQueue userId={user.id} status={status ?? "all"} />
         )}
       </main>
+    </div>
+  );
+}
+
+/** The bug-report landing (?bug=1): what happened, where, optional screenshot — files as a ticket with category "bug" and pings Dan. */
+function BugReportSection() {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-[#b3a694]">
+        <Link href="/support/tickets" className="text-[#ecd0ab] hover:underline">
+          ← Back to tickets
+        </Link>
+      </p>
+      <BugReportForm createAction={createBugTicket} />
     </div>
   );
 }
@@ -356,6 +409,13 @@ async function TicketQueue({ userId, status }: { userId: string; status: string 
     <div className="flex flex-col gap-6">
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{admin ? "Queue" : "My tickets"}</h3>
+        <p className="mb-3 text-sm text-[#b3a694]">
+          Found a bug?{" "}
+          <Link href="/support/tickets?bug=1" className="text-[#ecd0ab] hover:underline">
+            Report it
+          </Link>{" "}
+          — it lands here as a ticket and Dan gets pinged. You can also report it from Discord with /report, or by DMing the bot.
+        </p>
         {admin ? (
           <div className="mb-3 flex flex-wrap gap-2 text-sm">
             {(["all", "open", "assigned", "closed"] as const).map((filter) => (

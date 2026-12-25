@@ -67,6 +67,7 @@ import {
 import { dollarsToCents } from "@/lib/marketplace";
 import { withTimeout } from "@/lib/timeout";
 import { defaultTicketStore, parseTicketListingRef, parseTicketMessage } from "@/lib/tickets";
+import { buildBugTicketMessage, bugTicketSubject, notifyDanOfBugReport, parseBugWhere } from "@/lib/bug-report";
 import { snapshotForOrder } from "@/lib/order-ticket";
 import { formatTicketPrefill, isTicketCategory, orderTicketSubject, ticketCategoryNeedsPhotos } from "@/lib/ticket-categories";
 import { listCollection } from "@/lib/collection-store";
@@ -231,7 +232,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
   // a busy channel's users each get their own budget, and a limited
   // user costs no lookup or store write. Older commands keep their
   // existing behavior.
-  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "drop" || name === "claim" || name === "ticket") {
+  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "drop" || name === "claim" || name === "ticket" || name === "report") {
     const callerId = interactionUserId(interaction);
     if (callerId && discordLimited(callerId, name)) {
       return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
@@ -756,6 +757,60 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
           : "";
       return {
         content: `Ticket opened${linkNote}${orderNote}${orderLinked ? " — pre-filled with your order, so support already has the card, price, and tracking." : ""} — see it at ${origin}/support/tickets?id=${ticket.id}. Dan works through tickets there and will reply.${photoNote}`,
+        flags: 64,
+      };
+    };
+    const run = async (send: Deliver) => {
+      try {
+        await send(await work());
+      } catch {
+        await send({ content: LOOKUP_FAILED, flags: 64 });
+      }
+    };
+    if (!token) {
+      try {
+        return Response.json({ type: 4, data: await work() });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });
+      }
+    }
+    afterCommand(run, appId, token);
+    return Response.json({ type: 5, data: { flags: 64 } });
+  }
+  if (name === "report") {
+    // Bug reports (Dec 25): a ticket with category "bug", same
+    // store as /ticket — then Dan gets pinged (DM + feed) so the
+    // report reaches him instead of sitting in the queue. The reply
+    // is ephemeral, like /ticket, and says plainly when the ping
+    // didn't go through.
+    const callerId = interactionUserId(interaction);
+    if (!callerId) {
+      return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again.", flags: 64 } });
+    }
+    const options = parseInteractionOptions(interaction.data);
+    const message = parseTicketMessage(options.message);
+    if (!message) {
+      return Response.json({ type: 4, data: { content: "Tell me what broke — /report needs a message between 1 and 1,000 characters.", flags: 64 } });
+    }
+    const callerName = interaction.member?.user?.username ?? interaction.user?.username ?? "Discord user";
+    const where = parseBugWhere(options.where);
+    const work = async (): Promise<Record<string, unknown>> => {
+      const ticket = await defaultTicketStore.create({
+        reporterId: callerId,
+        reporterName: callerName,
+        subject: bugTicketSubject(where),
+        message: buildBugTicketMessage(message, where),
+        listingId: null,
+        orderId: null,
+        source: "discord",
+        category: "bug",
+      });
+      const notified = await notifyDanOfBugReport(ticket, origin);
+      const pingNote = notified.dm?.ok
+        ? "Dan's been pinged about it."
+        : "The ping to Dan didn't go through, but it's in the queue on the site either way.";
+      return {
+        content: `Bug report filed — ${pingNote} See it at ${origin}/support/tickets?id=${ticket.id}.`,
         flags: 64,
       };
     };

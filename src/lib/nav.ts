@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Bug,
   ChartLine,
   CirclePlus,
   Heart,
@@ -81,6 +82,7 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/account/seller", label: "Seller Dashboard", placement: ["header", "menu", "footer"], group: "Your account", icon: ChartLine, blurb: "Revenue, coupons, referrals, giveaways — empty state until you sell." },
   { href: "/account", label: "Account", placement: ["header", "menu", "footer"], group: "Your account", icon: Settings, blurb: "Settings, alerts, payouts, and your servers." },
   { href: "/support/tickets", label: "Support", placement: ["menu", "footer"], group: "Support & info", icon: LifeBuoy, blurb: "Your support tickets — open one from an order." },
+  { href: "/support/tickets?bug=1", label: "Report a bug", placement: ["menu", "footer"], group: "Support & info", icon: Bug, blurb: "Something broken? Tell Dan — it lands as a ticket." },
   { href: "/about", label: "About", placement: ["header", "menu", "footer"], group: "Support & info", icon: Info, blurb: "What Charsi is — turning Discord into a marketplace." },
 ];
 

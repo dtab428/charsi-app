@@ -4,6 +4,8 @@ import { getOrderRow } from "@/lib/order-store";
 import { snapshotForOrder } from "@/lib/order-ticket";
 import { formatTicketPrefill, isTicketCategory, orderTicketSubject } from "@/lib/ticket-categories";
 import { defaultTicketStore, isTicketStatus, parseTicketMessage } from "@/lib/tickets";
+import { notifyDanOfBugReport } from "@/lib/bug-report";
+import { defaultSiteOrigin } from "@/lib/auction-notify";
 
 /** The ticket queue (slice 10). Admins list everything; everyone else lists only their own tickets. */
 export async function GET(request: Request) {
@@ -86,6 +88,12 @@ export async function POST(request: Request) {
       orderSnapshot,
       photoUrls,
     });
+    // Bug reports ping Dan (DM + feed) so the report reaches him
+    // instead of sitting in the queue. Best-effort — a failed ping
+    // never blocks the 201; the ticket is filed either way.
+    if (ticket.category === "bug") {
+      await notifyDanOfBugReport(ticket, defaultSiteOrigin()).catch(() => undefined);
+    }
     return Response.json({ ticket }, { status: 201, headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);

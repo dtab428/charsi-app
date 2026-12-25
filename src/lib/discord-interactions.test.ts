@@ -80,8 +80,11 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "drop", "claim", "ticket"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "drop", "claim", "ticket", "report"],
     );
+    const report = SLASH_COMMANDS.find((command) => command.name === "report");
+    assert.equal(report?.options.find((option) => option.name === "message")?.required, true);
+    assert.equal(report?.options.find((option) => option.name === "where")?.required, false);
     const watch = SLASH_COMMANDS.find((command) => command.name === "watch");
     assert.equal(watch?.options.find((option) => option.name === "card")?.required, true);
     assert.equal(watch?.options.find((option) => option.name === "max-price")?.required, false);
@@ -131,7 +134,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
     );
   });
 
@@ -151,6 +154,7 @@ describe("parseInteractionOptions", () => {
       listing: undefined,
       order: undefined,
       category: undefined,
+      where: undefined,
     });
   });
 
@@ -163,7 +167,7 @@ describe("parseInteractionOptions", () => {
           { name: "grader", value: "BGS" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined },
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
     );
   });
 
@@ -175,13 +179,13 @@ describe("parseInteractionOptions", () => {
           { name: "max-price", value: "$1,200" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined },
+      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
     );
     assert.equal(parseInteractionOptions({ options: [{ name: "setting", value: "discord" }] }).setting, "discord");
   });
 
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined });
   });
 
   it("pulls the ticket message and listing out of the option list", () => {
@@ -209,6 +213,7 @@ describe("parseInteractionOptions", () => {
         listing: "https://charsi-app.vercel.app/listings/00000000-0000-4000-8000-000000000001",
         order: "00000000-0000-4000-8000-000000000002",
         category: "not_received",
+        where: undefined,
       },
     );
   });

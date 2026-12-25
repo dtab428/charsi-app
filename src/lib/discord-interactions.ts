@@ -257,6 +257,14 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
       },
     ],
   },
+  {
+    name: "report",
+    description: "Report a bug on Charsi — Dan gets pinged",
+    options: [
+      { name: "message", description: "What broke? e.g. the card page jumps when I change grades", type: 3, required: true },
+      { name: "where", description: "Where did it happen — page, server, or channel", type: 3, required: false },
+    ],
+  },
 ];
 
 export function parseInteractionOptions(data: DiscordInteraction["data"]): {
@@ -274,6 +282,7 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   listing: string | undefined;
   order: string | undefined;
   category: string | undefined;
+  where: string | undefined;
 } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
@@ -291,6 +300,7 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const listing = get("listing");
   const order = get("order");
   const category = get("category");
+  const where = get("where");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
@@ -306,6 +316,7 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
     listing: typeof listing === "string" ? listing : undefined,
     order: typeof order === "string" ? order : undefined,
     category: typeof category === "string" ? category : undefined,
+    where: typeof where === "string" ? where : undefined,
   };
 }
 
