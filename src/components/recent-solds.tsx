@@ -1,7 +1,8 @@
 import { money, quoteDate } from "@/lib/format";
-import { getLatestSold } from "@/lib/price-history";
+import { getLatestSold, type PriceHistoryRow } from "@/lib/price-history";
 import { parsePrintKey, printLabel } from "@/lib/prints";
 import type { PublicCard } from "@/lib/types";
+import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
 
 /**
  * Recent sold prices for one print, from the cached price_history table
@@ -11,16 +12,20 @@ import type { PublicCard } from "@/lib/types";
  *
  * Attribution is required wherever sold prices appear: "Sold data by
  * SoldComps.io" with a followed link, plus the note that sold prices are
- * not a guaranteed price. Always show the median and let the reader
- * eyeball the range — a few wrong rows slip into any keyword search.
+ * not a guaranteed price — so it only renders when a row exists. With
+ * no rows yet, the empty state says plainly that collection is gradual
+ * and hottest-first, so the card may simply not have been covered yet —
+ * that doesn't mean it never sells. Always show the median and let the
+ * reader eyeball the range — a few wrong rows slip into any keyword
+ * search.
+ *
+ * RecentSoldsView is the pure presentational half — data in, markup
+ * out — so tests render every state without a database. RecentSolds
+ * is the async server wrapper that reads the stored row.
  */
-export async function RecentSolds({ printKey, card }: { printKey: string; card: PublicCard }) {
-  const row = await getLatestSold(printKey);
+export function RecentSoldsView({ printKey, row }: { printKey: string; row: PriceHistoryRow | null }) {
   const slug = parsePrintKey(printKey)?.slug ?? null;
   const label = printLabel(slug);
-  // The card is part of this section's contract (printKey + card) even
-  // though this render only needs the print key; keep it for callers.
-  void card;
 
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -41,14 +46,29 @@ export async function RecentSolds({ printKey, card }: { printKey: string; card: 
           ) : null}
         </>
       ) : (
-        <p className="text-sm leading-relaxed text-[#b3a694]">No recent sold data yet — favorite this print to start tracking it.</p>
+        <>
+          <p className="text-sm leading-relaxed text-[#f3ecdf]">{NO_RECORDED_SALES_HEADING}</p>
+          <p className="mt-1 text-sm leading-relaxed text-[#b3a694]">{NO_RECORDED_SALES_BODY}</p>
+        </>
       )}
-      <p className="mt-3 text-xs text-[#b3a694]">
-        <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
-          Sold data by SoldComps.io
-        </a>
-      </p>
-      <p className="mt-1 text-xs leading-relaxed text-[#b3a694]">Sold prices are what past listings ended at — not a guaranteed price.</p>
+      {row ? (
+        <>
+          <p className="mt-3 text-xs text-[#b3a694]">
+            <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
+              Sold data by SoldComps.io
+            </a>
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-[#b3a694]">Sold prices are what past listings ended at — not a guaranteed price.</p>
+        </>
+      ) : null}
     </section>
   );
+}
+
+export async function RecentSolds({ printKey, card }: { printKey: string; card: PublicCard }) {
+  const row = await getLatestSold(printKey);
+  // The card is part of this section's contract (printKey + card) even
+  // though this render only needs the print key; keep it for callers.
+  void card;
+  return <RecentSoldsView printKey={printKey} row={row} />;
 }

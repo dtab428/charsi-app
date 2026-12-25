@@ -11,6 +11,7 @@ import { WishlistAlertToggles } from "@/components/wishlist-alert-toggles";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
 import { CharsiListings } from "@/components/charsi-listings";
+import { GradedSalesPanel } from "@/components/graded-sales-panel";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { ChartSkeleton } from "@/components/skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,7 +20,7 @@ import { aliasesForCard } from "@/lib/card-aliases";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
 import { DEFAULT_FILTERS, type Filters } from "@/lib/feed";
 import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, quoteDate, variantLabel } from "@/lib/format";
-import { emptyLane } from "@/lib/links";
+import { ebaySearchUrl, emptyLane, finishTerm } from "@/lib/links";
 import { cardHref, findPrinting, printingSlug } from "@/lib/printing";
 import type { Snapshot } from "@/lib/history";
 import type { ListingLane, Pin, PriceQuote, PublicCard } from "@/lib/types";
@@ -170,6 +171,10 @@ export function CardPage({
       ]
     : [];
   const since = snapshots[0]?.d;
+  // The Cardmarket chart's points: daily history once it exists, else
+  // the live averages Cardmarket reports. Shared with the empty check
+  // below — a chart with no points behind it does not render at all.
+  const cmPoints: ChartPoint[] = cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints;
 
   return (
     <div className="min-h-screen">
@@ -259,40 +264,45 @@ export function CardPage({
             ) : null}
 
             <div className={`${hold ? "hidden" : "flex"} flex-col gap-5`}>
-            <MarketFilters filters={filters} onChange={setFilters} conditionLabel="Condition" />
+            <MarketFilters filters={filters} onChange={setFilters} conditionLabel="Condition" showSource={false} />
 
             {filters.condition === "raw" || filters.condition === "all" ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                {loading || !historyLoaded ? (
+              loading || !historyLoaded ? (
+                <div className="grid gap-4 md:grid-cols-2">
                   <ChartSkeleton title="TCGplayer market price" />
-                ) : (
-                  <PriceChart
-                    title="TCGplayer market price"
-                    currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
-                    points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
-                    empty="No price saved for this printing yet."
-                    note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
-                  />
-                )}
-                {loading || !historyLoaded ? (
                   <ChartSkeleton title="Cardmarket 7-day average" />
-                ) : (
-                  <PriceChart
-                    title="Cardmarket 7-day average"
-                    currency={present((cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints)[0]?.value ?? 0, "EUR").currency}
-                    points={(cardmarketHistory.length > 1 ? cardmarketHistory : averagePoints).map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
-                    empty="Cardmarket has no sales average for this card."
-                    note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
-                  />
-                )}
-              </div>
+                </div>
+              ) : marketPoints.length === 0 && cmPoints.length === 0 ? null : (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {marketPoints.length > 0 ? (
+                    <PriceChart
+                      title="TCGplayer market price"
+                      currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
+                      points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
+                      empty="No price saved for this printing yet."
+                      note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
+                    />
+                  ) : null}
+                  {cmPoints.length > 0 ? (
+                    <PriceChart
+                      title="Cardmarket 7-day average"
+                      currency={present(cmPoints[0]?.value ?? 0, "EUR").currency}
+                      points={cmPoints.map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
+                      empty="Cardmarket has no sales average for this card."
+                      note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
+                    />
+                  ) : null}
+                </div>
+              )
             ) : (
-              <section className="rounded-2xl border border-dashed border-white/15 p-4 text-sm leading-relaxed text-[#b3a694]">
-                <h3 className="mb-1 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
-                  {filters.condition} {filters.grade} history
-                </h3>
-                No free source publishes graded sale history, so there is no chart to draw and nothing here is guessed. The rows below open eBay for exactly this grade, and graded prices and history show up if a Scrydex key is connected.
-              </section>
+              <GradedSalesPanel
+                key={`${active.cardId ?? card.id}-${activeKey ?? ""}-${filters.condition}-${filters.grade}`}
+                cardId={active.cardId ?? card.id}
+                printSlug={activeKey ? printingSlug(activeKey) : null}
+                company={filters.condition}
+                grade={filters.grade}
+                ebayHref={ebaySearchUrl(card, "sold", { company: filters.condition, grade: filters.grade }, finishTerm(activeKey), null, editionOf(activeKey))}
+              />
             )}
 
             <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -321,7 +331,11 @@ export function CardPage({
               wider, on mobile and desktop. */}
           <div className={`${hold ? "hidden" : "flex"} min-w-0 flex-col gap-5 lg:col-span-2`}>
             <CharsiListings cardId={card.id} printSlug={activeKey ? printingSlug(activeKey) : null} />
-            {solds}
+            {/* Recent sold prices is the RAW-scope median from the
+                price_history cache — the graded panel above is the
+                single sales module in a graded view, so this summary
+                stays for raw/all views only and never doubles it. */}
+            {filters.condition === "raw" || filters.condition === "all" ? solds : null}
             {priceHistory}
             {card.attacks.length > 0 ? (
               <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

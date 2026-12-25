@@ -263,4 +263,5 @@ test("source labels: charsi_internal reads as Charsi, soldcomps as eBay", () => 
   assert.equal(sourceLabel("goldin"), "Goldin");
   assert.equal(sourceLabel("fanatics"), "Fanatics");
   assert.equal(sourceLabel("heritage"), "Heritage");
+  assert.equal(sourceLabel("alt"), "Alt");
 });

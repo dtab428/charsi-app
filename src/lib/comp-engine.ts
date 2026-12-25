@@ -302,5 +302,6 @@ export function sourceLabel(source: string): string {
   if (source === "goldin") return "Goldin";
   if (source === "fanatics") return "Fanatics";
   if (source === "heritage") return "Heritage";
+  if (source === "alt") return "Alt";
   return source;
 }
