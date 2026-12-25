@@ -37,7 +37,7 @@ export function GiveawayForm({ listings }: { listings: { id: string; label: stri
       setError(payload.error ?? "That didn’t save.");
       return;
     }
-    toast("Giveaway created.");
+    toast.success("Giveaway created.");
     setTitle("");
     setEndsAt("");
     router.refresh();

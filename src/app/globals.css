@@ -413,3 +413,56 @@
     transform: translateY(0);
   }
 }
+
+/* Toast prominence (Dec 25) — the "Price updated." toast blended into the
+ * page: popover #241f1a on background #14110e with a 12%-opacity border.
+ * Toasts now carry a hard shadow so they lift off the page, and success
+ * toasts sit on the cream primary surface (set via --success-bg in
+ * ui/sonner.tsx). The check draws itself in on success; with
+ * prefers-reduced-motion it is simply there, fully drawn. */
+.toaster [data-sonner-toast] {
+  box-shadow:
+    0 16px 48px rgb(0 0 0 / 0.6),
+    0 2px 8px rgb(0 0 0 / 0.45);
+  font-weight: 500;
+}
+
+@keyframes toast-check-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes toast-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.toast-check {
+  animation: toast-check-pop 200ms ease-out;
+}
+
+/* Check path is ~22 units long (M4.5 12.5l5 5L19.5 7); the dash hides it
+ * until the draw animation runs. */
+.toast-check-path {
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+  animation: toast-check-draw 400ms ease-out 120ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-check,
+  .toast-check-path {
+    animation: none;
+  }
+
+  .toast-check-path {
+    stroke-dashoffset: 0;
+  }
+}

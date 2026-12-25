@@ -13,7 +13,7 @@ export function ReferralLinkBox({ referralLink }: { referralLink: string }) {
     try {
       await navigator.clipboard.writeText(referralLink);
       setCopied(true);
-      toast("Referral link copied.");
+      toast.success("Referral link copied.");
     } catch {
       setCopied(false);
       toast("Copy the link from the box below.");
@@ -55,7 +55,7 @@ export function GiveawayDrawButton({ giveawayId, disabled }: { giveawayId: strin
       toast.error(payload.error ?? "That didn’t draw.");
       return;
     }
-    toast("Winner drawn.");
+    toast.success("Winner drawn.");
     router.refresh();
   }
 

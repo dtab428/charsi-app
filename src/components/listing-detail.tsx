@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { ListingPhotos } from "@/components/listing-photos";
@@ -249,6 +250,15 @@ export function ListingDetail({
   }, []);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
+  // Toast prominence (Dec 25): the actions below had no in-flight state —
+  // the button sat still while the save ran, then a toast blended into
+  // the page. Each now disables + shows a spinner while its request is
+  // in flight, so the user sees the work happening before the toast lands.
+  const [savingPrice, setSavingPrice] = useState(false);
+  const [savingPhotos, setSavingPhotos] = useState(false);
+  const [decidingOffer, setDecidingOffer] = useState<{ id: string; status: "accepted" | "declined" } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [pickingCardId, setPickingCardId] = useState<string | null>(null);
   // Unmatched draft (Dec 24): the import couldn't pin the post to a
   // card, so the seller picks one here before publishing.
   const [cardQuery, setCardQuery] = useState("");
@@ -412,7 +422,7 @@ export function ListingDetail({
     // Slice 17: when the seller hasn't joined Charsi yet, the offer
     // went to them by Discord DM — say so, so the buyer isn't left
     // wondering whether anyone saw it.
-    toast(
+    toast.success(
       payload.sellerNotified === true
         ? "Offer sent — the seller hasn't joined Charsi yet, so we've DM'd them on Discord to claim this listing."
         : "Offer sent.",
@@ -443,7 +453,7 @@ export function ListingDetail({
     setBidError(null);
     setBidPlaced(true);
     setBidAmount("");
-    toast("Bid placed — you’re the highest bidder.");
+    toast.success("Bid placed — you’re the highest bidder.");
     router.refresh();
     fetch(`/api/listings/${listing.id}/bids`)
       .then((res) => (res.ok ? res.json() : null))
@@ -526,18 +536,23 @@ export function ListingDetail({
   }
 
   async function decideOffer(offer: OfferRow, status: "accepted" | "declined") {
-    const response = await fetch(`/api/listings/${listing.id}/offers/${offer.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (!response.ok) {
-      toast.error("That didn’t save.");
-      return;
+    setDecidingOffer({ id: offer.id, status });
+    try {
+      const response = await fetch(`/api/listings/${listing.id}/offers/${offer.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (!response.ok) {
+        toast.error("That didn’t save.");
+        return;
+      }
+      toast.success(status === "accepted" ? "Offer accepted — the listing is reserved for this buyer." : "Offer declined.");
+      await loadSellerData();
+      router.refresh();
+    } finally {
+      setDecidingOffer(null);
     }
-    toast(status === "accepted" ? "Offer accepted — the listing is reserved for this buyer." : "Offer declined.");
-    await loadSellerData();
-    router.refresh();
   }
 
   async function savePrice(event: React.FormEvent) {
@@ -547,17 +562,23 @@ export function ListingDetail({
       setRepriceError("Enter a price between $0.50 and $100,000.");
       return;
     }
-    const response = await fetch(`/api/listings/${listing.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ priceCents }),
-    });
-    if (!response.ok) {
-      setRepriceError("That didn’t save.");
-      return;
+    setSavingPrice(true);
+    setRepriceError(null);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ priceCents }),
+      });
+      if (!response.ok) {
+        setRepriceError("That didn’t save.");
+        return;
+      }
+      toast.success("Price updated.");
+      router.refresh();
+    } finally {
+      setSavingPrice(false);
     }
-    toast("Price updated.");
-    router.refresh();
   }
 
   /** Unmatched draft (Dec 24): search the catalog for the card this post meant, then pick it. Publishing stays blocked until a card is picked. */
@@ -598,27 +619,37 @@ export function ListingDetail({
 
   async function pickCard(cardId: string) {
     setCardPickError(null);
-    const response = await fetch(`/api/listings/${listing.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cardId }),
-    });
-    if (!response.ok) {
-      setCardPickError("That didn’t save.");
-      return;
+    setPickingCardId(cardId);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cardId }),
+      });
+      if (!response.ok) {
+        setCardPickError("That didn’t save.");
+        return;
+      }
+      toast.success("Card picked — fix the grading below, then publish.");
+      router.refresh();
+    } finally {
+      setPickingCardId(null);
     }
-    toast("Card picked — fix the grading below, then publish.");
-    router.refresh();
   }
 
   async function cancelListing() {
-    const response = await fetch(`/api/listings/${listing.id}`, { method: "DELETE" });
-    if (!response.ok) {
-      toast.error("That didn’t cancel.");
-      return;
+    setCancelling(true);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}`, { method: "DELETE" });
+      if (!response.ok) {
+        toast.error("That didn’t cancel.");
+        return;
+      }
+      toast.success("Listing cancelled.");
+      router.push("/listings");
+    } finally {
+      setCancelling(false);
     }
-    toast("Listing cancelled.");
-    router.push("/listings");
   }
 
   /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos are shrunk on-device to a WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. */
@@ -656,18 +687,23 @@ export function ListingDetail({
       setPhotoError("Keep at least one photo on the listing.");
       return false;
     }
-    const response = await fetch(`/api/listings/${listing.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ photos }),
-    });
-    if (!response.ok) {
-      setPhotoError("Those photos didn’t save.");
-      return false;
+    setSavingPhotos(true);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ photos }),
+      });
+      if (!response.ok) {
+        setPhotoError("Those photos didn’t save.");
+        return false;
+      }
+      toast.success("Photos saved.");
+      router.refresh();
+      return true;
+    } finally {
+      setSavingPhotos(false);
     }
-    toast("Photos saved.");
-    router.refresh();
-    return true;
   }
 
   /** Draft review: fix the condition or grading the import read wrong. Draft-only — the server refuses these edits once published. */
@@ -688,7 +724,7 @@ export function ListingDetail({
       setEditError("That didn’t save — check the company, grade, and cert number.");
       return;
     }
-    toast("Details updated.");
+    toast.success("Details updated.");
     router.refresh();
   }
 
@@ -745,7 +781,7 @@ export function ListingDetail({
       setPublishError(payload.error ?? "That didn’t publish.");
       return;
     }
-    toast("Listing published.");
+    toast.success("Listing published.");
     router.refresh();
   }
 
@@ -807,7 +843,7 @@ export function ListingDetail({
     // leaves their collection. The bot DMs the same question; this is
     // the site half, and answering in either place is enough.
     if (payload.collectionPrompt) setCollectionPrompt(payload.collectionPrompt);
-    toast("Marked sold.");
+    toast.success("Marked sold.");
     router.refresh();
   }
 
@@ -876,7 +912,7 @@ export function ListingDetail({
       toast.error("That didn’t save.");
       return;
     }
-    toast("Released — the listing is ended and the card is free to list again.");
+    toast.success("Released — the listing is ended and the card is free to list again.");
     router.refresh();
   }
 
@@ -1173,8 +1209,13 @@ export function ListingDetail({
                           <ul className="mt-2 flex flex-col gap-1">
                             {cardOptions.map((option) => (
                               <li key={option.id}>
-                                <button type="button" onClick={() => void pickCard(option.id)} className="w-full rounded-lg border border-white/10 px-3 py-1.5 text-left text-sm text-[#f3ecdf] hover:border-[#d4a574]">
-                                  {option.label}
+                                <button
+                                  type="button"
+                                  disabled={pickingCardId === option.id}
+                                  onClick={() => void pickCard(option.id)}
+                                  className="w-full rounded-lg border border-white/10 px-3 py-1.5 text-left text-sm text-[#f3ecdf] hover:border-[#d4a574] disabled:opacity-50"
+                                >
+                                  {pickingCardId === option.id ? "Picking…" : option.label}
                                 </button>
                               </li>
                             ))}
@@ -1296,8 +1337,14 @@ export function ListingDetail({
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
-                      Save photos
+                    <Button type="button" size="sm" variant="outline" disabled={savingPhotos} onClick={() => void savePhotos()}>
+                      {savingPhotos ? (
+                        <>
+                          <Loader2Icon className="size-3.5 animate-spin" /> Saving…
+                        </>
+                      ) : (
+                        "Save photos"
+                      )}
                     </Button>
                     <Button
                       type="button"
@@ -1307,8 +1354,14 @@ export function ListingDetail({
                     >
                       {publishBusy ? "Publishing…" : "Publish listing"}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => void cancelListing()}>
-                      Discard draft
+                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={() => void cancelListing()}>
+                      {cancelling ? (
+                        <>
+                          <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
+                        </>
+                      ) : (
+                        "Discard draft"
+                      )}
                     </Button>
                   </div>
                   {publishError ? <p className="mt-2 text-sm text-[#e8a0a0]">{publishError}</p> : null}
@@ -1372,8 +1425,14 @@ export function ListingDetail({
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => void savePhotos()}>
-                      Save photos
+                    <Button type="button" size="sm" variant="outline" disabled={savingPhotos} onClick={() => void savePhotos()}>
+                      {savingPhotos ? (
+                        <>
+                          <Loader2Icon className="size-3.5 animate-spin" /> Saving…
+                        </>
+                      ) : (
+                        "Save photos"
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -1454,11 +1513,23 @@ export function ListingDetail({
                       placeholder={listing.priceCents !== null ? (listing.priceCents / 100).toFixed(2) : "Best Offer"}
                       className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
                     />
-                    <Button type="submit" size="sm">
-                      Update price
+                    <Button type="submit" size="sm" disabled={savingPrice}>
+                      {savingPrice ? (
+                        <>
+                          <Loader2Icon className="size-3.5 animate-spin" /> Updating…
+                        </>
+                      ) : (
+                        "Update price"
+                      )}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
-                      Cancel listing
+                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelListing}>
+                      {cancelling ? (
+                        <>
+                          <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
+                        </>
+                      ) : (
+                        "Cancel listing"
+                      )}
                     </Button>
                     {isImported && (forSale || listing.status === "reserved") ? (
                       <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
@@ -1507,11 +1578,29 @@ export function ListingDetail({
                         </span>
                         {offer.status === "open" && forSale ? (
                           <span className="flex gap-2">
-                            <Button type="button" size="sm" onClick={() => void decideOffer(offer, "accepted")}>
-                              Accept
+                            <Button type="button" size="sm" disabled={decidingOffer?.id === offer.id} onClick={() => void decideOffer(offer, "accepted")}>
+                              {decidingOffer?.id === offer.id && decidingOffer.status === "accepted" ? (
+                                <>
+                                  <Loader2Icon className="size-3.5 animate-spin" /> Accepting…
+                                </>
+                              ) : (
+                                "Accept"
+                              )}
                             </Button>
-                            <Button type="button" size="sm" variant="outline" onClick={() => void decideOffer(offer, "declined")}>
-                              Decline
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={decidingOffer?.id === offer.id}
+                              onClick={() => void decideOffer(offer, "declined")}
+                            >
+                              {decidingOffer?.id === offer.id && decidingOffer.status === "declined" ? (
+                                <>
+                                  <Loader2Icon className="size-3.5 animate-spin" /> Declining…
+                                </>
+                              ) : (
+                                "Decline"
+                              )}
                             </Button>
                           </span>
                         ) : null}

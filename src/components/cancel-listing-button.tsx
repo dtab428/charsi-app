@@ -13,7 +13,7 @@ export function CancelListingButton({ listingId }: { listingId: string }) {
     setBusy(true);
     const response = await fetch(`/api/listings/${listingId}`, { method: "DELETE" });
     if (response.ok) {
-      toast("Listing cancelled.");
+      toast.success("Listing cancelled.");
       router.refresh();
     } else {
       toast.error("That didn’t cancel.");

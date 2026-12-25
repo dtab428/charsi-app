@@ -150,7 +150,7 @@ export function SellAnythingForm() {
       setBusy(false);
       return;
     }
-    toast("Listed.");
+    toast.success("Listed.");
     router.push(payload.url ?? "/listings");
   }
 
