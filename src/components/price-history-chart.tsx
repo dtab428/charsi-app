@@ -1,4 +1,5 @@
 import { PriceHistoryChartClient, type PriceHistorySeries } from "@/components/price-history-chart-client";
+import { compInputFromRow, compSummary, compSummaryLine } from "@/lib/comp-engine";
 import { getPriceHistory, getPriceSales, gradeScopeLabel, listHistoryGradeScopes } from "@/lib/price-history";
 
 /**
@@ -11,6 +12,13 @@ import { getPriceHistory, getPriceSales, gradeScopeLabel, listHistoryGradeScopes
  * sales but no daily median yet still renders — dots alone are data.
  * The linked SoldComps attribution sits in the RecentSolds section
  * directly above this chart.
+ *
+ * Slice 18 (§31): each scope also carries a one-line sales summary —
+ * median by grade, sale count with sources, trend, and the thin-market
+ * flag — so a user sees recent sales, the median, and the trend at a
+ * glance without hunting (the Alt / PriceCharting bar). Dots already
+ * include stored Goldin / Fanatics / Heritage / Charsi rows, since
+ * getPriceSales reads every source for the scope.
  */
 export async function PriceHistoryChart({ printKey }: { printKey: string }) {
   const scopes = await listHistoryGradeScopes(printKey);
@@ -18,6 +26,8 @@ export async function PriceHistoryChart({ printKey }: { printKey: string }) {
   const series: PriceHistorySeries[] = [];
   for (const scope of scopes) {
     const [rows, sales] = await Promise.all([getPriceHistory(printKey, scope), getPriceSales(printKey, scope)]);
+    const inputs = sales.map((sale) => compInputFromRow(sale)).filter((input): input is NonNullable<typeof input> => input !== null);
+    const summary = compSummary(inputs, scope);
     const entry: PriceHistorySeries = {
       scope,
       label: gradeScopeLabel(scope),
@@ -25,6 +35,8 @@ export async function PriceHistoryChart({ printKey }: { printKey: string }) {
       sales: sales
         .filter((sale) => sale.soldAt != null)
         .map((sale) => ({ day: sale.soldAt as string, value: sale.priceCents / 100 })),
+      summary: compSummaryLine(summary),
+      multiSource: sales.some((sale) => sale.source === "goldin" || sale.source === "fanatics" || sale.source === "heritage" || sale.source === "charsi_internal"),
     };
     if (entry.medians.length > 0 || entry.sales.length > 0) series.push(entry);
   }

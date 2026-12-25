@@ -7,7 +7,9 @@ import {
   effectiveSoldGrade,
   estimatePriceRange,
   fallbackAskAnswer,
+  houseRowFromPriceSale,
   lastsoldPrintSlug,
+  mergeLastsoldRows,
   parseBotGrader,
   parseBotSort,
   parseGradeAsk,
@@ -23,8 +25,10 @@ import {
   soldQueryForLastsold,
   sortListingsForBot,
   type BotCardDetail,
+  type BotSoldRow,
   type LastsoldDeps,
 } from "./discord-commands";
+import type { PriceSaleRow } from "./price-history";
 import { getCatalog, toPublic } from "./catalog";
 import type { GeminiResult } from "./gemini";
 import type { SoldCompsResult } from "./soldcomps";
@@ -816,6 +820,82 @@ describe("runLastsoldLookup", () => {
     const result = await runLastsoldLookup("zzzqqqx", null, null, deps);
     assert.equal(result.ok, false);
     assert.equal(calls.length, 0);
+  });
+});
+
+// Slice 18: stored house + Charsi rows merge into /lastsold.
+describe("houseRowFromPriceSale + mergeLastsoldRows", () => {
+  function storedRow(overrides: Partial<PriceSaleRow> = {}): PriceSaleRow {
+    return {
+      itemId: "goldin:a1:7",
+      printKey: "VS1-091::normal",
+      gradeScope: "PSA-8",
+      cardId: "VS1-091",
+      priceCents: 120_000,
+      soldAt: "2026-12-19T12:00:00Z",
+      marketplace: "goldin",
+      source: "goldin",
+      url: "https://goldin.co/item/1",
+      title: "Karen's Umbreon PSA 8",
+      ...overrides,
+    };
+  }
+
+  function ebayRow(overrides: Partial<BotSoldRow> = {}): BotSoldRow {
+    return {
+      priceCents: 160_000,
+      soldAt: "2026-12-20T10:00:00Z",
+      title: "Karen's Umbreon PSA 8",
+      url: "https://www.ebay.com/itm/1",
+      source: "eBay",
+      grade: { company: "PSA", grade: "8" },
+      ...overrides,
+    };
+  }
+
+  it("maps each house source to its label and skips eBay/soldcomps rows", () => {
+    assert.equal(houseRowFromPriceSale(storedRow(), { company: "PSA", grade: "8" })?.source, "Goldin");
+    assert.equal(houseRowFromPriceSale(storedRow({ source: "fanatics", marketplace: "fanatics" }), null)?.source, "Fanatics");
+    assert.equal(houseRowFromPriceSale(storedRow({ source: "heritage", marketplace: "heritage" }), null)?.source, "Heritage");
+    assert.equal(houseRowFromPriceSale(storedRow({ source: "charsi_internal", marketplace: "charsi", itemId: "charsi:ord_1" }), null)?.source, "Charsi");
+    assert.equal(houseRowFromPriceSale(storedRow({ source: "soldcomps", marketplace: "ebay" }), null), null);
+    assert.equal(houseRowFromPriceSale(storedRow({ source: "ebay", marketplace: "ebay" }), null), null);
+    assert.equal(houseRowFromPriceSale(storedRow({ priceCents: 0 }), null), null);
+  });
+
+  it("merges newest first, caps at 5, and never double-counts one sale", () => {
+    const rows = mergeLastsoldRows(
+      [ebayRow(), ebayRow({ priceCents: 150_000, soldAt: "2026-12-18T10:00:00Z", url: "https://www.ebay.com/itm/2" })],
+      [
+        houseRowFromPriceSale(storedRow(), { company: "PSA", grade: "8" }) as BotSoldRow,
+        houseRowFromPriceSale(storedRow({ source: "charsi_internal", marketplace: "charsi", itemId: "charsi:ord_1", priceCents: 110_000, soldAt: "2026-12-21T10:00:00Z", url: null, title: "Karen's Umbreon PSA 8" }), null) as BotSoldRow,
+        // Same URL as the eBay row: the same sale twice — the live one wins.
+        houseRowFromPriceSale(storedRow({ url: "https://www.ebay.com/itm/1" }), null) as BotSoldRow,
+      ],
+      5,
+    );
+    assert.equal(rows.length, 4);
+    assert.equal(rows[0]?.source, "Charsi");
+    assert.equal(rows[0]?.priceCents, 110_000);
+    assert.equal(rows[1]?.source, "eBay");
+    assert.equal(rows[2]?.source, "Goldin");
+    assert.equal(rows[3]?.source, "eBay");
+  });
+
+  it("stored rows never leak in when the lookup names no print", async () => {
+    // In tests the feed reports no prints, so the slug is null and the
+    // stored merge is skipped — a stored row must not appear.
+    const { deps } = soldMock(soldResult());
+    const stored: PriceSaleRow[] = [storedRow()];
+    const result = await runLastsoldLookup("Karen's Umbreon", { company: "PSA", grade: "8" }, null, {
+      ...deps,
+      fetchStoredSales: async () => stored,
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.houseSources, []);
+      assert.ok(result.sales.every((sale) => sale.source === "eBay"));
+    }
   });
 });
 

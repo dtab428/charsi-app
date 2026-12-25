@@ -56,3 +56,23 @@ test("a single series has no grade selector", () => {
 test("an empty series list renders nothing", () => {
   assert.equal(renderToStaticMarkup(<PriceHistoryChartClient series={[]} />), "");
 });
+
+test("slice 18: the active series shows its one-line sales summary, and multi-source attribution follows", () => {
+  const withSummary: PriceHistorySeries[] = [
+    {
+      ...series[0],
+      summary: "Median $300 · 3 sales (eBay 2, Goldin 1) · Thin market — few recent sales",
+      multiSource: true,
+    },
+  ];
+  const markup = renderToStaticMarkup(<PriceHistoryChartClient series={withSummary} />);
+  assert.ok(markup.includes("Median $300 · 3 sales (eBay 2, Goldin 1)"), "the summary line renders");
+  assert.ok(markup.includes("including Goldin, Fanatics, Heritage, and Charsi sales where stored"), "multi-source attribution shows");
+});
+
+test("slice 18: no summary means no summary line and plain eBay attribution", () => {
+  const markup = renderToStaticMarkup(<PriceHistoryChartClient series={series} />);
+  assert.ok(!markup.includes("Median $"), "no summary line without a summary");
+  assert.ok(markup.includes("Sold data by SoldComps.io."), "plain attribution");
+  assert.ok(!markup.includes("including Goldin"), "no multi-source line without house rows");
+});
