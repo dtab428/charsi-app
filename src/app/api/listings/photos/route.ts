@@ -1,10 +1,52 @@
 import crypto from "node:crypto";
-import { put } from "@vercel/blob";
+import { BlobAccessError, BlobFileTooLargeError, BlobServiceNotAvailable, BlobServiceRateLimited, BlobStoreNotFoundError, BlobStoreSuspendedError, put } from "@vercel/blob";
 import { MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { MAX_LISTING_PHOTO_BYTES, photoExtension } from "@/lib/listing-photos";
 import { guardWrite } from "@/lib/market-guard";
 
 export const runtime = "nodejs";
+
+/**
+ * What a failed Blob put() means, in the client's terms. The SDK
+ * retries internally (VERCEL_BLOB_RETRIES, default 10) before it
+ * throws, so a throw here is a persistent failure, not a blip — and
+ * it used to be swallowed into one generic string, which is how a
+ * storage failure reached Dan's phone as "Those photos didn't upload.
+ * Try again." with no cause and no trace in the logs. There is no
+ * dedicated quota code in this SDK version, so a cap hit is read off
+ * the suspended-store error (Vercel suspends a Hobby store over its
+ * cap) plus a message sniff as a backstop.
+ */
+type BlobPutFailure = { kind: "storage-unavailable" | "rate-limited" | "transient" | "storage-unconfigured" | "validation"; message: string };
+
+function classifyBlobPutError(error: unknown): BlobPutFailure {
+  if (error instanceof BlobStoreSuspendedError) {
+    return {
+      kind: "storage-unavailable",
+      message: "Photo storage is full right now — the photo store hit its limit. Check Vercel → Storage to see usage, then try again.",
+    };
+  }
+  if (error instanceof BlobServiceRateLimited) {
+    return { kind: "rate-limited", message: "Too many uploads at once — give it a moment and try again." };
+  }
+  if (error instanceof BlobServiceNotAvailable) {
+    return { kind: "transient", message: "The photo store didn't answer — try again in a moment." };
+  }
+  if (error instanceof BlobAccessError || error instanceof BlobStoreNotFoundError) {
+    return { kind: "storage-unconfigured", message: "Photo uploads aren't set up right now — the photo store needs attention in Vercel." };
+  }
+  if (error instanceof BlobFileTooLargeError) {
+    return { kind: "validation", message: "That photo is too big for the photo store." };
+  }
+  const text = error instanceof Error ? error.message : "";
+  if (/suspend|quota|exceeded|usage limit|storage limit/i.test(text)) {
+    return {
+      kind: "storage-unavailable",
+      message: "Photo storage is full right now — the photo store hit its limit. Check Vercel → Storage to see usage, then try again.",
+    };
+  }
+  return { kind: "transient", message: "The photo store didn't answer — try again in a moment." };
+}
 
 /**
  * Upload listing photos to Vercel Blob. POST multipart with up to 6
@@ -35,7 +77,11 @@ export async function POST(request: Request) {
   if ("response" in checked) return checked.response;
   if (!process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
     return Response.json(
-      { error: "Photo uploads need a Vercel Blob store. In Vercel, open charsi-app → Storage → create a Blob store and connect it, then redeploy.", unconfigured: true },
+      {
+        error: "Photo uploads need a Vercel Blob store. In Vercel, open charsi-app → Storage → create a Blob store and connect it, then redeploy.",
+        kind: "storage-unconfigured",
+        unconfigured: true,
+      },
       { status: 503 },
     );
   }
@@ -63,8 +109,14 @@ export async function POST(request: Request) {
     try {
       const blob = await put(`listings/${crypto.randomUUID()}.${ext}`, file, { access: "public", contentType: file.type || `image/${ext === "jpg" ? "jpeg" : ext}` });
       urls.push(blob.url);
-    } catch {
-      return Response.json({ error: "Those photos didn’t upload. Try again." }, { status: 503 });
+    } catch (error) {
+      // Logged server-side so a storage failure leaves a trace — the
+      // Dec 25 failure was invisible in production logs because the
+      // catch swallowed the error. The client gets the specific
+      // reason plus a machine-readable kind, never a bare "try again".
+      console.error("[listing-photos] Blob put failed", error);
+      const failure = classifyBlobPutError(error);
+      return Response.json({ error: failure.message, kind: failure.kind }, { status: 503 });
     }
   }
   return Response.json({ urls }, { status: 201 });

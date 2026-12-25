@@ -203,6 +203,25 @@
   animation: charsi-shimmer 1.6s linear infinite;
 }
 
+/* Attention shimmer: the same sweep, tuned for error red — a warm
+ * amber sheen reads on #e8a0a0 where the white sheen washes out.
+ * Only for text that needs the user's eye (an error or a notice that
+ * needs action), never for success confirmations or routine text.
+ * Same animation, same reduced-motion rule; never moves layout. */
+.charsi-shimmer-attention {
+  background: linear-gradient(
+    100deg,
+    currentColor 35%,
+    rgba(255, 214, 140, 0.95) 50%,
+    currentColor 65%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: charsi-shimmer 1.6s linear infinite;
+}
+
 /* Loading skeleton bar (Dec 25, Desk dropdown): a shimmer block in
  * the shape of the content that will land in its place — same
  * keyframes as the shimmer text, ink at low opacity on the cream
@@ -236,7 +255,6 @@
 .desk-line-unmatched {
   color: rgb(36 28 20 / 0.5);
 }
-
 /* Small in-flight spinner: a plain ring, no emoji, no icon font. */
 .charsi-spinner {
   display: inline-block;
@@ -257,6 +275,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .charsi-shimmer-text,
+  .charsi-shimmer-attention,
   .charsi-skeleton,
   .charsi-spinner {
     animation: none;

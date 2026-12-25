@@ -32,10 +32,29 @@ import {
 } from "@/lib/timestamp-photo";
 import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
+import { uploadListingPhotos } from "@/lib/listing-photo-upload";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
 import type { DropView } from "@/lib/drops";
+
+/**
+ * One picked photo in flight. Converting on-device, uploading, or
+ * failed with the specific reason and a retry. An uploaded photo
+ * leaves this list — its thumbnail is the confirmation. The
+ * conversion note lives on the row while it is pending and is
+ * replaced by the failure reason when the upload fails, so a success
+ * line never sits next to a failure for the same photo (Dec 25).
+ */
+type PhotoUploadItem = {
+  id: string;
+  label: string;
+  /** The prepared file, ready to upload — retry re-sends this, it never re-converts. */
+  file: File;
+  note: string | null;
+  status: "converting" | "uploading" | "failed";
+  error: string | null;
+};
 
 /**
  * The seller's photos of the actual card: thumbnails with remove, plus
@@ -52,18 +71,20 @@ function SellerPhotos({
   photos,
   sourceName,
   uploading,
-  error,
-  feedback,
+  items,
+  saveError,
   onUpload,
   onRemove,
+  onRetry,
 }: {
   photos: string[];
   sourceName: string;
   uploading: boolean;
-  error: string | null;
-  feedback: string | null;
+  items: PhotoUploadItem[];
+  saveError: string | null;
   onUpload: (files: FileList | null) => void;
   onRemove: (url: string) => void;
+  onRetry: (id: string) => void;
 }) {
   return (
     <>
@@ -93,8 +114,32 @@ function SellerPhotos({
           />
         </label>
       ) : null}
-      {error ? <p className="mb-2 text-sm text-[#e8a0a0]">{error}</p> : null}
-      {feedback ? <p className="mb-2 text-xs text-[#f3ecdf]">{feedback}</p> : null}
+      {items.map((item) => (
+        <div key={item.id} className="mb-2">
+          {item.status === "failed" ? (
+            <>
+              <p className="text-sm text-[#e8a0a0]">
+                <span className="charsi-shimmer-attention">
+                  {item.label}: {item.error}
+                </span>
+              </p>
+              <button type="button" onClick={() => onRetry(item.id)} className="mt-1 rounded-full border border-white/15 px-3 py-1 text-xs text-[#f3ecdf] hover:border-white/30">
+                Retry upload
+              </button>
+            </>
+          ) : (
+            <p className="text-xs text-[#f3ecdf]">
+              {item.status === "converting" ? "Converting…" : "Uploading…"} {item.label}
+              {item.note ? ` — ${item.note}` : null}
+            </p>
+          )}
+        </div>
+      ))}
+      {saveError ? (
+        <p className="mb-2 text-sm text-[#e8a0a0]">
+          <span className="charsi-shimmer-attention">{saveError}</span>
+        </p>
+      ) : null}
     </>
   );
 }
@@ -287,8 +332,8 @@ export function ListingDetail({
   const [cardPickError, setCardPickError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
   const [photoUploading, setPhotoUploading] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
+  const [photoUploads, setPhotoUploads] = useState<PhotoUploadItem[]>([]);
+  const [photoSaveError, setPhotoSaveError] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
   // Slice 9: the timestamp-photo attestation on publish (Discord drafts
@@ -671,43 +716,87 @@ export function ListingDetail({
     }
   }
 
-  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos (HEIC included) are shrunk on-device to a high-quality WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. */
+  /** Mark one in-flight photo failed: the failure reason replaces the conversion note, never sits next to it. */
+  function markUploadFailed(id: string, error: string) {
+    setPhotoUploads((current) => current.map((row) => (row.id === id ? { ...row, status: "failed", error, note: null } : row)));
+  }
+
+  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos (HEIC included) are shrunk on-device to a high-quality WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. Each picked photo gets its own row — converting, then uploading, then its thumbnail on success or the specific reason plus a retry on failure. */
   async function uploadSellerPhotos(files: FileList | null) {
     const picked = [...(files ?? [])];
     if (picked.length === 0) return;
-    const prepared = await Promise.all(picked.map((file) => preparePhotoFileDetailed(file)));
-    const valid = prepared.filter(({ file }) => isListingPhotoFile(file));
-    if (valid.length === 0) {
-      setPhotoError(prepared.some(({ detail }) => detail.outcome === "unconvertible") ? UNCONVERTIBLE_PHOTO_ERROR : "Each photo must be a JPEG, PNG, or WebP under 700 KB.");
-      return;
-    }
-    if (valid.length < picked.length) {
-      setPhotoError("Some photos were skipped — each must be a JPEG, PNG, or WebP under 700 KB.");
-    } else {
-      setPhotoError(null);
-    }
-    const notes = valid.map(({ detail }) => formatPhotoFeedback(detail)).filter((note): note is string => note !== null);
-    if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
-    const chosen = valid.map(({ file }) => file).slice(0, remainingPhotoSlots(photos.length));
-    if (chosen.length === 0) return;
+    const accepted = picked.slice(0, remainingPhotoSlots(photos.length));
+    if (accepted.length === 0) return;
+    const items: PhotoUploadItem[] = accepted.map((file, index) => ({
+      id: crypto.randomUUID(),
+      label: `Photo ${photos.length + index + 1}`,
+      file,
+      note: null,
+      status: "converting",
+      error: null,
+    }));
+    setPhotoUploads((current) => [...current, ...items]);
     setPhotoUploading(true);
-    const form = new FormData();
-    for (const file of chosen) form.append("photos", file);
-    const response = await fetch("/api/listings/photos", { method: "POST", body: form });
-    const payload = (await response.json().catch(() => ({}))) as { urls?: string[]; error?: string };
-    setPhotoUploading(false);
-    if (!response.ok || !payload.urls) {
-      setPhotoError(payload.error ?? "Those photos didn’t upload.");
-      return;
+    try {
+      const prepared: { item: PhotoUploadItem; file: File }[] = [];
+      for (const item of items) {
+        const { file, detail } = await preparePhotoFileDetailed(item.file);
+        if (!isListingPhotoFile(file)) {
+          markUploadFailed(
+            item.id,
+            detail.outcome === "unconvertible" ? UNCONVERTIBLE_PHOTO_ERROR : "Each photo must be a JPEG, PNG, or WebP under 700 KB.",
+          );
+          continue;
+        }
+        const note = formatPhotoFeedback(detail);
+        setPhotoUploads((current) => current.map((row) => (row.id === item.id ? { ...row, note, status: "uploading" } : row)));
+        prepared.push({ item, file });
+      }
+      if (prepared.length === 0) return;
+      await uploadListingPhotos(
+        prepared.map((entry) => entry.file),
+        (result, done) => {
+          const entry = prepared[done - 1];
+          if (!entry) return;
+          if (result.ok) {
+            setPhotos((current) => [...current, result.url].filter((url, index, all) => all.indexOf(url) === index).slice(0, MAX_LISTING_PHOTOS));
+            setPhotoUploads((current) => current.filter((row) => row.id !== entry.item.id));
+          } else {
+            markUploadFailed(entry.item.id, result.message);
+          }
+        },
+      );
+    } finally {
+      setPhotoUploading(false);
     }
-    setPhotos((current) => [...current, ...(payload.urls ?? [])].filter((url, index, all) => all.indexOf(url) === index).slice(0, MAX_LISTING_PHOTOS));
+  }
+
+  /** Retry one failed upload — re-sends the already-prepared file, never re-converts it. */
+  async function retryPhotoUpload(id: string) {
+    const item = photoUploads.find((row) => row.id === id);
+    if (!item || item.status !== "failed") return;
+    setPhotoUploads((current) => current.map((row) => (row.id === id ? { ...row, status: "uploading", error: null } : row)));
+    setPhotoUploading(true);
+    try {
+      const [result] = await uploadListingPhotos([item.file]);
+      if (!result) return;
+      if (result.ok) {
+        setPhotos((current) => [...current, result.url].filter((url, index, all) => all.indexOf(url) === index).slice(0, MAX_LISTING_PHOTOS));
+        setPhotoUploads((current) => current.filter((row) => row.id !== id));
+      } else {
+        markUploadFailed(id, result.message);
+      }
+    } finally {
+      setPhotoUploading(false);
+    }
   }
 
   async function savePhotos() {
     if (photos.length === 0) {
-      setPhotoError("Keep at least one photo on the listing.");
+      setPhotoSaveError("Keep at least one photo on the listing.");
       return false;
     }
+    setPhotoSaveError(null);
     setSavingPhotos(true);
     try {
       const response = await fetch(`/api/listings/${listing.id}`, {
@@ -716,12 +805,15 @@ export function ListingDetail({
         body: JSON.stringify({ photos }),
       });
       if (!response.ok) {
-        setPhotoError("Those photos didn’t save.");
+        setPhotoSaveError("Those photos didn't save.");
         return false;
       }
       toast.success("Photos saved.");
       router.refresh();
       return true;
+    } catch {
+      setPhotoSaveError("No connection — the photos couldn't be saved. Check your connection and try again.");
+      return false;
     } finally {
       setSavingPhotos(false);
     }
@@ -1322,9 +1414,10 @@ export function ListingDetail({
                     photos={photos}
                     sourceName={sourceName}
                     uploading={photoUploading}
-                    error={photoError}
-                    feedback={photoFeedback}
+                    items={photoUploads}
+                    saveError={photoSaveError}
                     onUpload={(files) => void uploadSellerPhotos(files)}
+                    onRetry={(id) => void retryPhotoUpload(id)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
                   {listing.source === "discord" ? (
@@ -1444,9 +1537,10 @@ export function ListingDetail({
                     photos={photos}
                     sourceName={sourceName}
                     uploading={photoUploading}
-                    error={photoError}
-                    feedback={photoFeedback}
+                    items={photoUploads}
+                    saveError={photoSaveError}
                     onUpload={(files) => void uploadSellerPhotos(files)}
+                    onRetry={(id) => void retryPhotoUpload(id)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
                   <div className="flex flex-wrap gap-2">
