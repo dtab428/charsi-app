@@ -330,6 +330,83 @@ export async function recordPullRun(
   }
 }
 
+/**
+ * Open a run's stats row BEFORE the pull does any work, and hand back
+ * its id. The route updates the same row when the run finishes
+ * (finishPullRun) — so a run that dies mid-flight still leaves a
+ * visible row: zero counts, and an error saying it never finished.
+ * Dec 25: a tesseract worker crash killed the function before the old
+ * end-of-run insert, so the pull looked "paused" for hours with no
+ * trace in Neon. A failing cron must be OBVIOUS — a row stuck on
+ * "run started" is the signal. Best-effort like recordPullRun: never
+ * throws; null when the table is missing or the insert fails.
+ * `deps.query` exists so tests can observe the row without Postgres.
+ */
+export async function startPullRun(
+  deps: { query?: (text: string, params: unknown[]) => Promise<{ id: number } | null> } = {},
+): Promise<number | null> {
+  const query = deps.query ?? ((text: string, params: unknown[]) => dbOne<{ id: number }>(text, params));
+  try {
+    const row = await query(
+      `INSERT INTO discord_pull_runs (servers_pulled, channels_pulled, messages_fetched, drafts_created, skipped, failed, duration_ms, errors)
+       VALUES (0, 0, 0, 0, 0, 0, 0, $1::jsonb) RETURNING id`,
+      [JSON.stringify([{ guild_id: "", channel_id: "", error: "run started — no completion recorded yet", timeout: false }])],
+    );
+    return typeof row?.id === "number" ? row.id : null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    console.error("[discord-pull] failed to open pull run stats row", error);
+    return null;
+  }
+}
+
+/**
+ * Finish a run opened by startPullRun: overwrite the placeholder row
+ * with the run's final stats, so there is still exactly one row per
+ * run. Falls back to a fresh insert when the row is gone (null id, or
+ * the update matched nothing), so the stats are never lost.
+ * Best-effort; never throws.
+ */
+export async function finishPullRun(
+  id: number | null,
+  stats: PullRunStats,
+  deps: {
+    query?: (text: string, params: unknown[]) => Promise<{ id: number } | null>;
+    insert?: (text: string, params: unknown[]) => Promise<unknown>;
+  } = {},
+): Promise<void> {
+  if (id === null) {
+    await recordPullRun(stats, { insert: deps.insert });
+    return;
+  }
+  const query = deps.query ?? ((text: string, params: unknown[]) => dbOne<{ id: number }>(text, params));
+  try {
+    const row = await query(
+      `UPDATE discord_pull_runs
+          SET servers_pulled = $1, channels_pulled = $2, messages_fetched = $3, drafts_created = $4,
+              skipped = $5, failed = $6, duration_ms = $7, errors = $8::jsonb
+        WHERE id = $9
+        RETURNING id`,
+      [
+        stats.serversPulled,
+        stats.channelsPulled,
+        stats.messagesFetched,
+        stats.draftsCreated,
+        stats.skipped,
+        stats.failed,
+        stats.durationMs,
+        JSON.stringify(stats.errors),
+        id,
+      ],
+    );
+    if (!row) await recordPullRun(stats, { insert: deps.insert });
+  } catch (error) {
+    if (isDbNotSetupError(error)) return;
+    console.error("[discord-pull] failed to finish pull run stats row", error);
+    await recordPullRun(stats, { insert: deps.insert });
+  }
+}
+
 /** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
   const capped = Math.max(1, Math.min(50, limit));
   const toRow = (row: {
@@ -393,12 +470,18 @@ export async function recordPullRun(
  * (disabled by default); the welcome message is OFF by default too.
  * Every reader degrades to "not configured" when migration 017 is
  * not applied yet, so the site keeps working until Dan pastes it.
+ *
+ * The new-listings feed channel (migration 048, Dan Dec 24 ~11:52pm)
+ * rides on the same row: null = no feed, nothing is ever posted
+ * until a channel is configured. It degrades the same way when 048
+ * is not applied yet.
  */
 
 export type GuildConfig = {
   guildId: string;
   name: string;
   announcementsChannelId: string | null;
+  listingsFeedChannelId: string | null;
   welcomeChannelId: string | null;
   welcomeMessage: string | null;
   welcomeEnabled: boolean;
@@ -424,12 +507,28 @@ export async function listAnnouncementChannels(): Promise<AnnouncementChannel[]>
   }
 }
 
+/** Enabled servers with a listings-feed channel configured — the only servers a new listing is ever posted in. */
+export async function listListingsFeedChannels(): Promise<AnnouncementChannel[]> {
+  try {
+    const rows = await dbQuery<{ guild_id: string; listings_feed_channel_id: string }>(
+      `SELECT guild_id, listings_feed_channel_id FROM discord_servers WHERE enabled AND listings_feed_channel_id IS NOT NULL ORDER BY guild_id`,
+    );
+    return rows
+      .filter((row) => /^[0-9]{5,25}$/.test(row.listings_feed_channel_id))
+      .map((row) => ({ guildId: row.guild_id, channelId: row.listings_feed_channel_id }));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
 /** One server's slice-10 config, or null when the server is unknown. Missing 017 columns read as "not configured". */
 export async function getGuildConfig(guildId: string): Promise<GuildConfig | null> {
   const toConfig = (row: {
     guild_id: string;
     name: string;
     announcements_channel_id?: string | null;
+    listings_feed_channel_id?: string | null;
     welcome_channel_id?: string | null;
     welcome_message?: string | null;
     welcome_enabled?: boolean | null;
@@ -437,6 +536,7 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfig | nul
     guildId: row.guild_id,
     name: row.name,
     announcementsChannelId: row.announcements_channel_id ?? null,
+    listingsFeedChannelId: row.listings_feed_channel_id ?? null,
     welcomeChannelId: row.welcome_channel_id ?? null,
     welcomeMessage: row.welcome_message ?? null,
     welcomeEnabled: row.welcome_enabled ?? false,
@@ -446,11 +546,12 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfig | nul
       guild_id: string;
       name: string;
       announcements_channel_id: string | null;
+      listings_feed_channel_id: string | null;
       welcome_channel_id: string | null;
       welcome_message: string | null;
       welcome_enabled: boolean;
     }>(
-      `SELECT guild_id, name, announcements_channel_id, welcome_channel_id, welcome_message, welcome_enabled FROM discord_servers WHERE guild_id = $1`,
+      `SELECT guild_id, name, announcements_channel_id, listings_feed_channel_id, welcome_channel_id, welcome_message, welcome_enabled FROM discord_servers WHERE guild_id = $1`,
       [guildId],
     );
     return row ? toConfig(row) : null;
@@ -472,6 +573,18 @@ export async function setGuildAnnouncementChannel(guildId: string, channelId: st
   if (channelId !== null && !/^[0-9]{5,25}$/.test(channelId)) return false;
   try {
     const rows = await dbQuery<{ guild_id: string }>(`UPDATE discord_servers SET announcements_channel_id = $2 WHERE guild_id = $1 RETURNING guild_id`, [guildId, channelId]);
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Set (or clear, with null) a server's listings-feed channel. False when the column is not there yet. */
+export async function setGuildListingsFeedChannel(guildId: string, channelId: string | null): Promise<boolean> {
+  if (channelId !== null && !/^[0-9]{5,25}$/.test(channelId)) return false;
+  try {
+    const rows = await dbQuery<{ guild_id: string }>(`UPDATE discord_servers SET listings_feed_channel_id = $2 WHERE guild_id = $1 RETURNING guild_id`, [guildId, channelId]);
     return rows.length > 0;
   } catch (error) {
     if (isDbNotSetupError(error)) return false;

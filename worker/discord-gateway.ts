@@ -1,5 +1,6 @@
 /**
- * Charsi Discord gateway worker — the instant import path (Dec 24).
+ * Charsi Discord gateway worker — the instant import path (Dec 24)
+ * plus natural-language replies (Dec 24 ~11:52pm).
  *
  * The bot is IN the server, so it sees a post the instant it's
  * posted. This worker holds the Discord gateway WebSocket, listens
@@ -7,12 +8,17 @@
  * import runner the 15-minute pull uses — a post becomes a draft on
  * the site immediately, instead of waiting for a pull run. The pull
  * stays as the backstop for what the gateway misses (downtime,
- * pre-join posts, edits).
+ * pre-join posts, edits). After the import step, an addressed
+ * message (bot mentioned, "charsi" lead, or any DM) gets a
+ * natural-language answer in-channel, from the same lookups the
+ * slash commands use plus the general-AI agent
+ * (`src/lib/discord-gateway-nl.ts`). This worker is THE gateway
+ * entrypoint: never run a second gateway connection.
  *
  * No discord.js, no new dependencies — plain WebSocket (Node 22
  * global) + REST, the same transport as the rest of the bot code.
  * No Message Content intent either: the dispatch carries no content
- * without it, so the handler fetches each message back over REST,
+ * without it, so the handlers fetch each message back over REST,
  * which always includes content.
  *
  * Run: `npm run gateway` (tsx). Needs DISCORD_BOT_TOKEN,
@@ -25,12 +31,16 @@
 
 import { getCatalog } from "@/lib/catalog";
 import { handleGatewayMessageCreate } from "@/lib/discord-gateway";
+import { handleGatewayNaturalLanguage } from "@/lib/discord-gateway-nl";
 import { sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
+import { createMemoryListingFlowStore } from "@/lib/discord-listing-flow";
 
 const DISCORD_API = "https://discord.com/api/v10";
-// GUILDS (1) + GUILD_MESSAGES (512). MESSAGE_CONTENT is deliberately
-// NOT requested — the handler fetches message content over REST.
-const INTENTS = 1 | 512;
+// GUILDS (1) + GUILD_MESSAGES (512) + DIRECT_MESSAGES (4096).
+// MESSAGE_CONTENT is deliberately NOT requested — the handlers fetch
+// message content over REST. DIRECT_MESSAGES is needed so DM
+// MESSAGE_CREATE events arrive at all (natural-language DMs).
+const INTENTS = 1 | 512 | 4096;
 const HEARTBEAT_SLACK_MS = 5_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
@@ -138,12 +148,20 @@ async function main(): Promise<void> {
     socket.send(JSON.stringify({ op: 6, d: { token, session_id: sessionId, seq } }));
   };
 
+  // The bot's own user id (from READY) — natural-language replies
+  // need it to spot mentions and to never answer themselves.
+  let botUserId: string | null = null;
+  // Listing-walkthrough state, held in memory for the worker's life
+  // (a restart drops an in-progress walkthrough; the user restarts).
+  const flowStore = createMemoryListingFlowStore();
+
   const handleDispatch = (payload: GatewayPayload) => {
     if (typeof payload.s === "number") seq = payload.s;
     if (payload.t === "READY") {
       sessionId = (payload.d?.session_id as string | undefined) ?? sessionId;
       resumeUrl = (payload.d?.resume_gateway_url as string | undefined) ?? resumeUrl;
-      log("info", "gateway.ready", { sessionId: sessionId ? `${sessionId.slice(0, 8)}…` : null });
+      botUserId = ((payload.d as { user?: { id?: unknown } } | undefined)?.user?.id as string | undefined) ?? botUserId;
+      log("info", "gateway.ready", { sessionId: sessionId ? `${sessionId.slice(0, 8)}…` : null, botUserId });
       return;
     }
     if (payload.t === "RESUMED") {
@@ -173,6 +191,27 @@ async function main(): Promise<void> {
         // ignored-bot / ignored-dm / ignored-channel / already-imported
         // / skipped (chatter) are silent — the pull's backstop covers
         // anything the gateway deliberately skipped.
+        //
+        // Natural-language replies run AFTER the import, in the same
+        // serial queue: a sell post drafts even if the reply fails,
+        // and an addressed question is answered in-channel. The NL
+        // handler itself decides addressing (mention / "charsi" lead
+        // / DM) and ignores everything else, so most messages cost
+        // it nothing. A DM's import outcome is "ignored-dm" — the
+        // reply is the whole point there.
+        const nl = await handleGatewayNaturalLanguage(
+          {
+            event: event as unknown as Parameters<typeof handleGatewayNaturalLanguage>[0]["event"],
+            botUserId,
+            origin,
+          },
+          { flowStore },
+        );
+        if (nl.outcome === "replied") {
+          log("info", "gateway.message.nl-replied", { messageId: event.id, channelId: event.channel_id, ms: Date.now() - started });
+        } else if (nl.outcome === "fetch-failed" || nl.outcome === "reply-failed") {
+          log("warn", "gateway.message.nl-failed", { messageId: event.id, channelId: event.channel_id, outcome: nl.outcome, error: nl.error });
+        }
       })
       .catch((error) => {
         log("error", "gateway.message.error", { messageId: event.id, error: error instanceof Error ? error.message : String(error) });
