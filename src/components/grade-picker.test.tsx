@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Button } from "./ui/button";
 import { clampWheelIndex, GraderLogo, GradeWheel, WHEEL_ROW_HEIGHT, wheelIndexForOffset, wheelOffsetForIndex } from "./grade-picker";
 import { COMPANIES, GRADES, type Company } from "../lib/feed";
 
@@ -78,6 +79,62 @@ test("wheel rows are one row tall each", () => {
   // estate than the wrapping chip row.
   const rendered = renderToStaticMarkup(<GradeWheel options={GRADES.PSA} value="10" onChange={() => undefined} />);
   assert.match(rendered, /h-\[108px\]/);
+});
+
+test("dragging a grade into the center selects exactly that grade (Dan, Dec 25)", () => {
+  // PSA grades are whole: ["10","9","8","7",...]. Dan picked 8 and it
+  // landed on 7: the old offset double-counted the padding row, so the
+  // settled wheel centered the grade above the selected one and a drag
+  // that centered 8 snapped to index 3 ("7"). The padding row lives
+  // inside the translated column, so centering index i is -i rows.
+  const psa = GRADES.PSA;
+  assert.equal(psa[2], "8");
+  // Settled on "8": its top edge must be the center band's top (36px).
+  assert.equal(wheelOffsetForIndex(2), -2 * WHEEL_ROW_HEIGHT);
+  assert.equal(36 + WHEEL_ROW_HEIGHT * 2 + wheelOffsetForIndex(2), 36);
+  // Drag "8" into the center from "10" (offset 0, drag up 72px).
+  assert.equal(wheelIndexForOffset(-72, psa.length), 2);
+  assert.equal(psa[wheelIndexForOffset(-72, psa.length)], "8");
+  // One row in either direction from "8" is exactly one grade.
+  assert.equal(psa[wheelIndexForOffset(wheelOffsetForIndex(2) + WHEEL_ROW_HEIGHT, psa.length)], "9");
+  assert.equal(psa[wheelIndexForOffset(wheelOffsetForIndex(2) - WHEEL_ROW_HEIGHT, psa.length)], "7");
+  // The rendered wheel agrees: value "8" puts translateY(-72px) on the
+  // column, which centers the "8" row in the 108px window.
+  const rendered = renderToStaticMarkup(<GradeWheel options={psa} value="8" onChange={() => undefined} />);
+  assert.match(rendered, /translateY\(-72px\)/);
+});
+
+test("the logo sizes itself inline so a Button cannot crush it (Dan, Dec 25)", () => {
+  // The Button's svg rule ([&_svg:not([class*='size-'])]:size-3) forced
+  // every class-sized svg child to 12px — the marks rendered ~12px wide
+  // with ~2.75px letters. GraderLogo now carries its size as an inline
+  // style, which beats that class rule, with a tight viewBox and a
+  // 13px font so the badge is mostly letters.
+  const rendered = renderToStaticMarkup(<GraderLogo company="PSA" />);
+  assert.match(rendered, /viewBox="0 0 36 22"/);
+  assert.match(rendered, /font-size="13"/);
+  assert.match(rendered, /style="height:22px;width:36px;max-width:100%"/);
+  // Inside a Button xs — the exact spot that crushed it — the inline
+  // size survives.
+  const inButton = renderToStaticMarkup(
+    <Button type="button" size="xs" variant="outline">
+      <GraderLogo company="BGS" />
+    </Button>,
+  );
+  assert.match(inButton, /style="height:22px;width:36px;max-width:100%"/);
+});
+
+test("BGS 10 Pristine is the top option for BGS only, and grade 10 stays 10", () => {
+  assert.equal(GRADES.BGS[0], "10 Pristine");
+  assert.ok(!GRADES.PSA.includes("10 Pristine"));
+  // A BGS slab at grade "10" shows "10" selected — the wheel never
+  // promotes it to Pristine on its own (the pickers fall back to "10"
+  // for a grade that is not valid for the company).
+  const rendered = renderToStaticMarkup(<GradeWheel options={GRADES.BGS} value="10" onChange={() => undefined} />);
+  const selected = rendered.match(/aria-selected="true"[^>]*>([^<]*)</)?.[1];
+  assert.equal(selected, "10");
+  const pristine = renderToStaticMarkup(<GradeWheel options={GRADES.BGS} value="10 Pristine" onChange={() => undefined} />);
+  assert.equal(pristine.match(/aria-selected="true"[^>]*>([^<]*)</)?.[1], "10 Pristine");
 });
 
 test("each grader's logo is a distinct brand color", () => {
