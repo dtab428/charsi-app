@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { Board, type DeskItem, type View, type ZoomShot } from "@/components/board";
+import { Board, typedView, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
 import { HoldingsProvider } from "@/components/holding-toggles";
 import { SearchSuggest } from "@/components/search-suggest";
@@ -163,22 +163,40 @@ export function DeskThumb({ card }: { card: PublicCard }) {
  * under, in globals.css) and SiteHeader measures in useLayoutEffect,
  * before first paint. Verified live at 320–1280px, signed out and in.
  */
-export function DeskNav({ items }: { items: { key: string; card: PublicCard | null }[] }) {
+export function DeskNav({ items, activeKey = null }: { items: { key: string; card: PublicCard | null }[]; activeKey?: string | null }) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  // Scroll-spy (Dec 25): the active thumbnail follows the card in view.
+  // When the active card changes, keep its thumbnail visible in the
+  // strip — horizontal scroll of the strip only, never the page.
+  useEffect(() => {
+    if (!activeKey) return;
+    const strip = stripRef.current;
+    const button = strip?.querySelector<HTMLButtonElement>(`[data-nav-key="${CSS.escape(activeKey)}"]`);
+    if (!strip || !button) return;
+    const left = button.offsetLeft;
+    const right = left + button.offsetWidth;
+    if (left < strip.scrollLeft || right > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollTo({ left: left - strip.clientWidth / 2 + button.offsetWidth / 2, behavior: "smooth" });
+    }
+  }, [activeKey]);
   return (
     <nav aria-label="Cards on the desk" className="sticky top-[var(--site-header-height,9rem)] z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur lg:top-16">
-      <div className="overflow-x-auto">
+      <div ref={stripRef} className="overflow-x-auto">
         <ul className="flex items-center gap-2">
           {items.map((item) => {
             const card = item.card;
             if (!card) return null;
+            const active = item.key === activeKey;
             return (
               <li key={item.key} className="shrink-0">
                 <button
                   type="button"
                   title={`${card.name} · ${card.setName} ${card.number}`}
                   aria-label={`Jump to ${card.name}`}
+                  aria-current={active ? "true" : undefined}
+                  data-nav-key={item.key}
                   onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                  className="block overflow-hidden rounded-lg border border-white/15 transition hover:border-white/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4]"
+                  className={`block overflow-hidden rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4] ${active ? "border-[#f0d7a4] ring-2 ring-[#f0d7a4] shadow-[0_0_12px_rgba(240,215,164,0.45)]" : "border-white/15 hover:border-white/40"}`}
                 >
                   <DeskThumb key={card.id} card={card} />
                 </button>
@@ -234,6 +252,8 @@ export function Desk() {
   const [ebaySandbox, setEbaySandbox] = useState(false);
   const [pulled, setPulled] = useState<{ q: string; slots: number } | null>(null);
   const [pins, setPins] = useState<Record<string, Pin>>({});
+  // Scroll-spy: the key of the card currently under the sticky strip.
+  const [activeNavKey, setActiveNavKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState<ZoomShot | null>(null);
   const { format } = useCurrency();
   const [sheeting, setSheeting] = useState(false);
@@ -296,6 +316,51 @@ export function Desk() {
     const payload: Saved = { text, title, filters, columns };
     localStorage.setItem(STORAGE, JSON.stringify(payload));
   }, [text, title, filters, columns]);
+
+  // Scroll-spy for the sticky thumbnail strip (Dec 25): the thumbnail of
+  // the card currently under the strip gets the gold ring, so Dan can see
+  // which section he is in on a long desk. The active card is the last
+  // one (in document order) whose top has passed under the strip; at the
+  // very bottom of the page it is the last card. Only one is ever active.
+  // The spy only reads positions — it never scrolls the page, so it can
+  // not fight the jump-to-card clicks (which do scroll, and the spy then
+  // follows them). Re-runs when the list, quotes, or lanes change,
+  // because each of those moves card tops.
+  useEffect(() => {
+    const keys = items.filter((item) => item.card).map((item) => item.key);
+    if (keys.length === 0) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const nav = document.querySelector('nav[aria-label="Cards on the desk"]');
+      const anchor = (nav?.getBoundingClientRect().bottom ?? 0) + 16;
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      let next = keys[0];
+      if (atBottom) {
+        next = keys[keys.length - 1];
+      } else {
+        for (const key of keys) {
+          const el = document.getElementById(`desk-card-${key}`);
+          if (!el) continue;
+          if (el.getBoundingClientRect().top <= anchor) next = key;
+          else break;
+        }
+      }
+      setActiveNavKey((current) => (current === next ? current : next));
+    };
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [items, quotes, lanes]);
 
   async function loadPrices(ids: string[]) {
     if (ids.length === 0) return;
@@ -426,12 +491,12 @@ export function Desk() {
       const shared = keepShare && linked.current?.q === list.trim() ? linked.current : null;
       const waiting = new Map<number, string>();
       const next: DeskItem[] = payload.items.map((item, slot) => {
-        const base: DeskItem = { ...item, key: crypto.randomUUID(), slot, included: Boolean(item.card), picked: null, view: null };
+        const base: DeskItem = { ...item, key: crypto.randomUUID(), slot, included: Boolean(item.card), picked: null, view: typedView(item.grading, item.condition, item.rawCondition, filters.grade) };
         const line = shared?.lines[slot];
         if (!line) return base;
         const restored = withSharedCard(base, line.card);
         if (line.printing) waiting.set(slot, line.printing);
-        return { ...restored, view: viewFromShare(line), included: restored.card ? !line.off : restored.included };
+        return { ...restored, view: viewFromShare(line) ?? typedView(item.grading, item.condition, item.rawCondition, filters.grade), included: restored.card ? !line.off : restored.included };
       });
       const removed = new Set((shared?.lines ?? []).flatMap((line, slot) => (line.removed ? [slot] : [])));
       restoring.current = waiting.size ? waiting : null;
@@ -712,7 +777,7 @@ export function Desk() {
                 </Button>
               </div>
             </div>
-            <DeskNav items={items} />
+            <DeskNav items={items} activeKey={activeNavKey} />
             <div className="flex flex-wrap items-end justify-between gap-3">
               <MarketFilters filters={filters} onChange={changeFilters} />
               <div className="hidden items-center gap-1.5 lg:flex" role="group" aria-label="Cards per row">

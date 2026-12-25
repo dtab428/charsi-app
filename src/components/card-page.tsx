@@ -138,6 +138,7 @@ export function CardPage({
   const activeKey = active.key;
   const selected = variantFor(variants, activeKey, active.cardId) ?? null;
   const finish = finishOf(activeKey) ?? finishOf(printing);
+  const picture = shownPicture(variants, activeKey, finish, card.small, card.large, active.cardId);
   const waiting = quote === undefined || (!fromLink && !familyLoaded);
   const asking = !fromLink && (active.needsPick || (waiting && siblings.length > 0));
   const hold = active.needsPick || waiting;
@@ -180,13 +181,14 @@ export function CardPage({
         <div className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
           <aside inert={hold} className={`flex flex-col gap-4 ${dim}`}>
             {filters.condition === "raw" || filters.condition === "all" ? (
-              <CardPicture src={shownPicture(variants, activeKey, finish, card.small, card.large, active.cardId)} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
+              <CardPicture src={picture} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
             ) : (
               <Slab company={filters.condition} grade={filters.grade}>
-                <CardPicture src={shownPicture(variants, activeKey, finish, card.small, card.large, active.cardId)} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
+                <CardPicture src={picture} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
               </Slab>
             )}
             {coversEditionStamp(activeKey) ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">{editionOf(activeKey) === "shadowless" ? "Shadowless" : "Unlimited"} has no Edition 1 stamp, so it’s covered on this photo.</p> : null}
+            {finish === "reverse" && !picture.includes("rev-holo") ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">Base card artwork shown — the reverse holo foils the card body, not the picture.</p> : null}
             <AddToCollection
               card={card}
               printing={activeKey ? printingSlug(activeKey) : null}
@@ -242,6 +244,9 @@ export function CardPage({
                   variants,
                   new Map([card, ...siblings].map((member) => [member.id, member.number])),
                 )}
+                printings={
+                  new Map([card, ...siblings].map((member) => [member.id, { number: member.number, printedTotal: member.printedTotal, rarity: member.rarity }]))
+                }
                 captionFor={(entry) => {
                   if (siblings.length === 0) return "";
                   const owner = entry.cardId === card.id ? card : siblings.find((sibling) => sibling.id === entry.cardId);
@@ -303,6 +308,16 @@ export function CardPage({
                 hideDetailsLink
               />
             </section>
+            </div>
+          </div>
+
+          {/* The lower sections span the full width instead of staying
+              locked in the right column: the old two-column layout left a
+              dead void under the card image while everything stacked
+              narrowly on the right. The top row keeps image + market side
+              by side; the rest flows full-width below, cards a little
+              wider, on mobile and desktop. */}
+          <div className={`${hold ? "hidden" : "flex"} min-w-0 flex-col gap-5 lg:col-span-2`}>
             <CharsiListings cardId={card.id} printSlug={activeKey ? printingSlug(activeKey) : null} />
             {solds}
             {priceHistory}
@@ -318,7 +333,6 @@ export function CardPage({
                 </ul>
               </section>
             ) : null}
-            </div>
           </div>
         </div>
       </main>
