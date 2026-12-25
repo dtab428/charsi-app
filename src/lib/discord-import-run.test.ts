@@ -121,15 +121,23 @@ describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", 
     assert.equal(recorded[0]?.status, "skipped");
   });
 
-  test("bot messages are ignored, nothing recorded", async () => {
+  test("bot messages are ignored for drafting but recorded as skipped, so digests see them", async () => {
     const { deps, created, recorded } = harness();
     const result = await importDiscordPost(
       { catalog, message: message("Espeon Gold Star $50", [], true), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
       deps,
     );
     assert.equal(result.outcome, "ignored-bot");
+    assert.equal(result.drafted, 0);
+    assert.equal(result.skipped, 0);
     assert.equal(created.length, 0);
-    assert.equal(recorded.length, 0);
+    // Recorded, not dropped: server digests are built from
+    // discord_imports, so the bot's half of a thread is digest
+    // material — and a pop-count reply must never draft a listing.
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0]?.status, "skipped");
+    assert.equal(recorded[0]?.listingId, null);
+    assert.equal(recorded[0]?.messageText, "Espeon Gold Star $50");
   });
 
   test("a message already in the seen set is not drafted twice", async () => {

@@ -1,0 +1,33 @@
+-- Charsi home server feeds — new-listings feed channel (spec §15.4
+-- follow-up, Dan Dec 24 ~11:52pm). The sales feed already exists:
+-- a confirmed sale is announced in every enabled server's
+-- announcements_channel_id (migration 017, src/lib/sales-announcements.ts).
+-- A new listing had no equivalent — nothing posted anywhere when
+-- someone listed a card. This adds the listings-feed channel to the
+-- same discord_servers row, same pattern: null = no feed, nothing is
+-- ever posted until a channel is configured.
+--
+-- Number 048: 035 is slice 22 notifications on main (merged PR #71),
+-- 039 is server-subscription-cancel, 040 is Fake Watch (merged PR
+-- #80), 041 is community-nicknames, 042 is notification-image-url,
+-- 043 is saved-payment-methods, 044 is seller-discord-username,
+-- 045 is sample-orders, 046 is social-connections (merged PR #83),
+-- 047 is wishlist-digest (staged). Independent of 041-047 — apply
+-- any time after 046. In the Neon SQL Editor, paste this whole file
+-- and run it. It is safe to run twice: every statement is IF NOT
+-- EXISTS. No real user data is created here.
+--
+-- Charsi's own server ("Charsi", created by Dan for this app) gets
+-- both feed channels the same way slice 10 seeded its pull channel:
+--
+--   UPDATE discord_servers SET announcements_channel_id = '<sales channel id>',
+--                                listings_feed_channel_id = '<new-listings channel id>'
+--    WHERE guild_id = '<charsi server guild id>';
+--
+-- The channel ids come from Discord with Developer Mode on —
+-- right-click the channel → Copy Channel ID — or from
+-- scripts/discord-setup-charsi-server.ts, which creates the two
+-- public channels (#sales, #new-listings) and prints this SQL.
+
+ALTER TABLE discord_servers
+  ADD COLUMN IF NOT EXISTS listings_feed_channel_id TEXT;

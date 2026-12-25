@@ -1,0 +1,26 @@
+# Charsi Discord gateway worker — the bot's ears AND its instant
+# import path. One always-on machine; no public HTTP service, it
+# only speaks to Discord outbound. MESSAGE_CREATE → shared import
+# runner (a post becomes a draft immediately) → natural-language
+# reply when addressed. This worker is THE gateway entrypoint: never
+# run a second gateway connection.
+#
+# Fly.io Free plan: $5/mo usage with a card on file. A shared-cpu-1x
+# 256MB machine is $2.19/mo, inside the $5 — but crossing $5 bills
+# the WHOLE month, so watch `fly dashboard` and the monthly invoice.
+# Without a card on file the free allowance is $1/7 days and machines
+# stop after 5 minutes — not viable for an always-on gateway.
+app = "charsi-gateway"
+primary_region = "iad"
+
+[env]
+  SITE_ORIGIN = "https://charsi-app.vercel.app"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# No [http_service] and no [[services]] on purpose: the worker
+# serves nothing — it only speaks to Discord outbound. A machine
+# with no service runs until stopped, so the gateway holds its
+# websocket open indefinitely.

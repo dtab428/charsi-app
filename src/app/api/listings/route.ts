@@ -2,6 +2,7 @@ import { getCatalog } from "@/lib/catalog";
 import { asCertNumber } from "@/lib/cert";
 import { listCollection } from "@/lib/collection-store";
 import { parseGuildId, parseListingParams } from "@/lib/listing-filters";
+import { announceListing, listingFeedLabel } from "@/lib/listing-feed";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
@@ -123,6 +124,19 @@ export async function POST(request: Request) {
         productDetails: parsed.details,
         origin: "manual",
       });
+      // New-listings feed (Dan Dec 24 ~11:52pm): post to every
+      // enabled server's listings-feed channel. announceListing
+      // never throws and never fails this request.
+      if (listing.status === "active") {
+        await announceListing({
+          cardLabel: listingFeedLabel(listing),
+          priceCents: listing.priceCents,
+          isAuction: listing.listingType === "auction",
+          sellerName: listing.sellerName,
+          listingUrl: listingUrl(listing.id),
+          photoUrl: listing.photos[0] ?? null,
+        });
+      }
       return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
     } catch (error) {
       return dbErrorResponse(error);
@@ -224,6 +238,18 @@ export async function POST(request: Request) {
         },
         appOrigin(request),
       ).catch(() => undefined);
+    }
+    // New-listings feed (Dan Dec 24 ~11:52pm) — see the non-card
+    // path above: active listings only, never throws.
+    if (listing.status === "active") {
+      await announceListing({
+        cardLabel: listingFeedLabel(listing),
+        priceCents: listing.priceCents,
+        isAuction: listing.listingType === "auction",
+        sellerName: listing.sellerName,
+        listingUrl: listingUrl(listing.id),
+        photoUrl: listing.photos[0] ?? null,
+      });
     }
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {
