@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GradeWheel, GraderLogo } from "@/components/grade-picker";
 import { EmberIcon } from "@/components/charsi-icons";
@@ -184,7 +184,48 @@ export function MarketFilters({
 export function RowView({ row }: { row: FeedRow }) {
   const [open, setOpen] = useState(false);
   const [photoOk, setPhotoOk] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const labelRef = useRef<HTMLSpanElement | null>(null);
   const photo = row.image && photoOk ? row.image : null;
+  // A live eBay listing row: the row is a link to eBay, so its label is
+  // a full upstream title ("2007 POKEMON ESPEON GOLD STAR PSA 8 POP
+  // SERIES 5 16/17 ..."). Dan Dec 25: truncate it to ONE line with an
+  // ellipsis so every live row stays roughly the same height and the
+  // page saves real estate on a phone — the card page already names
+  // the card, so the eBay title is secondary there. This reverses the
+  // earlier 3-line choice (which traded uniform height for full titles).
+  const isLiveEbayRow = row.source === "ebay" && !row.quiet && !row.link;
+  // The full title is behind its own small affordance, not the title
+  // itself: tapping the title (or anywhere else on the row) still opens
+  // eBay, because the row is a link. The chevron at the end of a
+  // truncated title toggles the full title inline; tap again collapses.
+  // No long-press path: on mobile a long-press opens the native "open
+  // in new tab" menu, so it can never reveal the title. Desktop hover
+  // still gets the full title via the title attribute. The affordance
+  // is seeded from the label length (a long label truncates at mobile
+  // widths) and corrected on the client by measuring real overflow,
+  // so it only appears when the title actually truncates — and never
+  // while expanded, when the button must stay put to collapse.
+  const LONG_TITLE_CHARS = 45;
+  const [overflows, setOverflows] = useState(() => isLiveEbayRow && row.label.length > LONG_TITLE_CHARS);
+  useEffect(() => {
+    if (!isLiveEbayRow || expanded) return;
+    const el = labelRef.current;
+    if (!el) return;
+    const check = () => setOverflows(el.scrollWidth > el.clientWidth + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isLiveEbayRow, expanded, row.label]);
+  const toggleExpand = (event: React.MouseEvent | React.KeyboardEvent) => {
+    // The row is a link: without both of these the tap would open eBay
+    // instead of expanding. The ripple never fires — the pointerdown
+    // below stops before the anchor.
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded((current) => !current);
+  };
   // A link row standing in for absent listings collapses to one quiet
   // line — it is not a listing, so it must not look like a card. Below
   // sm the label and the link share the first line and the message
@@ -213,17 +254,16 @@ export function RowView({ row }: { row: FeedRow }) {
       </div>
     );
   }
-  // Price is the hero: large, on one line, never truncated. The label gets
-  // two lines and the sub wraps in full — the old layout truncated both to
-  // one line inside a half-width lane, so seller names, titles and dates
-  // all chopped off mid-word. Narrow screens stack the price below the
-  // title instead of crushing the title into a sliver beside it: the
-  // title gets nearly the full row (badge aside), the price keeps its own
-  // right-aligned line. At sm+ the row is the same three-across layout.
-  // Below sm the badge also drops above the title: beside it, the badge
-  // eats a third of the desk panel's ~190px row and even three lines
-  // could not fit "2007 POKEMON ESPEON GOLD STAR PSA 8 POP SERIES 5
-  // 16/17" — the "16/17" was still cut.
+  // Price is the hero: large, on one line, never truncated. The sub
+  // wraps in full — seller names, shipping and condition stay readable.
+  // Narrow screens stack the price below the title instead of crushing
+  // the title into a sliver beside it: the title gets nearly the full
+  // row (badge aside), the price keeps its own right-aligned line. At
+  // sm+ the row is the same three-across layout. Below sm the badge
+  // also drops above the title: beside it, the badge eats a third of
+  // the desk panel's ~190px row. Only live eBay titles truncate to
+  // one line (see above); every other feed row keeps the 3-line /
+  // 2-line clamp, because its label is short and never reaches it.
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1">
@@ -231,7 +271,37 @@ export function RowView({ row }: { row: FeedRow }) {
           {row.badge ?? BADGE[row.source]}
         </span>
         <span className="min-w-0 basis-full text-left sm:flex-1">
-          <span className="line-clamp-3 overflow-hidden text-sm leading-snug text-[#f3ecdf] sm:line-clamp-2">{row.label}</span>
+          <span className="flex min-w-0 items-start gap-1">
+            <span
+              ref={labelRef}
+              title={row.label}
+              className={
+                isLiveEbayRow
+                  ? expanded
+                    ? "min-w-0 flex-1 text-sm leading-snug whitespace-normal text-[#f3ecdf]"
+                    : "min-w-0 flex-1 truncate text-sm leading-snug text-[#f3ecdf]"
+                  : "line-clamp-3 overflow-hidden text-sm leading-snug text-[#f3ecdf] sm:line-clamp-2"
+              }
+            >
+              {row.label}
+            </span>
+            {isLiveEbayRow && overflows ? (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-expanded={expanded}
+                aria-label={expanded ? "Show less of the title" : "Show full title"}
+                onClick={toggleExpand}
+                onPointerDown={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") toggleExpand(event);
+                }}
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#b3a694] hover:bg-white/10 hover:text-[#f3ecdf] focus-visible:outline-2 focus-visible:outline-[#d4a574]"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
+              </span>
+            ) : null}
+          </span>
           {row.sub ? <span className="mt-0.5 block text-xs leading-snug text-[#b3a694]">{row.sub}</span> : null}
         </span>
       </span>
