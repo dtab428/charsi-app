@@ -133,6 +133,7 @@ describe("postWelcomeMessage", () => {
     guildId: "1169678288780804176",
     name: "dan's server 2",
     announcementsChannelId: null,
+    listingsFeedChannelId: null,
     welcomeChannelId: "1584680973507891260",
     welcomeMessage: "Hey {member}, welcome to {server}!",
     welcomeEnabled: true,

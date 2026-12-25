@@ -337,6 +337,7 @@ function fakeListing() {
     originRef: null,
     card: { id: "karens-umbreon", name: "Karen's Umbreon" } as never,
     printLabel: "Holo",
+    catalogImage: "",
     lotItems: null,
     createdAt: "2026-12-22T19:00:00.000Z",
     updatedAt: "2026-12-22T19:00:00.000Z",

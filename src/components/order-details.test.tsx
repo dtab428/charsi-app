@@ -8,7 +8,7 @@ function html(element: React.ReactElement): string {
   return renderToStaticMarkup(element);
 }
 
-test("order details show the order number, card, price, timeline and demo note", async () => {
+test("order details show the order number, card, price, timeline and sample note", async () => {
   const order = await getOrderById("demo-1001");
   assert.ok(order);
   const markup = html(<OrderDetails order={order} />);
@@ -21,21 +21,21 @@ test("order details show the order number, card, price, timeline and demo note",
   assert.match(markup, /Ordered/);
   assert.match(markup, /Shipped/);
   assert.match(markup, /Delivered/);
-  assert.match(markup, /Demo order/);
+  assert.match(markup, /Sample order/);
   assert.match(markup, /Price breakdown/);
   assert.match(markup, /Buyer &amp; seller/);
   assert.match(markup, /Shipping/);
   assert.match(markup, /Payment/);
 });
 
-test("order details never invent shipping or payment data for demo orders", async () => {
+test("order details never invent shipping or payment data for sample orders", async () => {
   const order = await getOrderById("demo-1002");
   assert.ok(order);
   const markup = html(<OrderDetails order={order} />);
   // The shipped Dragonite is still waiting on delivery.
   assert.match(markup, /Delivered/);
   assert.match(markup, /pending/);
-  assert.match(markup, /Not recorded — demo order\./);
+  assert.match(markup, /Not recorded — sample order\./);
   // No tracking number or payment detail is fabricated.
   assert.doesNotMatch(markup, /1Z[0-9A-Z]{16}/);
   assert.doesNotMatch(markup, /Visa|Mastercard|••••/);

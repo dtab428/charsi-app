@@ -52,7 +52,7 @@ export type Order = {
   breakdown: OrderPriceBreakdown;
   shipping: OrderShipping;
   paymentMethod: string | null;
-  /** True for the slice-1 demo rows; real checkout orders are false. */
+  /** True for the slice-1 demo rows and for real sample rows flagged is_sample in the database (migration 045); real checkout orders are false. Sample rows render with a SAMPLE badge and no order actions. */
   isDemo: boolean;
   /**
    * Catalog card art for the row (the `small` image). Real orders get

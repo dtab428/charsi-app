@@ -14,6 +14,7 @@ import { printKey, parsePrintKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
+import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
 
 /**
@@ -316,7 +317,10 @@ async function notifyWatchersForStoredRows(
     const fresh = rows.filter((row) => insertedIds.includes(row.itemId));
     if (fresh.length === 0) return;
     const parsed = parsePrintKey(printKeyValue);
-    const cardName = getCatalog().cards.find((card) => card.id === cardId)?.name ?? cardId;
+    // A sealed sale's name is the product name, not the raw id — the
+    // card catalog has no row for a sealed id, so fall through to the
+    // sealed catalog before giving up on the id itself.
+    const cardName = findSealedProduct(cardId)?.name ?? getCatalog().cards.find((card) => card.id === cardId)?.name ?? cardId;
     for (const row of fresh) {
       const { company, grade } = parseGradeScope(row.gradeScope);
       await notifyWatchersForSaleRecord({
@@ -581,6 +585,37 @@ export async function ingestEbaySalesForCard(
   return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true };
 }
 
+/**
+ * The sealed twin of ingestEbaySalesForCard: one SoldComps search for
+ * a sealed product, through the same normalizer + cert check + dedupe
+ * store — one row per sale, keyed to the sealed item, never blended
+ * with any card's series. Sealed sales are ungraded, so the cert check
+ * passes them through as uncerted (no cert to check) and the scope is
+ * always "sealed".
+ */
+export async function ingestEbaySalesForSealed(
+  product: SealedProduct,
+  deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
+): Promise<EbayIngestCounts> {
+  const fetchSold = deps.fetchSold ?? fetchSoldComps;
+  const result = await fetchSold(buildSealedSoldQuery(product), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
+  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  const sales = result.items
+    .map((item) => canonicalSaleFromSold(item, null))
+    .filter((sale): sale is CanonicalSale => sale !== null);
+  const checked = await certCheckSales(sales, deps.certDeps).catch(() => ({
+    kept: sales,
+    dropped: 0,
+    verified: 0,
+    uncerted: 0,
+    unverified: 0,
+  }));
+  const key = printKey(product.id, SEALED_PRINT_SLUG);
+  const store = deps.store ?? storeCanonicalSales;
+  const stored = await store(key, SEALED_GRADE_SCOPE, product.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true };
+}
+
 /** Outer safety bound on how many favorited prints one run enumerates. */
 const MAX_INGEST_PRINTS = 200;
 
@@ -593,11 +628,14 @@ async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCat
   const signals = new Map<string, HeatSignal>();
   for (const print of prints) {
     const latest = await getLatestSold(print.key, print.gradeScope).catch(() => null);
-    const card = catalog.cards.find((entry) => entry.id === print.cardId);
+    // A sealed series has no card row — its set is the product's set,
+    // so heat-ordering still ranks it with the cards.
+    const sealed = findSealedProduct(print.cardId);
+    const card = sealed ? null : catalog.cards.find((entry) => entry.id === print.cardId);
     signals.set(`${print.key}::${print.gradeScope}`, {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
-      setId: card ? card.set : null,
+      setId: sealed ? sealed.setId : card ? card.set : null,
     });
   }
   return signals;
@@ -664,6 +702,13 @@ export async function refreshEbaySalesForFavorites(
   ).slice(0, EBAY_COLLECTOR_PER_RUN);
   const target = due[0];
   if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
+  // A sealed favorite refreshes through the sealed collector — same
+  // SoldComps budget slot, same heat order, keyed to the product.
+  const sealed = findSealedProduct(target.cardId);
+  if (sealed) {
+    const counts = await ingestEbaySalesForSealed(sealed, deps);
+    return { refreshed: 1, skipped: prints.length - 1, counts };
+  }
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
   if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
   const counts = await ingestEbaySalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);

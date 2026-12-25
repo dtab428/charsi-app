@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { canTransitionOrder } from "./order-store";
+import { canTransitionOrder, getSampleOrderIds, markSampleOrders } from "./order-store";
+import type { Order } from "./orders";
 
 describe("canTransitionOrder", () => {
   it("allows the happy path unpaid → paid → shipped → delivered", () => {
@@ -34,5 +35,50 @@ describe("canTransitionOrder", () => {
     assert.equal(canTransitionOrder("cancelled", "paid"), false);
     assert.equal(canTransitionOrder("disputed", "cancelled"), false);
     assert.equal(canTransitionOrder("delivered", "shipped"), false);
+  });
+});
+
+function sampleOrder(id: string): Order {
+  return {
+    id,
+    date: "2026-12-20",
+    cardName: "Umbreon",
+    printLabel: "Holo",
+    condition: "PSA 9",
+    priceCents: 6666600,
+    status: "delivered",
+    role: "sold",
+    buyer: "Sample buyer",
+    seller: "you",
+    breakdown: { itemCents: 6666600, shippingCents: null, feesCents: null, taxCents: null, totalCents: 6666600 },
+    shipping: { carrier: null, trackingNumber: null, address: null },
+    paymentMethod: null,
+    isDemo: false,
+  };
+}
+
+describe("markSampleOrders", () => {
+  it("flags only the ids in the sample set", () => {
+    const orders = [sampleOrder("a"), sampleOrder("b")];
+    const marked = markSampleOrders(orders, new Set(["b"]));
+    assert.equal(marked[0]?.isDemo, false);
+    assert.equal(marked[1]?.isDemo, true);
+    // The input rows are not mutated.
+    assert.equal(orders[1]?.isDemo, false);
+  });
+
+  it("returns the same list when nothing is flagged", () => {
+    const orders = [sampleOrder("a")];
+    assert.equal(markSampleOrders(orders, new Set()), orders);
+  });
+});
+
+describe("getSampleOrderIds", () => {
+  it("returns an empty set when the database is not set up", async () => {
+    assert.deepEqual(await getSampleOrderIds(["some-id"]), new Set());
+  });
+
+  it("returns an empty set for no ids without touching the database", async () => {
+    assert.deepEqual(await getSampleOrderIds([]), new Set());
   });
 });

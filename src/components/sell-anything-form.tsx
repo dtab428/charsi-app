@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
+import { preparePhotoFile } from "@/lib/photo-compress";
 import { fulfillmentForProductType, PRODUCT_TYPE_LABELS, type ProductType } from "@/lib/product-types";
 
 const NON_CARD_TYPES: ProductType[] = ["digital_download", "license_key", "physical_item", "service"];
@@ -43,7 +44,7 @@ export function SellAnythingForm() {
   const fileInput = useRef<HTMLInputElement>(null);
   const fulfillment = fulfillmentForProductType(productType);
 
-  function addPhotos(picked: FileList | null) {
+  async function addPhotos(picked: FileList | null) {
     if (!picked) return;
     const next: File[] = [];
     const nextPreviews: string[] = [];
@@ -53,12 +54,15 @@ export function SellAnythingForm() {
         setError(`At most ${MAX_LISTING_PHOTOS} photos per listing.`);
         break;
       }
-      if (!isListingPhotoFile(file)) {
+      // A phone photo is usually 1–4 MB; shrink it on-device to a WebP
+      // that fits the 700 KB cap instead of rejecting it outright.
+      const prepared = await preparePhotoFile(file);
+      if (!isListingPhotoFile(prepared)) {
         setError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
         continue;
       }
-      next.push(file);
-      nextPreviews.push(URL.createObjectURL(file));
+      next.push(prepared);
+      nextPreviews.push(URL.createObjectURL(prepared));
     }
     if (next.length > 0) {
       setError(null);
@@ -275,12 +279,12 @@ export function SellAnythingForm() {
             accept="image/jpeg,image/png,image/webp"
             multiple
             className="sr-only"
-            onChange={(event) => addPhotos(event.target.files)}
+            onChange={(event) => void addPhotos(event.target.files)}
           />
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
-          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP, 700 KB max each. A download or a service may have no photo at all.</p>
+          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP — big phone photos are shrunk on your device to fit. A download or a service may have no photo at all.</p>
         </div>
       </div>
 
