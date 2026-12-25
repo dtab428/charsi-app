@@ -36,7 +36,8 @@ export type SellerInterestInput = {
   listingId: string;
   sellerId: string;
   cardLabel: string;
-  priceCents: number;
+  /** Null for a priceless (Best Offer) listing — the DM reads "Best Offer". */
+  priceCents: number | null;
   kind: SellerInterestKind;
   /** Offer id for an offer; `${listingId}:${buyerId}` for a purchase attempt. The dedupe key. */
   refId: string;
@@ -242,8 +243,9 @@ function dollars(cents: number): string {
 export function buildSellerInterestEmbed(input: SellerInterestInput): DiscordEmbed {
   const offer = input.kind === "offer";
   const title = offer ? "Someone made an offer on your card" : "Someone tried to buy your card";
+  const price = input.priceCents === null ? "Best Offer" : dollars(input.priceCents);
   const lines = [
-    `[${input.cardLabel}](${input.listingUrl}) — ${offer ? `offer ${dollars(input.priceCents)}` : `asking ${dollars(input.priceCents)}`}`,
+    `[${input.cardLabel}](${input.listingUrl}) — ${offer ? `offer ${price}` : `asking ${price}`}`,
     `Buyer: ${input.buyerName}`,
   ];
   if (offer && input.buyerMessage) lines.push(`Their note: “${input.buyerMessage.slice(0, 300)}”`);

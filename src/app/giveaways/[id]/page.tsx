@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { GiveawayEnterButton } from "@/components/seller-growth-buttons";
-import { money } from "@/lib/format";
+import { listingPrice } from "@/lib/format";
 import { getGiveaway, giveawayAcceptsEntries, hasEnteredGiveaway } from "@/lib/giveaways";
 import { getListing } from "@/lib/marketplace-store";
 import { currentUser } from "@/lib/session";
@@ -49,7 +49,7 @@ export default async function GiveawayPage({ params }: { params: Params }) {
               <Link href={`/listings/${listing.id}`} className="hover:underline">
                 {listing.card?.name ?? listing.cardId} — {listing.printLabel}
               </Link>{" "}
-              <span className="text-[#b3a694]">· {money(listing.priceCents / 100, "USD")}</span>
+              <span className="text-[#b3a694]">· {listingPrice(listing.priceCents)}</span>
             </p>
           ) : (
             <p className="text-sm text-[#b3a694]">The prize listing is no longer available.</p>

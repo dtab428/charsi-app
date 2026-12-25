@@ -25,6 +25,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const status = result.reason === "not-setup" ? 503 : result.reason === "not-a-drop" ? 404 : 409;
       return Response.json({ error: claimErrorMessage(result.reason) }, { status, headers: noStore });
     }
+    // Drops are priced by construction — a priceless listing cannot
+    // hold a claim; this guards the type, not a real path.
+    if (listing.priceCents === null) return Response.json({ error: "That listing has no price yet." }, { status: 409, headers: noStore });
     const origin = appOrigin(request);
     return Response.json(
       {

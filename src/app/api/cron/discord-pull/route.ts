@@ -157,10 +157,8 @@ export async function GET(request: Request) {
           continue;
         }
         const match = parsed.matches[0];
-        if (!match || parsed.priceCents === null) {
-          // A card with no price cannot become a draft (a draft needs
-          // an ask). Recorded as skipped so it is not re-pulled; the
-          // author can still list the card from the site.
+        if (!match) {
+          // No card named: recorded as skipped so it is not re-pulled.
           await recordImport({
             messageId: message.id,
             guildId: channel.guildId,
@@ -172,9 +170,17 @@ export async function GET(request: Request) {
             messageText: rawText,
           });
           seen.add(message.id);
-          channelSummary.skippedNoPrice += 1;
+          channelSummary.skipped += 1;
           continue;
         }
+        // Priceless (Dec 22 decision, migration 031): a card match
+        // with NO scrapable price drafts as a Best Offer listing with
+        // no price — never skipped. The rule keys on the absence of
+        // a price, not on wording: OBO, no wording, any wording.
+        // The draft below runs with priceCents null; the notes flag
+        // it "Awaiting price" and checkout refuses it until the
+        // seller sets a price. skippedNoPrice stays in the summary
+        // for stats compat and is now always 0.
         try {
           // Collection match (slice 8): the author's own entry wins
           // over the post text for grade, company, cert, printing and
@@ -210,6 +216,7 @@ export async function GET(request: Request) {
           // new provider calls. Null when the store has nothing.
           const compsSnapshot = await buildCompsSnapshot({ cardId: match.cardId, printSlug, company, grade }).catch(() => null);
           const noteParts = [`Draft imported from Discord — review before publishing. ${normalized.messageUrl}`];
+          if (parsed.priceCents === null) noteParts.push("Awaiting price — ask the seller.");
           if (collectionEntryId) noteParts.push("Matched to your collection — grade, cert, and slab photos came from your collection entry.");
           if (attributes.shippingNotes) noteParts.push(`Shipping: ${attributes.shippingNotes}`);
           if (attributes.openToOffers) noteParts.push("Open to offers.");

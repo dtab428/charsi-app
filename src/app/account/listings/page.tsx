@@ -5,7 +5,7 @@ import { AccountTabs } from "@/components/account-tabs";
 import { CancelListingButton } from "@/components/cancel-listing-button";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { money } from "@/lib/format";
+import { listingPrice, money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { currentUser } from "@/lib/session";
 
@@ -66,7 +66,7 @@ async function MyListingsBody({ userId }: { userId: string }) {
                     {listing.card?.name ?? listing.cardId} · {listing.printLabel}
                   </Link>{" "}
                   <span className="text-[#b3a694]">
-                    {money(listing.priceCents / 100, "USD")} · {listing.status}
+                    {listingPrice(listing.priceCents)} · {listing.status}
                     {listing.status === "draft" ? " — review to publish" : ""}
                   </span>
                 </span>

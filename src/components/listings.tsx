@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
-import { finishOf, money, releaseYear } from "@/lib/format";
+import { finishOf, listingPrice, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
 import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
 import { cardHref, printingName } from "@/lib/printing";
@@ -69,7 +69,8 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
           ) : null}
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
-        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{money(displayCents / 100, "USD")}</p>
+        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{listingPrice(displayCents)}</p>
+        {!isAuction && displayCents === null ? <p className="mt-1 text-xs text-[#b3a694]">Awaiting price — ask the seller</p> : null}
         {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}
         <p className="mt-auto pt-2 text-xs text-[#b3a694]">
           Sold by {listing.sellerName} ·{" "}

@@ -14,7 +14,8 @@
 export type AlertListing = {
   cardName: string;
   printLabel: string;
-  priceCents: number;
+  /** Null for a priceless (Best Offer) listing — the line reads "price not shown". */
+  priceCents: number | null;
   url: string;
   /**
    * Timestamp-photo badge (slice 9, spec §15.3): the listing was
@@ -74,7 +75,7 @@ export function buildAlertEmail(userName: string, newListings: AlertListing[]): 
       : `${count} new listings for cards on your Charsi wishlist`;
   const lines = newListings.map(
     (listing) =>
-      `- ${listing.cardName}${listing.printLabel ? ` · ${listing.printLabel}` : ""} — ${dollars(listing.priceCents)} — ${listing.url}`,
+      `- ${listing.cardName}${listing.printLabel ? ` · ${listing.printLabel}` : ""} — ${listing.priceCents === null ? "Best Offer" : dollars(listing.priceCents)} — ${listing.url}`,
   );
   const text = [
     greeting,
@@ -88,7 +89,7 @@ export function buildAlertEmail(userName: string, newListings: AlertListing[]): 
   const items = newListings
     .map(
       (listing) =>
-        `<li><a href="${escapeHtml(listing.url)}">${escapeHtml(listing.cardName)}</a>${listing.printLabel ? ` · ${escapeHtml(listing.printLabel)}` : ""} — ${escapeHtml(dollars(listing.priceCents))}</li>`,
+        `<li><a href="${escapeHtml(listing.url)}">${escapeHtml(listing.cardName)}</a>${listing.printLabel ? ` · ${escapeHtml(listing.printLabel)}` : ""} — ${listing.priceCents === null ? "Best Offer" : escapeHtml(dollars(listing.priceCents))}</li>`,
     )
     .join("");
   const html = [

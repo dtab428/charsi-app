@@ -587,6 +587,8 @@ export async function announceDropLive(listingId: string, origin: string, deps: 
     return false;
   }
   if (!listing || !info || !info.channelId) return false;
+  // A priceless listing has no price to announce — drops are priced by construction.
+  if (listing.priceCents === null) return false;
   if (!(await claimSlot(listingId, "drop_announced_at"))) return false;
   const condition =
     listing.kind === "graded" && listing.company && listing.grade ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw");
@@ -651,6 +653,8 @@ export async function closeSoldOutDrop(listingId: string, origin: string, deps: 
     return false;
   }
   if (!listing || !info || !info.channelId) return false;
+  // A priceless listing has no price to announce — drops are priced by construction.
+  if (listing.priceCents === null) return false;
   if (!(await claimSlot(listingId, "drop_sold_out_announced_at"))) return false;
   const condition =
     listing.kind === "graded" && listing.company && listing.grade ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw");

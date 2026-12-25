@@ -442,7 +442,8 @@ export async function createListing(input: {
   grade: string | null;
   wear: string | null;
   quantity: number;
-  priceCents: number;
+  /** Null for a priceless (Best Offer) listing — migration 031. Auctions never pass null: price_cents mirrors the starting bid there. */
+  priceCents: number | null;
   notes: string;
   photos: string[];
   certNumber: string | null;

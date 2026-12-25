@@ -103,9 +103,11 @@ const defaultDeps: Required<CheckoutDeps> = {
   notifySellerOfInterestFn: notifySellerOfInterest,
 };
 
-/** Pure: the amount a checkout charges — winning bid for an auction, price × quantity for fixed. */
-export function checkoutAmountCents(listing: PublicListing): number {
-  return listing.listingType === "auction" ? (listing.currentBidCents ?? 0) : listing.priceCents * listing.quantity;
+/** Pure: the amount a checkout charges — winning bid for an auction, price × quantity for fixed. Null for a priceless (Best Offer) fixed listing: there is no amount to charge until the seller sets a price. */
+export function checkoutAmountCents(listing: PublicListing): number | null {
+  if (listing.listingType === "auction") return listing.currentBidCents ?? 0;
+  if (listing.priceCents === null) return null;
+  return listing.priceCents * listing.quantity;
 }
 
 export async function createCheckoutSession(input: CheckoutInput, depsInput: CheckoutDeps = {}): Promise<CheckoutResult> {
@@ -154,6 +156,14 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
   // Connect or reservation work below.
   const dropClaimId = typeof input.dropClaimId === "string" ? input.dropClaimId : "";
   const isAuction = listing.listingType === "auction";
+  // Priceless (Best Offer) listings cannot check out — there is no
+  // amount to charge. The buyer path is an offer, not a purchase.
+  // (Auctions never have a null price: price_cents mirrors the
+  // starting bid there.) This sits before the drop branch too, since
+  // a drop claim is also priced off listing.priceCents.
+  if (listing.priceCents === null) {
+    return { ok: false, status: 409, error: "This listing has no price yet — make an offer and ask the seller instead." };
+  }
   let amountCents: number;
   let dropClaim: DropClaim | null = null;
   let dropSessionExpiresAt: number | null = null;

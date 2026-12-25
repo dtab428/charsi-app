@@ -5,7 +5,7 @@ import { CouponForm } from "@/components/coupon-form";
 import { GiveawayForm } from "@/components/giveaway-form";
 import { GiveawayDrawButton, ReferralLinkBox } from "@/components/seller-growth-buttons";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { money } from "@/lib/format";
+import { listingPrice, money } from "@/lib/format";
 import { listCouponsForSeller } from "@/lib/coupons";
 import { listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
@@ -144,7 +144,7 @@ async function SellerBody({ userId }: { userId: string }) {
         <GiveawayForm
           listings={prizeListings.map((listing) => ({
             id: listing.id,
-            label: `${listing.card?.name ?? listing.cardId} — ${listing.printLabel} · ${money(listing.priceCents / 100, "USD")}`,
+            label: `${listing.card?.name ?? listing.cardId} — ${listing.printLabel} · ${listingPrice(listing.priceCents)}`,
           }))}
         />
         {giveaways.length > 0 ? (

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CharsiListingsSkeleton } from "@/components/skeletons";
-import { money } from "@/lib/format";
+import { listingPrice } from "@/lib/format";
 import type { PublicListing } from "@/lib/marketplace";
 
 /**
@@ -46,7 +46,7 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
             </Link>
             <span className="flex items-baseline gap-3">
               <span className="text-xs text-[#b3a694]">{listing.sellerName}</span>
-              <span className="font-serif text-lg text-[#f3ecdf]">{money(listing.priceCents / 100, "USD")}</span>
+              <span className="font-serif text-lg text-[#f3ecdf]">{listingPrice(listing.priceCents)}</span>
             </span>
           </li>
         ))}
