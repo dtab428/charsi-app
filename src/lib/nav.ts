@@ -11,10 +11,12 @@ import {
   Package,
   Server,
   Settings,
+  ShieldAlert,
   Store,
   Tag,
   type LucideIcon,
 } from "lucide-react";
+import { FAKE_WATCH_NAME } from "./fake-watch";
 
 /**
  * Site map + nav enumeration (spec §38.3).
@@ -26,7 +28,7 @@ import {
  * the mobile menu shows the full list; the footer shows the full list
  * grouped by section.
  *
- * Grouping (Dan, Dec 24): fourteen links in one flat list is hard on the
+ * Grouping (Dan, Dec 24): fifteen links in one flat list is hard on the
  * eyes, so every link belongs to one of three groups — Marketplace, Your
  * account, Support & info — and carries a small SVG icon as a visual cue.
  * The groups are the same on the mobile menu and the footer, and nothing
@@ -69,6 +71,7 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/listings", label: "Marketplace", placement: ["header", "menu", "footer"], group: "Marketplace", icon: Store, blurb: "All listings across every server." },
   { href: "/servers", label: "Servers", placement: ["menu", "footer"], group: "Marketplace", icon: Server, blurb: "Every Discord server on Charsi — browse a server, see its listings." },
   { href: "/servers/digests", label: "Server digests", placement: ["menu", "footer"], group: "Marketplace", icon: Newspaper, blurb: "The week in each server, in one digest." },
+  { href: "/fake-watch", label: FAKE_WATCH_NAME, placement: ["menu", "footer"], group: "Marketplace", icon: ShieldAlert, blurb: "Fake eBay listings Dan has flagged — what to look for." },
   { href: "/servers/join", label: "Add your server", placement: ["menu", "footer"], group: "Marketplace", icon: CirclePlus, blurb: "Enlist your Discord server — free 30-day pilot, then $19/mo + 2% per sale (seller pays, ~5% total with Stripe)." },
   { href: "/trades", label: "Trades", placement: ["header", "menu", "footer"], group: "Marketplace", icon: ArrowLeftRight, blurb: "Import a trade post as a draft listing." },
   { href: "/collection", label: "My Collection", placement: ["header", "menu", "footer"], group: "Your account", icon: Layers },
