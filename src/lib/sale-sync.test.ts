@@ -39,6 +39,7 @@ function listing(overrides: Partial<PublicListing> = {}): PublicListing {
     title: null,
     card: null,
     printLabel: "Holo",
+    catalogImage: "",
     lotItems: null,
     createdAt: "2026-12-22T00:00:00.000Z",
     updatedAt: "2026-12-22T00:00:00.000Z",

@@ -4,10 +4,14 @@ import { MAX_LISTING_PHOTOS } from "./marketplace";
  * Seller listing photos, shared by the create-listing form, the draft
  * review, the live-listing photo section, and the upload route.
  *
- * Limits (unchanged): JPEG, PNG or WebP, 700 KB each, at most 6 per
- * listing. The route still re-checks every file and sniffs its bytes —
- * the client-side checks here are only for instant feedback, so a bad
- * pick never makes a wasted upload round trip.
+ * Limits: JPEG, PNG or WebP, 700 KB each, at most 6 per listing. The
+ * 700 KB cap is a server-side backstop now, not the user-facing
+ * rejection it used to be — the forms shrink big phone photos
+ * on-device first (src/lib/photo-compress.ts), so a normal photo
+ * never reaches this check too big. The route still re-checks every
+ * file and sniffs its bytes; the client-side checks here are only for
+ * instant feedback, so a bad pick never makes a wasted upload round
+ * trip.
  */
 export const MAX_LISTING_PHOTO_BYTES = 700_000;
 
