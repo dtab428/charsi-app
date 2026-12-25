@@ -9,6 +9,7 @@ import { finishOf, releaseYear } from "@/lib/format";
 import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
+import { preparePhotoFile } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, isWear, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
@@ -55,7 +56,9 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     if (!graded || !entry.company || cert.trim() !== "") return;
     setOcrState("reading");
     const form = new FormData();
-    form.append("image", photo);
+    // A phone photo is usually over the OCR route's 700 KB cap — shrink
+    // it on-device first so the cert read works instead of missing.
+    form.append("image", await preparePhotoFile(photo));
     form.append("company", entry.company);
     try {
       const response = await fetch("/api/ocr", { method: "POST", body: form });
@@ -72,7 +75,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     }
   }
 
-  function addPhotos(picked: FileList | null) {
+  async function addPhotos(picked: FileList | null) {
     if (!picked) return;
     const next: File[] = [];
     const nextPreviews: string[] = [];
@@ -85,12 +88,15 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
         setError(`At most ${MAX_LISTING_PHOTOS} photos per listing.`);
         break;
       }
-      if (!isListingPhotoFile(file)) {
+      // A phone photo is usually 1–4 MB; shrink it on-device to a WebP
+      // that fits the 700 KB cap instead of rejecting it outright.
+      const prepared = await preparePhotoFile(file);
+      if (!isListingPhotoFile(prepared)) {
         setError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
         continue;
       }
-      next.push(file);
-      nextPreviews.push(URL.createObjectURL(file));
+      next.push(prepared);
+      nextPreviews.push(URL.createObjectURL(prepared));
     }
     if (next.length > 0) {
       setError(null);
@@ -234,12 +240,12 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
             accept="image/jpeg,image/png,image/webp"
             multiple
             className="sr-only"
-            onChange={(event) => addPhotos(event.target.files)}
+            onChange={(event) => void addPhotos(event.target.files)}
           />
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={photoCount >= MAX_LISTING_PHOTOS}>
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
-          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP, 700 KB max each. Buyers see your photos, not the catalog picture.</p>
+          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP — big phone photos are shrunk on your device to fit. Buyers see your photos, not the catalog picture.</p>
         </div>
       </div>
 

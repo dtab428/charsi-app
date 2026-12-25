@@ -87,6 +87,15 @@ export function variantLabel(key: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/**
+ * The card page lists finishes in Dan's order — Non-holo, Reverse holo,
+ * Holo — and the number is a property of the selected printing, never a
+ * separate variant. See printing-picker.tsx.
+ */
+export function finishLabel(finish: Finish): string {
+  return finish === "reverse" ? "Reverse holo" : finish === "holo" ? "Holo" : "Non-holo";
+}
+
 export function money(amount: number | null | undefined, currency: string): string {
   if (amount == null || !Number.isFinite(amount)) return "—";
   const digits = Math.abs(amount) >= 200 ? 0 : 2;

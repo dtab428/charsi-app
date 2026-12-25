@@ -470,12 +470,18 @@ export async function finishPullRun(
  * (disabled by default); the welcome message is OFF by default too.
  * Every reader degrades to "not configured" when migration 017 is
  * not applied yet, so the site keeps working until Dan pastes it.
+ *
+ * The new-listings feed channel (migration 048, Dan Dec 24 ~11:52pm)
+ * rides on the same row: null = no feed, nothing is ever posted
+ * until a channel is configured. It degrades the same way when 048
+ * is not applied yet.
  */
 
 export type GuildConfig = {
   guildId: string;
   name: string;
   announcementsChannelId: string | null;
+  listingsFeedChannelId: string | null;
   welcomeChannelId: string | null;
   welcomeMessage: string | null;
   welcomeEnabled: boolean;
@@ -501,12 +507,28 @@ export async function listAnnouncementChannels(): Promise<AnnouncementChannel[]>
   }
 }
 
+/** Enabled servers with a listings-feed channel configured — the only servers a new listing is ever posted in. */
+export async function listListingsFeedChannels(): Promise<AnnouncementChannel[]> {
+  try {
+    const rows = await dbQuery<{ guild_id: string; listings_feed_channel_id: string }>(
+      `SELECT guild_id, listings_feed_channel_id FROM discord_servers WHERE enabled AND listings_feed_channel_id IS NOT NULL ORDER BY guild_id`,
+    );
+    return rows
+      .filter((row) => /^[0-9]{5,25}$/.test(row.listings_feed_channel_id))
+      .map((row) => ({ guildId: row.guild_id, channelId: row.listings_feed_channel_id }));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
 /** One server's slice-10 config, or null when the server is unknown. Missing 017 columns read as "not configured". */
 export async function getGuildConfig(guildId: string): Promise<GuildConfig | null> {
   const toConfig = (row: {
     guild_id: string;
     name: string;
     announcements_channel_id?: string | null;
+    listings_feed_channel_id?: string | null;
     welcome_channel_id?: string | null;
     welcome_message?: string | null;
     welcome_enabled?: boolean | null;
@@ -514,6 +536,7 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfig | nul
     guildId: row.guild_id,
     name: row.name,
     announcementsChannelId: row.announcements_channel_id ?? null,
+    listingsFeedChannelId: row.listings_feed_channel_id ?? null,
     welcomeChannelId: row.welcome_channel_id ?? null,
     welcomeMessage: row.welcome_message ?? null,
     welcomeEnabled: row.welcome_enabled ?? false,
@@ -523,11 +546,12 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfig | nul
       guild_id: string;
       name: string;
       announcements_channel_id: string | null;
+      listings_feed_channel_id: string | null;
       welcome_channel_id: string | null;
       welcome_message: string | null;
       welcome_enabled: boolean;
     }>(
-      `SELECT guild_id, name, announcements_channel_id, welcome_channel_id, welcome_message, welcome_enabled FROM discord_servers WHERE guild_id = $1`,
+      `SELECT guild_id, name, announcements_channel_id, listings_feed_channel_id, welcome_channel_id, welcome_message, welcome_enabled FROM discord_servers WHERE guild_id = $1`,
       [guildId],
     );
     return row ? toConfig(row) : null;
@@ -549,6 +573,18 @@ export async function setGuildAnnouncementChannel(guildId: string, channelId: st
   if (channelId !== null && !/^[0-9]{5,25}$/.test(channelId)) return false;
   try {
     const rows = await dbQuery<{ guild_id: string }>(`UPDATE discord_servers SET announcements_channel_id = $2 WHERE guild_id = $1 RETURNING guild_id`, [guildId, channelId]);
+    return rows.length > 0;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Set (or clear, with null) a server's listings-feed channel. False when the column is not there yet. */
+export async function setGuildListingsFeedChannel(guildId: string, channelId: string | null): Promise<boolean> {
+  if (channelId !== null && !/^[0-9]{5,25}$/.test(channelId)) return false;
+  try {
+    const rows = await dbQuery<{ guild_id: string }>(`UPDATE discord_servers SET listings_feed_channel_id = $2 WHERE guild_id = $1 RETURNING guild_id`, [guildId, channelId]);
     return rows.length > 0;
   } catch (error) {
     if (isDbNotSetupError(error)) return false;

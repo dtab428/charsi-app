@@ -165,6 +165,72 @@ export async function visionReadPhoto(
   }
 }
 
+export type GeminiFunctionDeclaration = {
+  name: string;
+  description: string;
+  parameters: {
+    type: "OBJECT";
+    properties: Record<string, { type: "STRING" | "NUMBER" | "INTEGER" | "BOOLEAN" | "ARRAY" | "OBJECT"; description: string; enum?: string[] }>;
+    required?: string[];
+  };
+};
+
+export type GeminiToolCall = { name: string; args: Record<string, unknown> };
+
+export type GeminiToolResult =
+  | { ok: true; text: string | null; calls: GeminiToolCall[] }
+  | { ok: false; reason: "missing-key" | "rate-limited" | "failed" };
+
+export type GeminiToolDeps = GeminiDeps & {
+  /** Wall-clock cap for the whole call, ms. Defaults to 20000. */
+  timeoutMs?: number;
+};
+
+/**
+ * One Gemini call with function declarations. The model answers with
+ * plain text, with one or more function calls, or with both; the
+ * caller executes the calls and sends the results back as the next
+ * turn (see discord-ai.ts). Same model, key, and no-retry discipline
+ * as generateAnswer. Tool results are plain JSON the model reads —
+ * never put PSA Cert API data in a prompt or a tool result.
+ */
+export async function generateWithTools(
+  contents: { role: "user" | "model"; parts: { text?: string; functionCall?: GeminiToolCall; functionResponse?: { name: string; response: Record<string, unknown> } }[] }[],
+  declarations: GeminiFunctionDeclaration[],
+  deps: GeminiToolDeps = {},
+): Promise<GeminiToolResult> {
+  const apiKey = deps.apiKey ?? process.env.GEMINI_API_KEY?.trim() ?? "";
+  if (!apiKey) return { ok: false, reason: "missing-key" };
+  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  try {
+    const response = await fetchImpl(GEMINI_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents,
+        tools: [{ functionDeclarations: declarations }],
+        toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+        generationConfig: { temperature: 0.3, maxOutputTokens: 512 },
+      }),
+      signal: AbortSignal.timeout(deps.timeoutMs ?? 20000),
+    });
+    if (response.status === 429) return { ok: false, reason: "rate-limited" };
+    if (!response.ok) return { ok: false, reason: "failed" };
+    const data = (await response.json()) as {
+      candidates?: { content?: { parts?: { text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }[] } }[];
+    };
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const text = parts.map((part) => part.text ?? "").join("").trim();
+    const calls = parts
+      .filter((part) => part.functionCall?.name)
+      .map((part) => ({ name: part.functionCall?.name ?? "", args: part.functionCall?.args ?? {} }));
+    if (!text && calls.length === 0) return { ok: false, reason: "failed" };
+    return { ok: true, text: text || null, calls };
+  } catch {
+    return { ok: false, reason: "failed" };
+  }
+}
+
 type GeminiResponse = {
   candidates?: { content?: { parts?: { text?: string }[] } }[];
 };

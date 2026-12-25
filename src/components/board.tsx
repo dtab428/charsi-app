@@ -8,7 +8,6 @@ import { HoldingToggles } from "@/components/holding-toggles";
 import { CardMarket, ConditionControls } from "@/components/market";
 import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
 import { Pressable } from "@/components/ui/ripple";
-import { useEffect, useRef, useState } from "react";
 import { mergePrintings, printingFamily, resolveActive, shownPicture } from "@/lib/facts";
 import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, variantLabel, type Finish } from "@/lib/format";
 import { cardHref, printingSlug } from "@/lib/printing";
@@ -38,7 +37,7 @@ function legal(card: PublicCard): string {
   return "";
 }
 
-function typedView(grading: DeskItem["grading"]): View | null {
+export function typedView(grading: DeskItem["grading"]): View | null {
   if (!grading) return null;
   const company = COMPANIES.find((entry) => entry === grading.company);
   if (!company) return null;
@@ -169,15 +168,7 @@ function CardDesk({
     })),
   );
   const loaded = family.length > 0 && family.every((member) => quotes[member.id] !== undefined);
-  const [useTyped, setUseTyped] = useState(true);
-  const seen = useRef(`${filters.condition}-${filters.grade}-${filters.wear}`);
-  useEffect(() => {
-    const now = `${filters.condition}-${filters.grade}-${filters.wear}`;
-    if (seen.current === now) return;
-    seen.current = now;
-    setUseTyped(false);
-  }, [filters.condition, filters.grade, filters.wear]);
-  const view = item.view ?? (useTyped ? typedView(item.grading) : null) ?? { condition: filters.condition, grade: filters.grade, wear: filters.wear };
+  const view = item.view ?? { condition: filters.condition, grade: filters.grade, wear: filters.wear };
   const cardFilters: Filters = { ...filters, condition: view.condition, grade: view.grade, wear: view.wear };
   const active = resolveActive({ finish: item.finish, modifiers: item.modifiers, variants: printings, pickedKey, pickedCardId: card?.id, loaded });
   const activeKey = active.key;
@@ -204,8 +195,8 @@ function CardDesk({
   // 50px thumb ≈ 66px, rounded to 4.5rem).
   return (
     <li id={`desk-card-${item.key}`} className="scroll-mt-[calc(var(--site-header-height,9rem)+4.5rem)] rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5 lg:scroll-mt-36">
-      <div className="flex gap-3 sm:gap-5">
-        <div inert={hold} className={`${dim} ${columns === 2 ? "w-24 shrink-0 self-start sm:w-32" : "w-24 shrink-0 self-start sm:w-40 lg:w-48"}`}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:gap-5">
+        <div inert={hold} className={`${dim} ${columns === 2 ? "w-28 shrink-0 self-start sm:w-32" : "w-28 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (
             <div>
               <Face card={shown} src={picture} finish={finish} badge={printings.length > 1} slab={view.condition === "raw" || view.condition === "all" ? null : { company: view.condition, grade: view.grade }} onZoom={onZoom} />
@@ -284,9 +275,22 @@ function CardDesk({
             </div>
           ) : null}
           {waiting && !asking ? <p className="mt-4 text-xs text-[#b3a694]">Checking the price.</p> : null}
-          {/* Market first, filters after: the numbers are what Dan reads,
-              the printings and grade are the controls that change them.
-              They stay fully functional below the market, just quieter. */}
+          {shown && !hold ? (
+            <div className="mt-3 flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/20 p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
+              <ConditionControls
+                label="This card"
+                condition={view.condition}
+                grade={view.grade}
+                wear={view.wear}
+                onChange={(condition, grade) => onView(item.key, { condition, grade, wear: condition === "raw" ? view.wear : "any" })}
+                onWear={(wear) => onView(item.key, { condition: "raw", grade: view.grade, wear })}
+              />
+            </div>
+          ) : null}
+          {/* Grade/raw control sits above the market: the things that
+              change (live + sold listings) live below the control that
+              changes them, so switching grade never moves the control
+              under the user's finger or jumps the page. */}
           {shown && !hold && auctions && buyNow ? (
             <CardMarket
               card={shown}
@@ -322,18 +326,6 @@ function CardDesk({
                   return owner.printedTotal ? `${owner.number}/${owner.printedTotal}` : owner.number;
                 }}
                 onPick={(cardId, variantKey) => onPick(item.key, cardId, variantKey)}
-              />
-            </div>
-          ) : null}
-          {shown && !hold ? (
-            <div className="mt-3 flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/20 p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
-              <ConditionControls
-                label="This card"
-                condition={view.condition}
-                grade={view.grade}
-                wear={view.wear}
-                onChange={(condition, grade) => onView(item.key, { condition, grade, wear: condition === "raw" ? view.wear : "any" })}
-                onWear={(wear) => onView(item.key, { condition: "raw", grade: view.grade, wear })}
               />
             </div>
           ) : null}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ALL_TICKET_CATEGORIES,
   buildOrderSnapshot,
   formatTicketPrefill,
   isTicketCategory,
@@ -77,6 +78,19 @@ describe("ticket categories", () => {
     assert.match(received.join(" "), /tracking/);
     assert.equal(ticketFunnelPrompts("taking_too_long").some((prompt) => /estimated to arrive/.test(prompt)), true);
     for (const category of TICKET_CATEGORIES) assert.ok(ticketFunnelPrompts(category).length >= 2);
+  });
+
+  it("bug is a ticket category, not an order problem — no funnel, no photo requirement", () => {
+    // TICKET_CATEGORIES stays the five order-problem categories;
+    // bug lives alongside them in ALL_TICKET_CATEGORIES so the
+    // order funnel never offers "Bug report".
+    assert.equal(TICKET_CATEGORIES.includes("bug" as never), false);
+    assert.equal(ALL_TICKET_CATEGORIES.includes("bug"), true);
+    assert.equal(isTicketCategory("bug"), true);
+    assert.equal(ticketCategoryLabel("bug"), "Bug report");
+    assert.match(ticketCategoryHint("bug"), /broken/);
+    assert.deepEqual(ticketFunnelPrompts("bug"), []);
+    assert.equal(ticketCategoryNeedsPhotos("bug"), false);
   });
 });
 

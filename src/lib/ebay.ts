@@ -1,6 +1,7 @@
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
 import { asciiWords, affiliateUrl, ebayKeywordTerms, ebaySearchUrl, gradeKeywordTerms, searchCardName, searchSetTerm } from "./links";
+import { buildSealedSoldQuery, sealedTypePhrase, type SealedProduct } from "./sealed";
 import type { Wear } from "./wear";
 import type { Listing, ListingLane, PublicCard } from "./types";
 
@@ -307,6 +308,92 @@ export async function searchEbayNew(
     });
     if (!response.ok) return { ok: false, listings: [] };
     const listings = listingsFrom(await response.json(), card, scope, 200).filter((listing) => isFreshEbayListing(listing, since));
+    return { ok: true, listings };
+  } catch {
+    return { ok: false, listings: [] };
+  }
+}
+
+/**
+ * The sealed twin of listingsFrom: one Browse payload mapped to
+ * Listing rows for a sealed product. The card matchers (number, star,
+ * printing, grade) do not apply to a box — the precision layer is the
+ * title itself: the product's type phrase must be present ("booster
+ * box", "elite trainer box" or "etb", "booster pack", "booster
+ * bundle"), a "lot" is never one box's listing, and a bundle listing
+ * is never a box. A box title legitimately says "36 packs", so "pack"
+ * is never excluded for a box; a loose pack is often "pulled from
+ * booster box", so "box" is never excluded for a pack.
+ */
+function listingsFromSealed(payload: unknown, product: SealedProduct, max: number = 200): Listing[] {
+  const root = payload && typeof payload === "object" ? (payload as { itemSummaries?: unknown }) : null;
+  if (!root || !Array.isArray(root.itemSummaries)) return [];
+  const listings: Listing[] = [];
+  const phrase = sealedTypePhrase(product.type).toLowerCase();
+  const phraseAlt = product.type === "elite-trainer-box" ? /\b(elite trainer box|etb)\b/i : null;
+  for (const entry of root.itemSummaries) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Record<string, unknown>;
+    const url = safeEbayUrl(item.itemWebUrl);
+    const title = typeof item.title === "string" ? item.title.slice(0, 140) : "";
+    if (!url || !title) continue;
+    const taggedUrl = affiliateUrl(url);
+    const amount = listingAmount(item);
+    const thumb = item.thumbnailImages && Array.isArray(item.thumbnailImages) ? (item.thumbnailImages[0] as { imageUrl?: unknown } | undefined) : undefined;
+    const picture = item.image && typeof item.image === "object" ? (item.image as { imageUrl?: unknown }).imageUrl : thumb?.imageUrl;
+    const image = typeof picture === "string" && /^https:\/\/i\.ebayimg\.com\//.test(picture) ? picture : null;
+    if (!title.toLowerCase().includes(phrase) && !(phraseAlt && phraseAlt.test(title))) continue;
+    if (/\blot\b/i.test(title)) continue;
+    if (product.type !== "booster-bundle" && /\bbundle\b/i.test(title)) continue;
+    if ((product.type === "booster-box" || product.type === "elite-trainer-box") && /\b(single|loose)\b/i.test(title)) continue;
+    if (/\b(japanese|japan|italian|german|french|korean|chinese|spanish)\b/i.test(title) && !/\benglish\b/i.test(title)) continue;
+    const shipping = Array.isArray(item.shippingOptions) ? (item.shippingOptions[0] as { shippingCost?: { value?: unknown } } | undefined) : undefined;
+    const shipValue = numberOrNull(shipping?.shippingCost?.value);
+    listings.push({
+      title,
+      url: taggedUrl,
+      image,
+      price: amount.amount,
+      currency: amount.currency,
+      bids: numberOrNull(item.bidCount),
+      endsAt: typeof item.itemEndDate === "string" ? item.itemEndDate : null,
+      listedAt: typeof item.itemCreationDate === "string" ? item.itemCreationDate : null,
+      shipping: shipValue == null ? null : shipValue === 0 ? "Free shipping" : `+${shipValue.toFixed(2)} shipping`,
+      condition: typeof item.condition === "string" ? item.condition : null,
+      itemId: typeof item.itemId === "string" ? item.itemId : null,
+    });
+    if (listings.length === max) break;
+  }
+  return listings;
+}
+
+/**
+ * New-listing search for the alerts cron, sealed twin of
+ * searchEbayNew: one Browse API search per sealed favorite,
+ * sort=newlyListed, auctions and buy-it-now mixed. Only rows with an
+ * itemCreationDate inside `since` are returned. Returns ok:false when
+ * eBay is unconfigured or the call fails, so the caller leaves the
+ * favorite unchecked for the next run.
+ */
+export async function searchEbayNewForSealed(product: SealedProduct, since: Date): Promise<EbayNewSearch> {
+  if (!ebayConfigured()) return { ok: false, listings: [] };
+  const access = await appToken();
+  if (!access) return { ok: false, listings: [] };
+  const url = new URL(`${ebayApi()}/buy/browse/v1/item_summary/search`);
+  url.searchParams.set("q", buildSealedSoldQuery(product));
+  url.searchParams.set("category_ids", "183454");
+  url.searchParams.set("limit", "200");
+  url.searchParams.set("sort", "newlyListed");
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(12_000),
+      headers: {
+        authorization: `Bearer ${access}`,
+        "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+      },
+    });
+    if (!response.ok) return { ok: false, listings: [] };
+    const listings = listingsFromSealed(await response.json(), product, 200).filter((listing) => isFreshEbayListing(listing, since));
     return { ok: true, listings };
   } catch {
     return { ok: false, listings: [] };

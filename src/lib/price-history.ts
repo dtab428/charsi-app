@@ -5,6 +5,7 @@ import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./db";
 import { printKey } from "./prints";
 import { buildSoldQuery, fetchSoldComps, soldCompsConfigured, type SoldGrade, type SoldSale } from "./soldcomps";
+import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
 
 /**
@@ -532,6 +533,48 @@ export async function refreshPrintPrice(
   return dbOne<PriceHistoryRow>(`SELECT ${ROW_COLS} FROM price_history WHERE print_key = $1 AND grade_scope = $2 AND day = $3`, [key, scope, today]);
 }
 
+/**
+ * The sealed twin of refreshPrintPrice: one SoldComps search for a
+ * sealed product per day, same short-circuit when today's row exists,
+ * same stats row written under the sealed print key + "sealed" scope.
+ * The returned items are stored as individual sales, accumulating
+ * forward-only into dots on the sealed page's chart.
+ */
+export async function refreshSealedPrintPrice(product: SealedProduct): Promise<PriceHistoryRow | null> {
+  const key = printKey(product.id, SEALED_PRINT_SLUG);
+  const scope = SEALED_GRADE_SCOPE;
+  const today = todayString();
+  let existing: PriceHistoryRow | null;
+  try {
+    existing = await dbOne<PriceHistoryRow>(
+      `SELECT ${ROW_COLS} FROM price_history WHERE print_key = $1 AND grade_scope = $2 AND day = $3`,
+      [key, scope, today],
+    );
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+  if (existing) return existing;
+  if (!soldCompsConfigured()) return null;
+  const result = await fetchSoldComps(buildSealedSoldQuery(product), 10);
+  if (!result.configured) return null;
+  await storeSales(key, scope, product.id, result.items);
+  if (result.medianCents == null) return null;
+  try {
+    const inserted = await dbOne<PriceHistoryRow>(
+      `INSERT INTO price_history (print_key, grade_scope, day, median_cents, p25_cents, p75_cents, sale_count, source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'soldcomps')
+       ON CONFLICT (print_key, grade_scope, day) DO NOTHING RETURNING ${ROW_COLS}`,
+      [key, scope, today, result.medianCents, result.p25Cents, result.p75Cents, result.count],
+    );
+    if (inserted) return inserted;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+  return dbOne<PriceHistoryRow>(`SELECT ${ROW_COLS} FROM price_history WHERE print_key = $1 AND grade_scope = $2 AND day = $3`, [key, scope, today]);
+}
+
 export type FavoritePrint = {
   key: string;
   cardId: string;
@@ -552,10 +595,16 @@ export type FavoritePrint = {
 export function favoritePrintKeys(entries: CollectionEntry[]): FavoritePrint[] {
   const seen = new Map<string, FavoritePrint>();
   for (const entry of entries) {
-    const printSlug = entry.printing ?? "normal";
+    // A sealed wishlist entry is one series: print "sealed", scope
+    // "sealed" — never "raw" (a sealed box is not a raw card) and
+    // never graded. Forcing both here keeps the chart refresh, the
+    // sales-poll, and the sales list on the same series even if an
+    // entry was saved without its printing.
+    const sealed = findSealedProduct(entry.cardId);
+    const printSlug = sealed ? SEALED_PRINT_SLUG : entry.printing ?? "normal";
     const key = printKey(entry.cardId, printSlug);
-    const grade = entry.kind === "graded" && entry.company && entry.grade ? { company: entry.company, grade: entry.grade } : null;
-    const scope = gradeScope(grade);
+    const grade = sealed ? null : entry.kind === "graded" && entry.company && entry.grade ? { company: entry.company, grade: entry.grade } : null;
+    const scope = sealed ? SEALED_GRADE_SCOPE : gradeScope(grade);
     const dedupeKey = `${key}::${scope}`;
     if (seen.has(dedupeKey)) continue;
     seen.set(dedupeKey, { key, cardId: entry.cardId, printSlug, grade, gradeScope: scope });
@@ -651,11 +700,12 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
   for (const favorite of prints) {
     const latest = await getLatestSold(favorite.key, favorite.gradeScope);
     latestDayByKey.set(seriesKey(favorite), latest ? latest.day : null);
-    const card = catalog.cards.find((entry) => entry.id === favorite.cardId);
+    const sealed = findSealedProduct(favorite.cardId);
+    const card = sealed ? null : catalog.cards.find((entry) => entry.id === favorite.cardId);
     signals.set(seriesKey(favorite), {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
-      setId: card ? card.set : null,
+      setId: sealed ? sealed.setId : card ? card.set : null,
     });
   }
   const due = selectPrintsToRefresh(prints, latestDayByKey, today, MAX_REFRESH_PER_RUN, signals);
@@ -665,6 +715,13 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
   for (const favorite of prints) {
     if (!dueKeys.has(seriesKey(favorite))) {
       skipped += 1;
+      continue;
+    }
+    const sealed = findSealedProduct(favorite.cardId);
+    if (sealed) {
+      const row = await refreshSealedPrintPrice(sealed);
+      if (row) refreshed += 1;
+      else skipped += 1;
       continue;
     }
     const card = catalog.cards.find((entry) => entry.id === favorite.cardId);

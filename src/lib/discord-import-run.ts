@@ -2,7 +2,7 @@ import type { IndexedCatalog } from "./catalog";
 import { listAllInBucket, listCollection } from "./collection-store";
 import { matchCollectionEntry, prefillFromCollection } from "./collection-match";
 import { buildCompsSnapshot } from "./comps-snapshot";
-import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM } from "./discord";
+import { buildAlertDMEmbeds, buildAlertDMLead, discordConfigured, sendDiscordDM } from "./discord";
 import { enrichDiscordPlan, planDiscordImport, type DraftCandidate } from "./discord-import";
 import { messageToTradePost, type DiscordMessage } from "./discord-scrape";
 import { isMessageImported, recordImport } from "./discord-scrape-store";
@@ -122,7 +122,35 @@ export async function importDiscordPost(
     draftedListings: [],
   };
   const normalized = messageToTradePost(input.message, input.guildId, input.channelId);
-  if (normalized.isBot) return { ...empty, outcome: "ignored-bot" };
+  // Bot messages never become listings — but they ARE conversation,
+  // and server digests are built from discord_imports (§27, slice 24),
+  // so record them as skipped: the bot's half of a thread (e.g. Dan's
+  // Dec 25 mock conversation in the test channel) is digest material,
+  // and a pop-count reply must never draft a listing. The gateway
+  // handler returns "ignored-bot" before this runner, so in practice
+  // the pull (the backstop) is what records them, within 15 minutes.
+  // Counters stay 0 — this is not a skipped human post.
+  if (normalized.isBot) {
+    const alreadyImported = input.seenIds
+      ? input.seenIds.has(input.message.id)
+      : await deps.isImportedFn(input.message.id).catch(() => false);
+    if (!alreadyImported) {
+      await deps
+        .recordImportFn({
+          messageId: input.message.id,
+          guildId: input.guildId,
+          channelId: input.channelId,
+          authorId: normalized.authorId,
+          authorName: normalized.authorName,
+          listingId: null,
+          status: "skipped",
+          messageText: input.message.content.slice(0, 2000),
+        })
+        .catch(() => undefined);
+      if (input.seenIds) input.seenIds.add(input.message.id);
+    }
+    return { ...empty, outcome: "ignored-bot" };
+  }
   const alreadyImported = input.seenIds
     ? input.seenIds.has(input.message.id)
     : await deps.isImportedFn(input.message.id).catch(() => false);
@@ -310,7 +338,7 @@ export async function sendWishlistDMsForDrafts(input: {
         priceCents: listing.priceCents ?? 0,
         url: `${input.origin}/listings/${listing.id}`,
       }));
-      const dm = await sendDiscordDM(userId, buildAlertDMEmbeds(alertListings));
+      const dm = await sendDiscordDM(userId, buildAlertDMEmbeds(alertListings), undefined, buildAlertDMLead(alertListings));
       if (dm.ok) {
         out.sent += 1;
         await clearDiscordDmFailures(userId);

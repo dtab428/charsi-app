@@ -1,6 +1,7 @@
 import { getCatalog, toPublic } from "@/lib/catalog";
 import { asCertNumber } from "@/lib/cert";
 import { holoScan } from "@/lib/facts";
+import { findSealedProduct, sealedToPublic } from "@/lib/sealed";
 import {
   addToCollection,
   FullError,
@@ -24,6 +25,11 @@ function view(entries: CollectionEntry[]) {
   const catalog = getCatalog();
   const index = new Map(catalog.cards.map((card) => [card.id, card]));
   return entries.flatMap((entry) => {
+    // Sealed products are first-class catalog items too — a wishlist
+    // entry for one resolves to the sealed display object, never
+    // dropped as an unknown card id.
+    const sealed = findSealedProduct(entry.cardId);
+    if (sealed) return [{ ...entry, card: sealedToPublic(sealed) }];
     const card = index.get(entry.cardId);
     if (!card) return [];
     const pub = toPublic(catalog, card);
@@ -67,7 +73,14 @@ export function holdingRoute(bucket: Bucket, name: string) {
       if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
 
       const cardId = typeof input.cardId === "string" ? input.cardId : "";
-      if (!getCatalog().cards.some((card) => card.id === cardId)) return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
+      // A sealed product id is a valid catalog item too — the sealed
+      // catalog is the same id space as cards, not a parallel one.
+      if (!findSealedProduct(cardId) && !getCatalog().cards.some((card) => card.id === cardId))
+        return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
+      // Sealed products are never graded and never have a cert — a
+      // graded kind on a sealed id is a bad request, not a slab.
+      if (findSealedProduct(cardId) && input.kind === "graded")
+        return Response.json({ error: "Sealed products are never graded." }, { status: 400 });
       const quantity = Number.isInteger(input.quantity) ? Math.max(1, Math.min(99, input.quantity as number)) : 1;
 
       let company: string | null = null;

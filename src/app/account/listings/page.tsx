@@ -4,8 +4,9 @@ import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CancelListingButton } from "@/components/cancel-listing-button";
 import { DatabaseSetupNotice } from "@/components/listings";
+import { ListingThumb } from "@/components/listing-thumb";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { listingPrice, money } from "@/lib/format";
+import { finishOf, listingPrice, money } from "@/lib/format";
 import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
 import { currentUser } from "@/lib/session";
 
@@ -60,8 +61,19 @@ async function MyListingsBody({ userId }: { userId: string }) {
         ) : listings && listings.length > 0 ? (
           <ul className="flex flex-col gap-3">
             {listings.map((listing) => (
-              <li key={listing.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>
+              <li key={listing.id} className="flex items-center gap-3 text-sm">
+                <ListingThumb
+                  photos={listing.photos}
+                  company={listing.company}
+                  certNumber={listing.certNumber}
+                  catalogImage={listing.catalogImage || listing.card?.large || listing.card?.small || null}
+                  finish={finishOf(listing.printSlug)}
+                  title={listing.card?.name ?? listing.cardId}
+                  className="w-16 shrink-0 sm:w-20"
+                  imgClassName="aspect-[5/7] w-full rounded-lg object-cover"
+                  linkCredit
+                />
+                <span className="min-w-0 flex-1">
                   <Link href={`/listings/${listing.id}`} className="text-[#f3ecdf] hover:underline">
                     {listing.card?.name ?? listing.cardId} · {listing.printLabel}
                   </Link>{" "}

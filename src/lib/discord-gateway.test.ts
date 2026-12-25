@@ -24,6 +24,7 @@ function event(overrides: Partial<GatewayMessageCreateEvent> = {}): GatewayMessa
 
 function harness(overrides: Partial<DiscordGatewayDeps> = {}) {
   const imported: Parameters<NonNullable<DiscordGatewayDeps["importPostFn"]>>[0][] = [];
+  const bugReports: Parameters<NonNullable<DiscordGatewayDeps["bugReportFn"]>>[0][] = [];
   const deps: DiscordGatewayDeps = {
     fetchMessageFn: async () => ({ configured: true, ok: true, message: fullMessage }),
     isChannelEnabledFn: async () => true,
@@ -39,9 +40,13 @@ function harness(overrides: Partial<DiscordGatewayDeps> = {}) {
         draftedListings: [],
       } satisfies DiscordImportRunResult;
     },
+    bugReportFn: async (input) => {
+      bugReports.push(input);
+      return { handled: false, reply: null, ticket: null, dmNotified: false };
+    },
     ...overrides,
   };
-  return { deps, imported };
+  return { deps, imported, bugReports };
 }
 
 describe("handleGatewayMessageCreate — MESSAGE_CREATE → import, instantly (Dec 24)", () => {
@@ -75,10 +80,44 @@ describe("handleGatewayMessageCreate — MESSAGE_CREATE → import, instantly (D
   });
 
   test("a DM (no guild) is ignored", async () => {
-    const { deps, imported } = harness();
+    const { deps, imported, bugReports } = harness();
     const result = await handleGatewayMessageCreate({ catalog, event: event({ guild_id: null }), origin: "https://charsi.example" }, deps);
     assert.equal(result.outcome, "ignored-dm");
     assert.equal(imported.length, 0);
+    // The DM was still offered to the bug-report intake — it just
+    // was not a bug report ("WTS Espeon Gold Star $50").
+    assert.equal(bugReports.length, 1);
+    assert.equal(bugReports[0]?.text, "WTS Espeon Gold Star $50");
+  });
+
+  test("a DM that is a bug report routes to the intake, not the import", async () => {
+    const { deps, imported, bugReports } = harness({
+      fetchMessageFn: async () => ({
+        configured: true,
+        ok: true,
+        message: { ...fullMessage, content: "I found a bug — the card page jumps" },
+      }),
+      bugReportFn: async (input) => {
+        bugReports.push(input);
+        return { handled: true, reply: "What happened?", ticket: null, dmNotified: false };
+      },
+    });
+    const result = await handleGatewayMessageCreate({ catalog, event: event({ guild_id: null }), origin: "https://charsi.example" }, deps);
+    assert.equal(result.outcome, "bug-report");
+    assert.equal(imported.length, 0);
+    assert.equal(bugReports.length, 1);
+    assert.equal(bugReports[0]?.text, "I found a bug — the card page jumps");
+  });
+
+  test("a DM fetch failure is fetch-failed, never a bug-report", async () => {
+    const { deps, imported, bugReports } = harness({
+      fetchMessageFn: async () => ({ configured: true, ok: false, error: "Discord did not return that message." }),
+    });
+    const result = await handleGatewayMessageCreate({ catalog, event: event({ guild_id: null }), origin: "https://charsi.example" }, deps);
+    assert.equal(result.outcome, "fetch-failed");
+    assert.equal(result.error, "Discord did not return that message.");
+    assert.equal(imported.length, 0);
+    assert.equal(bugReports.length, 0);
   });
 
   test("a channel the server never opted in is ignored", async () => {

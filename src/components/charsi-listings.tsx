@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { MarketValueNote, useMarketValues } from "@/components/market-value-note";
 import { CharsiListingsSkeleton } from "@/components/skeletons";
+import { FreshFirstList } from "@/components/listing-freshness";
 import { listingPrice } from "@/lib/format";
 import { rankDeals } from "@/lib/market-value";
 import { sellerHref } from "@/lib/seller-profile";
@@ -64,7 +65,13 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">For sale on Charsi</h3>
       <ul className="flex flex-col gap-2">
-        {ranked.map((listing) => (
+        <FreshFirstList
+          items={ranked}
+          dateOf={(listing) => {
+            const time = Date.parse(listing.createdAt);
+            return Number.isFinite(time) ? time : null;
+          }}
+          renderItem={(listing) => (
           <li key={listing.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
             <span className="flex min-w-0 flex-col">
               <Link href={`/listings/${listing.id}`} className="hover:underline">
@@ -81,7 +88,8 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
               <span className="font-serif text-lg text-[#f3ecdf]">{listingPrice(listing.priceCents)}</span>
             </span>
           </li>
-        ))}
+          )}
+        />
       </ul>
       <p className="mt-3 text-xs text-[#b3a694]">
         <Link href={`/listings?card=${encodeURIComponent(cardId)}`} className="text-[#ecd0ab] hover:underline">

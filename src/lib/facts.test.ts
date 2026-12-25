@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printingFamily, resolveActive, saleAverages, shownPicture, withFinishFlags } from "./facts";
+import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printScan, printingFamily, resolveActive, saleAverages, shownPicture, withFinishFlags } from "./facts";
 import { preferPricedVariants } from "./prices";
 import type { PriceQuote, PublicCard } from "./types";
 import { finishOf, reverseStamp, variantLabel, withoutGenericEditions } from "./format";
@@ -37,6 +37,25 @@ test("a holofoil copy saved on the non-holo card uses the holo scan", () => {
   assert.equal(holoScan(plain, "holofoil", [plain, holo]), "crystal");
   assert.equal(holoScan(holo, "holo", [plain, holo]), "crystal");
   assert.equal(holoScan(plain, "normal", [plain, holo]), "moon");
+});
+
+test("the listing fallback uses the right printing's scan (Skyridge Umbreon)", () => {
+  // The live bug: a holo PSA 9 listing saved on ecard3-32 showed the
+  // non-holo scan. The fallback must be the holo twin's scan.
+  const plain = { id: "ecard3-32", rarity: "Rare", large: "https://images.pokemontcg.io/ecard3/32_hires.png" };
+  const holo = { id: "ecard3-H30", rarity: "Rare Holo", large: "https://images.pokemontcg.io/ecard3/H30_hires.png" };
+  const family = [plain, holo];
+  assert.equal(printScan(plain, "holofoil", family), "https://images.pokemontcg.io/ecard3/H30_hires.png");
+  assert.equal(printScan(holo, "holofoil", family), "https://images.pokemontcg.io/ecard3/H30_hires.png");
+  // A reverse holo has no scan of its own — the holo artwork is the right photo.
+  assert.equal(printScan(plain, "reverseHolofoil", family), "https://images.pokemontcg.io/ecard3/H30_hires.png");
+  assert.equal(printScan(holo, "reverseHolofoil", family), "https://images.pokemontcg.io/ecard3/H30_hires.png");
+  // A non-holo print saved on the holo entry shows the flat twin.
+  assert.equal(printScan(holo, "normal", family), "https://images.pokemontcg.io/ecard3/32_hires.png");
+  assert.equal(printScan(plain, "normal", family), "https://images.pokemontcg.io/ecard3/32_hires.png");
+  // No twin at all: the linked card's own scan, whatever the print.
+  assert.equal(printScan(plain, "holofoil", [plain]), "https://images.pokemontcg.io/ecard3/32_hires.png");
+  assert.equal(printScan(plain, null, family), "https://images.pokemontcg.io/ecard3/32_hires.png");
 });
 
 test("a holo-only price does not grow a fake non-holo", () => {
