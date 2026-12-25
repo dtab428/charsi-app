@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Copy, Gift, Loader2Icon, MessageCircle, Pencil, Save, Send, ShieldCheck, ShoppingBag, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Check, Copy, Gift, History, Loader2Icon, MessageCircle, Pencil, Save, Send, ShieldCheck, ShoppingBag, Trash2, Undo2, Upload, X } from "lucide-react";
 import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
@@ -16,11 +16,11 @@ import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
 import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
-import { finishOf, releaseYear } from "@/lib/format";
+import { finishOf, releaseYear, exactDateTime, relativeTimeLabel } from "@/lib/format";
 import { printLabel } from "@/lib/prints";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
-import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
+import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferEventRow, type OfferRow, type OfferWithTurn, type PublicListing } from "@/lib/marketplace";
 import { displayTitleForListing, fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
 import {
   hasTimestampPhoto,
@@ -142,6 +142,218 @@ function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; starti
   );
 }
 
+/**
+ * One offer row (Dec 25, 2026 — messaging build): the amount, who
+ * sent it (a link to their seller profile), the status, and when it
+ * was made — plus the turn actions and the full history.
+ *
+ * Turn rule: the row shows Accept / Decline / Counter only to the
+ * party whose turn it is — the seller when the last step came from
+ * the buyer (or there is no step yet: the original offer), the buyer
+ * when the last step came from the seller. A decided offer shows no
+ * actions. History loads on demand from the offer's event trail, so
+ * every counter and decision reads with its timestamp.
+ */
+function OfferItem({
+  offer,
+  listingId,
+  viewerIsSeller,
+  actionsEnabled,
+  deciding,
+  highlight,
+  onDecide,
+  onCounter,
+}: {
+  offer: OfferWithTurn;
+  listingId: string;
+  viewerIsSeller: boolean;
+  actionsEnabled: boolean;
+  deciding: { id: string; status: string } | null;
+  highlight?: boolean;
+  onDecide: (offer: OfferRow, status: "accepted" | "declined") => void;
+  onCounter: (offer: OfferRow, amountCents: number, message: string) => Promise<boolean>;
+}) {
+  const { dual } = useCurrency();
+  const [history, setHistory] = useState<OfferEventRow[] | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [counterOpen, setCounterOpen] = useState(false);
+  const [counterAmount, setCounterAmount] = useState("");
+  const [counterMessage, setCounterMessage] = useState("");
+  const [counterError, setCounterError] = useState<string | null>(null);
+  const [counterBusy, setCounterBusy] = useState(false);
+
+  const myTurn =
+    offer.status === "open" &&
+    (viewerIsSeller ? offer.lastEventRole === "buyer" || offer.lastEventRole === null : offer.lastEventRole === "seller");
+  const busy = deciding?.id === offer.id;
+
+  async function loadHistory() {
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return;
+    }
+    setHistoryOpen(true);
+    if (history) return;
+    setHistoryLoading(true);
+    try {
+      const response = await fetch(`/api/listings/${listingId}/offers/${offer.id}/history`);
+      if (response.ok) {
+        const payload = (await response.json()) as { events?: OfferEventRow[] };
+        setHistory(payload.events ?? []);
+      } else {
+        setHistory([]);
+      }
+    } catch {
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function submitCounter() {
+    const amountCents = dollarsToCents(counterAmount);
+    if (amountCents === null) {
+      setCounterError("Enter an amount between $0.50 and $100,000, like 12.50.");
+      return;
+    }
+    if (counterMessage.length > 1000) {
+      setCounterError("Keep the note under 1,000 characters.");
+      return;
+    }
+    setCounterBusy(true);
+    setCounterError(null);
+    try {
+      const ok = await onCounter(offer, amountCents, counterMessage);
+      if (!ok) return;
+      setCounterOpen(false);
+      setCounterAmount("");
+      setCounterMessage("");
+    } finally {
+      setCounterBusy(false);
+    }
+  }
+
+  return (
+    <li className={highlight ? "flex flex-col gap-2 rounded-xl border border-[#d4a574] bg-[#d4a574]/10 p-2 text-sm" : "flex flex-col gap-2 text-sm"}>
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <span className="font-serif text-lg text-[#f3ecdf]">{dual(offer.amountCents / 100, "USD")}</span>{" "}
+          <span className="text-[#b3a694]">
+            from{" "}
+            <Link href={sellerHref(offer.buyerId)} className="text-[#ecd0ab] hover:underline">
+              {offer.buyerName}
+            </Link>{" "}
+            · {offer.status}
+            {offer.lastEventRole === "seller" && offer.status === "open" ? " · seller countered" : null}
+          </span>{" "}
+          <time dateTime={offer.createdAt} title={exactDateTime(offer.createdAt)} className="text-xs text-[#b3a694]">
+            {relativeTimeLabel(offer.createdAt)}
+          </time>
+          {offer.message ? <span className="block text-xs text-[#b3a694]">“{offer.message}”</span> : null}
+        </span>
+        <span className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => void loadHistory()}>
+            <History className="size-4 shrink-0" aria-hidden />
+            {historyOpen ? "Hide history" : "History"}
+          </Button>
+          {myTurn && actionsEnabled ? (
+            <>
+              <Button type="button" size="sm" className="gap-1.5" disabled={busy} onClick={() => onDecide(offer, "accepted")}>
+                {busy && deciding?.status === "accepted" ? (
+                  <>
+                    <Loader2Icon className="size-3.5 animate-spin" /> Accepting…
+                  </>
+                ) : (
+                  <>
+                    <Check className="size-4 shrink-0" aria-hidden /> Accept
+                  </>
+                )}
+              </Button>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => onDecide(offer, "declined")}>
+                {busy && deciding?.status === "declined" ? (
+                  <>
+                    <Loader2Icon className="size-3.5 animate-spin" /> Declining…
+                  </>
+                ) : (
+                  <>
+                    <X className="size-4 shrink-0" aria-hidden /> Decline
+                  </>
+                )}
+              </Button>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy || counterOpen} onClick={() => setCounterOpen(true)}>
+                <Undo2 className="size-4 shrink-0" aria-hidden /> Counter
+              </Button>
+            </>
+          ) : null}
+        </span>
+      </span>
+      {counterOpen ? (
+        <span className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-[#b3a694]">$</span>
+            <input
+              value={counterAmount}
+              onChange={(event) => setCounterAmount(event.target.value)}
+              inputMode="decimal"
+              placeholder={(offer.amountCents / 100).toFixed(2)}
+              disabled={counterBusy}
+              className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+            />
+          </label>
+          <textarea
+            value={counterMessage}
+            onChange={(event) => setCounterMessage(event.target.value)}
+            rows={2}
+            maxLength={1000}
+            disabled={counterBusy}
+            placeholder="A short note with your counter (optional)."
+            className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
+          />
+          {counterError ? <span className="text-sm text-[#e8a0a0]">{counterError}</span> : null}
+          <span className="flex gap-2">
+            <Button type="button" size="sm" disabled={counterBusy} onClick={() => void submitCounter()}>
+              {counterBusy ? "Sending…" : "Send counter"}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={counterBusy} onClick={() => setCounterOpen(false)}>
+              Cancel
+            </Button>
+          </span>
+        </span>
+      ) : null}
+      {historyOpen ? (
+        historyLoading ? (
+          <span className="text-xs text-[#b3a694]">Loading history…</span>
+        ) : history && history.length > 0 ? (
+          <ol className="flex flex-col gap-1 border-l-2 border-white/10 pl-3">
+            {history.map((event) => (
+              <li key={event.id} className="text-xs text-[#b3a694]">
+                <span className="text-[#f3ecdf]">
+                  {event.kind === "offer"
+                    ? `${offer.buyerName} offered ${dual(event.amountCents / 100, "USD")}`
+                    : event.kind === "counter"
+                      ? `${event.actorRole === "seller" ? "Seller" : offer.buyerName} countered at ${dual(event.amountCents / 100, "USD")}`
+                      : event.kind === "accepted"
+                        ? `Accepted at ${dual(event.amountCents / 100, "USD")}`
+                        : event.kind === "declined"
+                          ? `Declined at ${dual(event.amountCents / 100, "USD")}`
+                          : `Withdrawn at ${dual(event.amountCents / 100, "USD")}`}
+                </span>
+                {event.message ? <span> — “{event.message}”</span> : null}{" "}
+                <time dateTime={event.createdAt} title={exactDateTime(event.createdAt)}>
+                  {relativeTimeLabel(event.createdAt)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <span className="text-xs text-[#b3a694]">No history yet.</span>
+        )
+      ) : null}
+    </li>
+  );
+}
+
 export function ListingDetail({
   highlightOfferId = null,
   pendingPurchase = false,
@@ -229,7 +441,7 @@ export function ListingDetail({
   // first with the preferred-currency equivalent in parentheses —
   // checkout always charges in USD, so this annotates, never converts.
   const { dual } = useCurrency();
-  const [offers, setOffers] = useState<OfferRow[] | null>(null);
+  const [offers, setOffers] = useState<OfferWithTurn[] | null>(null);
   const [inquiries, setInquiries] = useState<InquiryRow[] | null>(null);
   const [offerAmount, setOfferAmount] = useState("");
   const [offerMessage, setOfferMessage] = useState("");
@@ -240,6 +452,11 @@ export function ListingDetail({
   const [inquiryMessage, setInquiryMessage] = useState("");
   const [inquiryError, setInquiryError] = useState<string | null>(null);
   const [inquirySent, setInquirySent] = useState<string | null>(null);
+  // Dec 25 messaging build: the thread this inquiry opened, so the
+  // buyer gets a link straight into the conversation.
+  const [myThreadId, setMyThreadId] = useState<string | null>(null);
+  // Dec 25 messaging build: which inquiry's Reply button is in flight.
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   // Slice 13: the drop claim — one unit held for an hour, then paid
@@ -272,7 +489,7 @@ export function ListingDetail({
   // in flight, so the user sees the work happening before the toast lands.
   const [savingPrice, setSavingPrice] = useState(false);
   const [savingPhotos, setSavingPhotos] = useState(false);
-  const [decidingOffer, setDecidingOffer] = useState<{ id: string; status: "accepted" | "declined" } | null>(null);
+  const [decidingOffer, setDecidingOffer] = useState<{ id: string; status: "accepted" | "declined" | "countered" } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [pickingCardId, setPickingCardId] = useState<string | null>(null);
   // Unmatched draft (Dec 24): the import couldn't pin the post to a
@@ -386,21 +603,34 @@ export function ListingDetail({
       fetch(`/api/listings/${listing.id}/offers`),
       fetch(`/api/listings/${listing.id}/inquiries`),
     ]);
-    if (offersResponse.ok) setOffers(((await offersResponse.json()) as { offers?: OfferRow[] }).offers ?? []);
+    if (offersResponse.ok) setOffers(((await offersResponse.json()) as { offers?: OfferWithTurn[] }).offers ?? []);
     if (inquiriesResponse.ok) setInquiries(((await inquiriesResponse.json()) as { inquiries?: InquiryRow[] }).inquiries ?? []);
   }
 
+  async function loadOffers() {
+    try {
+      const response = await fetch(`/api/listings/${listing.id}/offers`);
+      if (response.ok) setOffers(((await response.json()) as { offers?: OfferWithTurn[] }).offers ?? []);
+    } catch {
+      // The list stays as it was; the offer itself already landed.
+    }
+  }
+
   useEffect(() => {
-    if (!isMine) return;
+    if (!viewerId) return;
     let live = true;
+    // Offers load for the seller (all of them) and for a signed-in
+    // buyer (only their own — the route filters). The buyer needs
+    // them to answer a counter, not just to send the first offer.
     fetch(`/api/listings/${listing.id}/offers`)
       .then((response) => (response.ok ? response.json() : null))
-      .then((payload: { offers?: OfferRow[] } | null) => {
+      .then((payload: { offers?: OfferWithTurn[] } | null) => {
         if (live) setOffers(payload?.offers ?? []);
       })
       .catch(() => {
         if (live) setOffers([]);
       });
+    if (!isMine) return;
     fetch(`/api/listings/${listing.id}/inquiries`)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { inquiries?: InquiryRow[] } | null) => {
@@ -412,7 +642,7 @@ export function ListingDetail({
     return () => {
       live = false;
     };
-  }, [isMine, listing.id]);
+  }, [isMine, viewerId, listing.id]);
 
   async function submitOffer(event: React.FormEvent) {
     event.preventDefault();
@@ -436,6 +666,9 @@ export function ListingDetail({
     setOfferSellerNotified(payload.sellerNotified === true);
     setOfferAmount("");
     setOfferMessage("");
+    // The buyer sees their offer in "Your offers" below, with the
+    // counter the seller sends back — reload the list now.
+    await loadOffers();
     // Slice 17: when the seller hasn't joined Charsi yet, the offer
     // went to them by Discord DM — say so, so the buyer isn't left
     // wondering whether anyone saw it.
@@ -485,13 +718,14 @@ export function ListingDetail({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: inquiryMessage }),
     });
-    const payload = (await response.json()) as { error?: string; note?: string; sellerUsername?: string | null; sellerNotified?: boolean };
+    const payload = (await response.json()) as { error?: string; note?: string; sellerUsername?: string | null; sellerNotified?: boolean; conversationId?: string | null };
     if (!response.ok) {
       setInquiryError(payload.error ?? "That didn’t send.");
       return;
     }
     setInquiryError(null);
     setInquirySent(payload.note ?? "Message saved.");
+    if (payload.conversationId) setMyThreadId(payload.conversationId);
     setInquiryMessage("");
   }
 
@@ -564,11 +798,60 @@ export function ListingDetail({
         toast.error("That didn’t save.");
         return;
       }
-      toast.success(status === "accepted" ? "Offer accepted — the listing is reserved for this buyer." : "Offer declined.");
+      toast.success(
+        status === "accepted"
+          ? isMine
+            ? "Offer accepted — the listing is reserved for this buyer."
+            : "Counter accepted — the listing is reserved for you. You can check out now."
+          : "Offer declined.",
+      );
       await loadSellerData();
       router.refresh();
     } finally {
       setDecidingOffer(null);
+    }
+  }
+
+  /** Counter an open offer (Dec 25, 2026 — Dan): a new amount, an optional note, and the other side gets told. The offer row stays open at the new amount; the history keeps every step. Returns false when the counter did not save, so the form stays open. */
+  async function counterOfferFn(offer: OfferRow, amountCents: number, message: string): Promise<boolean> {
+    setDecidingOffer({ id: offer.id, status: "countered" });
+    try {
+      const response = await fetch(`/api/listings/${listing.id}/offers/${offer.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "countered", amountCents, message }),
+      });
+      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(payload?.error ?? "That didn’t save.");
+        return false;
+      }
+      toast.success("Counter sent.");
+      await loadSellerData();
+      router.refresh();
+      return true;
+    } finally {
+      setDecidingOffer(null);
+    }
+  }
+
+  /** Seller's Reply on an inquiry: open (or find) the thread with that buyer and land in it. */
+  async function replyToInquiry(inquiry: InquiryRow) {
+    setReplyBusyId(inquiry.id);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}/thread`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ buyerId: inquiry.buyerId }),
+      });
+      const payload = (await response.json().catch(() => null)) as { conversation?: { id: string }; error?: string } | null;
+      if (!response.ok || !payload?.conversation) {
+        toast.error(payload?.error ?? "That didn’t open.");
+        return;
+      }
+      router.push(`/messages/${payload.conversation.id}`);
+    } finally {
+      setReplyBusyId(null);
     }
   }
 
@@ -1616,55 +1899,17 @@ export function ListingDetail({
                 ) : (
                   <ul className="flex flex-col gap-3">
                     {offers.map((offer) => (
-                      <li
+                      <OfferItem
                         key={offer.id}
-                        className={
-                          offer.id === highlightOfferId
-                            ? "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d4a574] bg-[#d4a574]/10 p-2 text-sm"
-                            : "flex flex-wrap items-center justify-between gap-2 text-sm"
-                        }
-                      >
-                        <span>
-                          <span className="font-serif text-lg text-[#f3ecdf]">{dual(offer.amountCents / 100, "USD")}</span>{" "}
-                          <span className="text-[#b3a694]">
-                            from {offer.buyerName} · {offer.status}
-                          </span>
-                          {offer.message ? <span className="block text-xs text-[#b3a694]">“{offer.message}”</span> : null}
-                        </span>
-                        {offer.status === "open" && forSale ? (
-                          <span className="flex gap-2">
-                            <Button type="button" size="sm" className="gap-1.5" disabled={decidingOffer?.id === offer.id} onClick={() => void decideOffer(offer, "accepted")}>
-                              {decidingOffer?.id === offer.id && decidingOffer.status === "accepted" ? (
-                                <>
-                                  <Loader2Icon className="size-3.5 animate-spin" /> Accepting…
-                                </>
-                              ) : (
-                                <>
-                                  <Check className="size-4 shrink-0" aria-hidden /> Accept
-                                </>
-                              )}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="gap-1.5"
-                              disabled={decidingOffer?.id === offer.id}
-                              onClick={() => void decideOffer(offer, "declined")}
-                            >
-                              {decidingOffer?.id === offer.id && decidingOffer.status === "declined" ? (
-                                <>
-                                  <Loader2Icon className="size-3.5 animate-spin" /> Declining…
-                                </>
-                              ) : (
-                                <>
-                                  <X className="size-4 shrink-0" aria-hidden /> Decline
-                                </>
-                              )}
-                            </Button>
-                          </span>
-                        ) : null}
-                      </li>
+                        offer={offer}
+                        listingId={listing.id}
+                        viewerIsSeller
+                        actionsEnabled={forSale}
+                        deciding={decidingOffer}
+                        highlight={offer.id === highlightOfferId}
+                        onDecide={(entry, status) => void decideOffer(entry, status)}
+                        onCounter={(entry, amountCents, message) => counterOfferFn(entry, amountCents, message)}
+                      />
                     ))}
                   </ul>
                 )}
@@ -1680,8 +1925,26 @@ export function ListingDetail({
                 ) : (
                   <ul className="flex flex-col gap-3">
                     {inquiries.map((inquiry) => (
-                      <li key={inquiry.id} className="text-sm">
-                        <span className="text-[#b3a694]">{inquiry.buyerName}:</span> <span className="text-[#f3ecdf]">{inquiry.message}</span>
+                      <li key={inquiry.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span>
+                          <Link href={sellerHref(inquiry.buyerId)} className="text-[#ecd0ab] hover:underline">
+                            {inquiry.buyerName}
+                          </Link>
+                          <span className="text-[#b3a694]">: </span>
+                          <span className="text-[#f3ecdf]">{inquiry.message}</span>{" "}
+                          <time dateTime={inquiry.createdAt} title={exactDateTime(inquiry.createdAt)} className="text-xs text-[#b3a694]">
+                            {relativeTimeLabel(inquiry.createdAt)}
+                          </time>
+                        </span>
+                        <Button type="button" size="sm" variant="outline" disabled={replyBusyId === inquiry.id} onClick={() => void replyToInquiry(inquiry)}>
+                          {replyBusyId === inquiry.id ? (
+                            <>
+                              <Loader2Icon className="size-3.5 animate-spin" /> Opening…
+                            </>
+                          ) : (
+                            "Reply"
+                          )}
+                        </Button>
                       </li>
                     ))}
                   </ul>
@@ -1865,6 +2128,25 @@ export function ListingDetail({
                     {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
                   </div>
                   )}
+                  {viewerId && offers !== null && offers.length > 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+                      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your offers</h3>
+                      <ul className="flex flex-col gap-3">
+                        {offers.map((offer) => (
+                          <OfferItem
+                            key={offer.id}
+                            offer={offer}
+                            listingId={listing.id}
+                            viewerIsSeller={false}
+                            actionsEnabled={forSale}
+                            deciding={decidingOffer}
+                            onDecide={(entry, status) => void decideOffer(entry, status)}
+                            onCounter={(entry, amountCents, message) => counterOfferFn(entry, amountCents, message)}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   <form onSubmit={submitOffer} className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
                     <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Make an offer</h3>
                     {isDrop ? <p className="text-sm text-[#b3a694]">Drops sell by claim — offers aren’t taken on a drop.</p> : null}
@@ -1923,7 +2205,19 @@ export function ListingDetail({
                   className="resize-y rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4] disabled:opacity-50"
                 />
                 {inquiryError ? <p className="text-sm text-[#e8a0a0]">{inquiryError}</p> : null}
-                {inquirySent ? <p className="text-sm text-[#f3ecdf]">{inquirySent}</p> : null}
+                {inquirySent ? (
+                  <p className="text-sm text-[#f3ecdf]">
+                    {inquirySent}
+                    {myThreadId ? (
+                      <>
+                        {" "}
+                        <Link href={`/messages/${myThreadId}`} className="text-[#ecd0ab] hover:underline">
+                          View the thread
+                        </Link>
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
                 <div>
                   <Button type="submit" variant="outline" disabled={!forSale}>
                     <MessageCircle className="size-4 shrink-0" aria-hidden />
