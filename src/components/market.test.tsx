@@ -471,3 +471,57 @@ test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, an
   assert.ok(!html.includes("16%2F17"), "no 16/17 fraction in any eBay link");
   assert.ok(!html.includes("16/17"), "no raw 16/17 fraction anywhere on the page");
 });
+
+// Slice 18C (§34.7): % of market value on a live eBay row — the band
+// word, the %, and the market figure it was computed from — and the
+// comp estimate as a strip stat. A hidden estimate shows the reason,
+// never a number.
+test("live eBay row shows its % of market value beside the market figure", () => {
+  const row = {
+    id: "bin-1",
+    source: "ebay" as const,
+    label: "Umbreon ex 112/115 PSA 8",
+    sub: "Buy It Now · Free shipping",
+    value: "$800",
+    when: "Listed 2h ago",
+    image: null,
+    href: "https://www.ebay.com/itm/1",
+    link: false,
+    pctOfMarket: { pct: 80, marketCents: 100000, band: "under" as const },
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("Under value · 80% of market value · market $1,000"), "band + % + checkable market figure");
+});
+
+test("live eBay row without an estimate shows no % at all", () => {
+  const row = {
+    id: "bin-1",
+    source: "ebay" as const,
+    label: "Umbreon ex 112/115 PSA 8",
+    sub: "Buy It Now · Free shipping",
+    value: "$800",
+    when: "Listed 2h ago",
+    image: null,
+    href: "https://www.ebay.com/itm/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(!html.includes("% of market value"), "no % without an estimate");
+});
+
+test("stat strip shows the comp estimate with its sale count, and the reason when hidden", () => {
+  const withComp: FeedSummary = { label: "PSA 8", liveRange: "$800–$1,500", liveCount: 3, market: "$690", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: "$1,000", compMarketNote: "5 recorded sales · median" };
+  const html = renderToStaticMarkup(<MarketStrip summary={withComp} />);
+  assert.ok(html.includes("Comp estimate"), "comp estimate is labelled");
+  assert.ok(html.includes("$1,000"), "comp estimate value shows");
+  assert.ok(html.includes("5 recorded sales · median"), "sale count behind it shows");
+
+  const hidden: FeedSummary = { label: "PSA 8", liveRange: "$800–$1,500", liveCount: 3, market: "$690", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: null, compMarketNote: "Sales disagree — no comp estimate" };
+  const hiddenHtml = renderToStaticMarkup(<MarketStrip summary={hidden} />);
+  assert.ok(hiddenHtml.includes("Comp estimate"), "comp stat still renders when hidden");
+  assert.ok(hiddenHtml.includes("Sales disagree — no comp estimate"), "the reason shows instead of a number");
+});

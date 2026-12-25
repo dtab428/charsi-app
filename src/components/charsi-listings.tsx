@@ -1,16 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { MarketValueNote, useMarketValues } from "@/components/market-value-note";
 import { CharsiListingsSkeleton } from "@/components/skeletons";
 import { listingPrice } from "@/lib/format";
+import { rankDeals } from "@/lib/market-value";
 import { sellerHref } from "@/lib/seller-profile";
+import { marketValueKeyForListing } from "@/components/listings";
 import type { PublicListing } from "@/lib/marketplace";
 
 /**
  * "For sale on Charsi" on the card page. Quiet by design: when the database
  * is not configured, or nothing is listed for this card, it renders nothing
  * instead of a setup notice — the Marketplace page carries that message.
+ *
+ * Slice 18C (§34.7): the deal finder, in this surface — every live
+ * listing shows its % of market value, and the rows rank best deal
+ * first (lowest % of market), so a buyer sees at a glance whether a
+ * listing is under, at, or over value. Priceless and estimate-less
+ * rows keep their place at the end, unsorted.
  */
 export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlug: string | null }) {
   const [listings, setListings] = useState<PublicListing[] | null>(null);
@@ -32,19 +41,39 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
     };
   }, [cardId, printSlug]);
 
-  if (listings === null) return <CharsiListingsSkeleton />;
-  if (listings.length === 0) return null;
+  const valueKeys = useMemo(
+    () => (listings ?? []).map((listing) => marketValueKeyForListing(listing)).filter((key): key is NonNullable<typeof key> => key !== null),
+    [listings],
+  );
+  const marketValues = useMarketValues(valueKeys);
+
+  const ranked = useMemo(() => {
+    if (!listings) return null;
+    return rankDeals(
+      listings.map((listing) => {
+        const key = marketValueKeyForListing(listing);
+        const marketCents = key && marketValues ? (marketValues.get(`${key.printKey}::${key.scope}`) ?? null) : null;
+        return { ...listing, marketCents };
+      }),
+    );
+  }, [listings, marketValues]);
+
+  if (ranked === null) return <CharsiListingsSkeleton />;
+  if (ranked.length === 0) return null;
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">For sale on Charsi</h3>
       <ul className="flex flex-col gap-2">
-        {listings.map((listing) => (
+        {ranked.map((listing) => (
           <li key={listing.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-            <Link href={`/listings/${listing.id}`} className="hover:underline">
-              {listing.printLabel}
-              {listing.kind === "graded" && listing.company && listing.grade ? ` · ${listing.company} ${listing.grade}` : ""}
-              {listing.kind === "raw" && listing.wear ? ` · ${listing.wear}` : ""}
-            </Link>
+            <span className="flex min-w-0 flex-col">
+              <Link href={`/listings/${listing.id}`} className="hover:underline">
+                {listing.printLabel}
+                {listing.kind === "graded" && listing.company && listing.grade ? ` · ${listing.company} ${listing.grade}` : ""}
+                {listing.kind === "raw" && listing.wear ? ` · ${listing.wear}` : ""}
+              </Link>
+              <MarketValueNote priceCents={listing.priceCents} marketCents={listing.marketCents} />
+            </span>
             <span className="flex items-baseline gap-3">
               <Link href={sellerHref(listing.sellerId)} className="text-xs text-[#ecd0ab] hover:underline">
                 {listing.sellerName}

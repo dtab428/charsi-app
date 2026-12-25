@@ -55,48 +55,13 @@ export function todayString(now = new Date()): string {
 }
 
 /**
- * Pure: the grade scope for a SoldComps grade — 'raw' for an ungraded
- * query, '<COMPANY>-<grade>' otherwise ('PSA-8', 'BGS-9.5'). A graded
- * entry missing its company or grade is raw: its query carries no grade
- * terms, so its series must not claim a grade either.
+ * Grade scopes live in grade-scope.ts (pure, no database) so client
+ * components can use them without pulling this server module into the
+ * browser bundle. Imported for use below and re-exported so every
+ * existing importer keeps working.
  */
-export function gradeScope(grade: SoldGrade): string {
-  if (!grade) return "raw";
-  const company = grade.company.trim().toUpperCase();
-  const gradeText = grade.grade.trim();
-  if (!company || !gradeText) return "raw";
-  return `${company}-${gradeText}`;
-}
-
-/** Pure: the chart-selector label for a scope — 'raw' -> 'Raw', 'PSA-8' -> 'PSA 8'. */
-export function gradeScopeLabel(scope: string): string {
-  if (scope === "raw") return "Raw";
-  const dash = scope.indexOf("-");
-  if (dash <= 0) return scope;
-  return `${scope.slice(0, dash)} ${scope.slice(dash + 1)}`;
-}
-
-/**
- * Pure: scope order for the chart selector — Raw first, then by company,
- * then by grade numerically ('PSA 8' before 'PSA 9', 'BGS 9.5' after
- * 'BGS 9'). Unknown shapes sort last, stably.
- */
-export function sortGradeScopes(scopes: string[]): string[] {
-  const rank = (scope: string): [number, string, number] => {
-    if (scope === "raw") return [0, "", 0];
-    const dash = scope.indexOf("-");
-    if (dash <= 0) return [2, scope, 0];
-    const grade = Number.parseFloat(scope.slice(dash + 1));
-    return [1, scope.slice(0, dash), Number.isFinite(grade) ? grade : Number.POSITIVE_INFINITY];
-  };
-  return [...scopes].sort((a, b) => {
-    const [ra, ca, ga] = rank(a);
-    const [rb, cb, gb] = rank(b);
-    if (ra !== rb) return ra - rb;
-    if (ca !== cb) return ca < cb ? -1 : 1;
-    return ga - gb;
-  });
-}
+import { gradeScope, gradeScopeLabel, sortGradeScopes } from "./grade-scope";
+export { gradeScope, gradeScopeLabel, sortGradeScopes };
 
 /** Short chart label for a YYYY-MM-DD day: "2026-12-02" -> "Dec 2". */
 export function shortDayLabel(day: string): string {
@@ -203,9 +168,16 @@ export type PriceSaleRow = {
   verified?: boolean | null;
   /** Slice 18B (migration 033): marketplace-native id (eBay item id). Null on pre-033 rows. */
   sourceItemId?: string | null;
+  /**
+   * Slice 18C (§34.7, migration 035): where the sale came from —
+   * 'collector' for every API/collector row, 'chat-seeded' for rows
+   * loaded from Dan's chat history. Null on pre-035 rows, which
+   * readers treat as 'collector'.
+   */
+  provenance?: string | null;
 };
 
-const SALE_COLS = [
+export const PRICE_SALE_COLS = [
   'item_id AS "itemId"',
   'print_key AS "printKey"',
   'grade_scope AS "gradeScope"',
@@ -225,10 +197,13 @@ const SALE_COLS = [
   'condition_raw AS "conditionRaw"',
   'verified AS "verified"',
   'source_item_id AS "sourceItemId"',
+  'provenance AS "provenance"',
 ].join(", ");
 
+const SALE_COLS = PRICE_SALE_COLS;
+
 /** The 012 column list, for a pre-025 database: the new fields read as null instead of failing the chart. */
-const SALE_COLS_LEGACY = [
+export const PRICE_SALE_COLS_LEGACY = [
   'item_id AS "itemId"',
   'print_key AS "printKey"',
   'grade_scope AS "gradeScope"',
@@ -248,7 +223,10 @@ const SALE_COLS_LEGACY = [
   "NULL AS \"conditionRaw\"",
   "NULL AS \"verified\"",
   "NULL AS \"sourceItemId\"",
+  "NULL AS \"provenance\"",
 ].join(", ");
+
+const SALE_COLS_LEGACY = PRICE_SALE_COLS_LEGACY;
 
 /**
  * Pure: one SoldComps sale mapped onto a price_sales row, or null when
@@ -419,6 +397,48 @@ export async function getPriceSales(key: string, scope: string = "raw", days = C
         }
       }
       return [];
+    }
+    throw error;
+  }
+}
+
+/**
+ * Slice 18C (§34.7): the previous sale for a card+grade — the newest
+ * stored row other than the sale named by `newestItemId`. Slice 22's
+ * sale notifications show this row next to a new sale, so a buyer
+ * sees the increase vs decrease at a glance. A missing table, a
+ * missing database, or a lone sale answers null instead of failing.
+ * On a pre-025 database the new columns read as null (legacy select).
+ */
+export async function getPreviousSale(printKeyValue: string, scope: string, newestItemId: string | null): Promise<PriceSaleRow | null> {
+  const where = newestItemId == null ? "" : "AND item_id <> $3";
+  const params = newestItemId == null ? [printKeyValue, scope] : [printKeyValue, scope, newestItemId];
+  try {
+    return await dbOne<PriceSaleRow>(
+      `SELECT ${SALE_COLS} FROM price_sales
+        WHERE print_key = $1 AND grade_scope = $2 ${where}
+        ORDER BY sold_at DESC NULLS LAST, fetched_at DESC LIMIT 1`,
+      params,
+    );
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) return null;
+    if (isDbNotSetupError(error)) {
+      const code = (error as { code?: unknown }).code;
+      if (code === "42703") {
+        try {
+          return await dbOne<PriceSaleRow>(
+            `SELECT ${SALE_COLS_LEGACY} FROM price_sales
+              WHERE print_key = $1 AND grade_scope = $2 ${where}
+              ORDER BY sold_at DESC NULLS LAST, fetched_at DESC LIMIT 1`,
+            params,
+          );
+        } catch (fallbackError) {
+          if (fallbackError instanceof DatabaseUnavailableError) return null;
+          if (isDbNotSetupError(fallbackError)) return null;
+          throw fallbackError;
+        }
+      }
+      return null;
     }
     throw error;
   }

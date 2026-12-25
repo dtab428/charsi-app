@@ -1,8 +1,11 @@
 import { isRegisteredSeller } from "@/lib/seller-loop";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { SiteHeader } from "@/components/account-menu";
 import { ListingDetail } from "@/components/listing-detail";
+import { ListingSales } from "@/components/listing-sales";
+import { SoldsSkeleton } from "@/components/skeletons";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getOpenGiveawayForListing } from "@/lib/giveaways";
 import { getListing } from "@/lib/marketplace-store";
@@ -84,6 +87,13 @@ export default async function ListingPage({
   // web, so the role part is not counted here; Discord embeds count
   // it. A missing 009 reads as no sales yet, never an error page.
   const reputation = await getSellerReputation(listing.sellerId).catch(() => null);
+  // Slice 18C (§34.7): the listing's live price for the sales section
+  // — the current bid on an auction (or the starting bid before the
+  // first bid), the ask on a fixed-price listing. Non-card listings
+  // have no card+grade to comp, so the section does not render for them.
+  const isCardListing = listing.productType === "card";
+  const displayPriceCents =
+    listing.listingType === "auction" ? (listing.currentBidCents ?? listing.startingBidCents ?? listing.priceCents) : listing.priceCents;
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -119,6 +129,17 @@ export default async function ListingPage({
           roleBadges={roleBadges.map(roleBadgeDisplay)}
           feeFraming={user?.id === listing.sellerId ? feeFramingLine() : null}
         />
+        {isCardListing ? (
+          <Suspense fallback={<SoldsSkeleton />}>
+            <ListingSales
+              cardId={listing.cardId}
+              printSlug={listing.printSlug}
+              company={listing.kind === "graded" ? listing.company : null}
+              grade={listing.kind === "graded" ? listing.grade : null}
+              priceCents={displayPriceCents}
+            />
+          </Suspense>
+        ) : null}
       </main>
     </div>
   );

@@ -118,13 +118,13 @@ test("storeCanonicalSales inserts the extended columns and counts dropped rows",
   assert.ok((seen[0]?.params as unknown[]).includes(122_000));
 });
 
-test("storeCanonicalSales falls back through the 033 → 025 → legacy columns on an old database", async () => {
+test("storeCanonicalSales falls back through the 037 → 033 → 025 → legacy columns on an old database", async () => {
   const seen: string[] = [];
   let calls = 0;
   const fakeQuery = async <T>(sql: string): Promise<T[]> => {
     calls += 1;
     seen.push(sql);
-    if (calls <= 2) {
+    if (calls <= 3) {
       const error = new Error('column "verified" does not exist') as Error & { code: string };
       error.code = "42703";
       throw error;
@@ -133,11 +133,13 @@ test("storeCanonicalSales falls back through the 033 → 025 → legacy columns 
   };
   const result = await storeCanonicalSales("fossil-4::normal", "PSA-8", "fossil-4", [canonical()], { query: fakeQuery as never });
   assert.equal(result.stored, 1);
-  assert.equal(calls, 3);
-  assert.match(seen[0] ?? "", /verified/);
-  assert.match(seen[1] ?? "", /buyer_premium_cents/);
-  assert.doesNotMatch(seen[1] ?? "", /verified/);
-  assert.doesNotMatch(seen[2] ?? "", /buyer_premium_cents/);
+  assert.equal(calls, 4);
+  assert.match(seen[0] ?? "", /provenance/);
+  assert.match(seen[1] ?? "", /verified/);
+  assert.doesNotMatch(seen[1] ?? "", /provenance/);
+  assert.match(seen[2] ?? "", /buyer_premium_cents/);
+  assert.doesNotMatch(seen[2] ?? "", /verified/);
+  assert.doesNotMatch(seen[3] ?? "", /buyer_premium_cents/);
 });
 
 test("storeCanonicalSales with no database stores nothing and returns 0", async () => {
@@ -412,7 +414,15 @@ test("priceSaleRowForCanonical carries verified + source_item_id and maps soldco
   assert.equal(priceSaleRowForCanonical(canonical(), "fossil-4::normal", "PSA-8", "fossil-4")?.verified, false);
 });
 
-test("ingestEbaySalesForCard stores SoldComps sales through the funnel and reports a wall", async () => {
+test("priceSaleRowForCanonical carries provenance, defaulting to collector (migration 037)", () => {
+  assert.equal(priceSaleRowForCanonical(canonical(), "fossil-4::normal", "PSA-8", "fossil-4")?.provenance, "collector");
+  assert.equal(
+    priceSaleRowForCanonical(canonical({ provenance: "chat-seeded" }), "fossil-4::normal", "PSA-8", "fossil-4")?.provenance,
+    "chat-seeded",
+  );
+});
+
+test("storeCanonicalSales writes provenance in the 037 column set", async () => {
   const stored: CanonicalSale[][] = [];
   const counts = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
     fetchSold: (async () => ({
