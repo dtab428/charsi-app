@@ -1,4 +1,6 @@
 import { getCatalog, toPublic } from "./catalog";
+import { COMP_WINDOW_DAYS } from "./comp-engine";
+import { orderSeriesByHeat, SOLD_COMPS_REFRESH_PRICES_SHARE, type HeatSignal } from "./collector-rules";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./db";
 import { printKey } from "./prints";
@@ -106,15 +108,15 @@ export function shortDayLabel(day: string): string {
 
 /**
  * Cached history for one print + grade scope, oldest first. Days caps
- * the window (default 90, the SoldComps look-back) and returns the most
- * recent days. An unconfigured database answers [] — the card page shows
+ * the window (default 3 years, §34.5) and returns the most recent days.
+ * An unconfigured database answers [] — the card page shows
  * its empty state instead of a setup notice. Before migration 012 the
  * grade_scope column does not exist: the query falls back to the legacy
  * grade-less read and every row counts as the 'raw' series.
  */
-export async function getPriceHistory(key: string, scope: string = "raw", days = 90): Promise<PriceHistoryRow[]> {
+export async function getPriceHistory(key: string, scope: string = "raw", days = COMP_WINDOW_DAYS): Promise<PriceHistoryRow[]> {
   try {
-    const limit = Math.max(1, Math.min(365, Math.floor(days) || 90));
+    const limit = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
     return await dbQuery<PriceHistoryRow>(
       `SELECT ${ROW_COLS} FROM (
          SELECT * FROM price_history WHERE print_key = $1 AND grade_scope = $2 ORDER BY day DESC LIMIT $3
@@ -129,9 +131,9 @@ export async function getPriceHistory(key: string, scope: string = "raw", days =
 }
 
 /** Legacy read for a pre-012 database: no grade_scope column, all rows are 'raw'. */
-async function getLegacyPriceHistory(key: string, days = 90): Promise<PriceHistoryRow[]> {
+async function getLegacyPriceHistory(key: string, days = COMP_WINDOW_DAYS): Promise<PriceHistoryRow[]> {
   try {
-    const limit = Math.max(1, Math.min(365, Math.floor(days) || 90));
+    const limit = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
     return await dbQuery<PriceHistoryRow>(
       `SELECT ${ROW_COLS} FROM (
          SELECT * FROM price_history WHERE print_key = $1 ORDER BY day DESC LIMIT $2
@@ -193,6 +195,14 @@ export type PriceSaleRow = {
   saleType?: string | null;
   /** Raw condition label (NM/LP/MP/HP/DMG) on ungraded rows, or null. */
   conditionRaw?: string | null;
+  /**
+   * Slice 18B (§34.3, migration 033): explicit officiated status —
+   * true only when the cert check passed. Null on pre-033 rows, which
+   * readers treat as unverified.
+   */
+  verified?: boolean | null;
+  /** Slice 18B (migration 033): marketplace-native id (eBay item id). Null on pre-033 rows. */
+  sourceItemId?: string | null;
 };
 
 const SALE_COLS = [
@@ -213,6 +223,8 @@ const SALE_COLS = [
   'cert_number AS "certNumber"',
   'sale_type AS "saleType"',
   'condition_raw AS "conditionRaw"',
+  'verified AS "verified"',
+  'source_item_id AS "sourceItemId"',
 ].join(", ");
 
 /** The 012 column list, for a pre-025 database: the new fields read as null instead of failing the chart. */
@@ -234,6 +246,8 @@ const SALE_COLS_LEGACY = [
   "NULL AS \"certNumber\"",
   "NULL AS \"saleType\"",
   "NULL AS \"conditionRaw\"",
+  "NULL AS \"verified\"",
+  "NULL AS \"sourceItemId\"",
 ].join(", ");
 
 /**
@@ -264,6 +278,11 @@ export function saleRowFromSold(
     source,
     url: item.url,
     title: item.title,
+    // Slice 18B (migration 033): an eBay sale carries no cert through
+    // SoldComps, so it lands unverified with its native item id as the
+    // dedupe key — never auto-verified, never inventing a cert.
+    verified: false,
+    sourceItemId: item.itemId,
   };
 }
 
@@ -273,7 +292,9 @@ export function saleRowFromSold(
  * the same fetch run twice never double-counts. Returns how many rows
  * were newly inserted. A missing price_sales table (migration 012 not
  * applied yet) stores nothing and returns 0 instead of failing the
- * caller; the fetch that produced the rows already succeeded.
+ * caller; the fetch that produced the rows already succeeded. Slice
+ * 18B: rows also carry verified + source_item_id (migration 033);
+ * on a pre-033 database the insert falls back to the 012 columns.
  */
 export async function storeSales(
   printKeyValue: string,
@@ -287,40 +308,87 @@ export async function storeSales(
     .map((item) => saleRowFromSold(item, printKeyValue, scope, cardId, marketplace, source))
     .filter((row): row is PriceSaleRow => row !== null);
   if (rows.length === 0) return 0;
-  const placeholders: string[] = [];
-  const params: unknown[] = [];
-  rows.forEach((row, index) => {
-    const base = index * 10;
-    placeholders.push(
-      `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10})`,
-    );
-    params.push(row.itemId, row.printKey, row.gradeScope, row.cardId, row.priceCents, row.soldAt, row.marketplace, row.source, row.url, row.title);
-  });
-  try {
+  const attempt = async (cols: readonly string[]): Promise<number> => {
+    const placeholders: string[] = [];
+    const params: unknown[] = [];
+    rows.forEach((row, index) => {
+      const base = index * cols.length;
+      placeholders.push(`(${cols.map((_, offset) => `$${base + offset + 1}`).join(", ")})`);
+      params.push(
+        ...cols.map((col) => {
+          switch (col) {
+            case "item_id":
+              return row.itemId;
+            case "print_key":
+              return row.printKey;
+            case "grade_scope":
+              return row.gradeScope;
+            case "card_id":
+              return row.cardId;
+            case "price_cents":
+              return row.priceCents;
+            case "sold_at":
+              return row.soldAt;
+            case "marketplace":
+              return row.marketplace;
+            case "source":
+              return row.source;
+            case "url":
+              return row.url;
+            case "title":
+              return row.title;
+            case "verified":
+              return row.verified ?? false;
+            case "source_item_id":
+              return row.sourceItemId ?? row.itemId;
+            default:
+              return null;
+          }
+        }),
+      );
+    });
+    // Bare ON CONFLICT DO NOTHING: either the item_id primary key or
+    // the (source, source_item_id) unique index dedupes silently, so
+    // the same sale from two collectors still lands as one row.
     const inserted = await dbQuery<{ item_id: string }>(
-      `INSERT INTO price_sales (item_id, print_key, grade_scope, card_id, price_cents, sold_at, marketplace, source, url, title)
-       VALUES ${placeholders.join(", ")} ON CONFLICT (item_id) DO NOTHING RETURNING item_id`,
+      `INSERT INTO price_sales (${cols.join(", ")})
+       VALUES ${placeholders.join(", ")} ON CONFLICT DO NOTHING RETURNING item_id`,
       params,
     );
     return inserted.length;
+  };
+  try {
+    return await attempt(["item_id", "print_key", "grade_scope", "card_id", "price_cents", "sold_at", "marketplace", "source", "url", "title", "verified", "source_item_id"]);
   } catch (error) {
     if (error instanceof DatabaseUnavailableError) return 0;
-    if (isDbNotSetupError(error)) return 0;
+    if (isDbNotSetupError(error)) {
+      const code = (error as { code?: unknown }).code;
+      if (code === "42703") {
+        try {
+          return await attempt(["item_id", "print_key", "grade_scope", "card_id", "price_cents", "sold_at", "marketplace", "source", "url", "title"]);
+        } catch (fallbackError) {
+          if (fallbackError instanceof DatabaseUnavailableError) return 0;
+          if (isDbNotSetupError(fallbackError)) return 0;
+          throw fallbackError;
+        }
+      }
+      return 0;
+    }
     throw error;
   }
 }
 
 /**
  * Stored individual sales for one print + grade scope, oldest first,
- * within the last `days` days (default 90). Dateless rows are included —
+ * within the last `days` days (default 3 years, §34.5). Dateless rows are included —
  * the chart skips them as dots, but callers that count sales may want
  * them. A missing table (migration 012 not applied yet) answers [].
  * On a pre-025 database the new columns read as null (legacy select)
  * instead of failing the chart until Dan pastes migration 025.
  */
-export async function getPriceSales(key: string, scope: string = "raw", days = 90): Promise<PriceSaleRow[]> {
+export async function getPriceSales(key: string, scope: string = "raw", days = COMP_WINDOW_DAYS): Promise<PriceSaleRow[]> {
   try {
-    const window = Math.max(1, Math.min(365, Math.floor(days) || 90));
+    const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
     return await dbQuery<PriceSaleRow>(
       `SELECT ${SALE_COLS} FROM price_sales
         WHERE print_key = $1 AND grade_scope = $2
@@ -336,7 +404,7 @@ export async function getPriceSales(key: string, scope: string = "raw", days = 9
       const code = (error as { code?: unknown }).code;
       if (code === "42703") {
         try {
-          const window = Math.max(1, Math.min(365, Math.floor(days) || 90));
+          const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
           return await dbQuery<PriceSaleRow>(
             `SELECT ${SALE_COLS_LEGACY} FROM price_sales
               WHERE print_key = $1 AND grade_scope = $2
@@ -485,33 +553,55 @@ const MAX_REFRESH_PRINTS = 200;
  * up to 30 credits (20 + 10 sales at limit=10). A daily run can therefore
  * afford about two searches a day (~60 credits/day, ~1,800/month) — not
  * two hundred. This cap is the budget: each run refreshes at most this
- * many (print, grade) series, stalest first, so charts stay daily-fresh
+ * many (print, grade) series, heat-ordered, so charts stay daily-fresh
  * while the favorite set is small and degrade gracefully (each series
  * refreshed roughly every N/2 days for N series) instead of blowing the
  * month's credits. A series whose search persistently finds no median
  * keeps no row and is retried daily, so it can occupy a slot; it still
  * cannot exceed this budget, and it self-heals when matching sales
  * appear. A print favorited raw and graded counts as two series here.
+ *
+ * Slice 18B budget split (spec §34.1): the two daily searches are
+ * shared — ONE belongs to this 09:00 chart refresh, the other to the
+ * sales-poll's daily 12:00 UTC SoldComps slot. Both work the same
+ * heat-ordered queue and skip series already refreshed today, so the
+ * hottest unrefreshed series gets the morning slot and the
+ * next-hottest the noon one.
  */
-export const MAX_REFRESH_PER_RUN = 2;
+export const MAX_REFRESH_PER_RUN = SOLD_COMPS_REFRESH_PRICES_SHARE;
 
 /**
  * Pure: which series this run should refresh. Series already refreshed
- * today are never picked; the rest are ordered stalest-first (never
- * refreshed first, then oldest day) and capped, so a new favorite gets
- * data on the next run and the monthly credit budget holds at any size.
- * The staleness map is keyed by series (`<printKey>::<gradeScope>`) so
- * raw and graded series of one print rotate independently. Ties keep
- * first-seen order (Array sort is stable).
+ * today are never picked; the rest are ordered by the heat queue
+ * (hottest first — grade, then value, with the seed set ahead of the
+ * rest — with staleness as the tiebreak) and capped, so a new
+ * favorite gets data on the next run and the monthly credit budget
+ * holds at any size. The staleness map is keyed by series
+ * (`<printKey>::<gradeScope>`) so raw and graded series of one print
+ * rotate independently. Ties keep first-seen order (Array sort is
+ * stable). Without heat signals the order falls back to stalest-first,
+ * the pre-18B behavior.
  */
 export function selectPrintsToRefresh(
   prints: FavoritePrint[],
   latestDayByKey: Map<string, string | null>,
   today: string,
   maxPerRun: number,
+  signals?: Map<string, HeatSignal>,
 ): FavoritePrint[] {
   const seriesKey = (print: FavoritePrint): string => `${print.key}::${print.gradeScope}`;
   const stale = prints.filter((print) => latestDayByKey.get(seriesKey(print)) !== today);
+  if (signals) {
+    const withSignals = stale.map((print) => ({
+      ...print,
+      signal: signals.get(seriesKey(print)) ?? {
+        latestMedianCents: null,
+        latestDay: latestDayByKey.get(seriesKey(print)) ?? null,
+        setId: null,
+      },
+    }));
+    return orderSeriesByHeat(withSignals).slice(0, Math.max(0, Math.floor(maxPerRun) || 0));
+  }
   stale.sort((a, b) => {
     const dayA = latestDayByKey.get(seriesKey(a)) ?? "";
     const dayB = latestDayByKey.get(seriesKey(b)) ?? "";
@@ -537,11 +627,18 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
   // are separate series with separate staleness.
   const seriesKey = (favorite: FavoritePrint): string => `${favorite.key}::${favorite.gradeScope}`;
   const latestDayByKey = new Map<string, string | null>();
+  const signals = new Map<string, HeatSignal>();
   for (const favorite of prints) {
     const latest = await getLatestSold(favorite.key, favorite.gradeScope);
     latestDayByKey.set(seriesKey(favorite), latest ? latest.day : null);
+    const card = catalog.cards.find((entry) => entry.id === favorite.cardId);
+    signals.set(seriesKey(favorite), {
+      latestMedianCents: latest ? latest.medianCents : null,
+      latestDay: latest ? latest.day : null,
+      setId: card ? card.set : null,
+    });
   }
-  const due = selectPrintsToRefresh(prints, latestDayByKey, today, MAX_REFRESH_PER_RUN);
+  const due = selectPrintsToRefresh(prints, latestDayByKey, today, MAX_REFRESH_PER_RUN, signals);
   const dueKeys = new Set(due.map(seriesKey));
   let refreshed = 0;
   let skipped = 0;

@@ -45,6 +45,16 @@ export type CompSummary = {
   recentCount: number;
   /** Fewer than 3 recent sales. */
   thinMarket: boolean;
+  /**
+   * Slice 18B (§34.4): true when the surviving sales disagree by
+   * multiples — the estimate is HIDDEN (medianCents and
+   * weightedMedianCents are null) rather than publishing a median
+   * nobody would act on. A missing estimate with a thin-market flag
+   * is honest; a median of two sales $1,900 apart is not a price.
+   */
+  estimateHidden: boolean;
+  /** Highest / lowest usable sale, or null when fewer than 2 sales. */
+  disagreementRatio: number | null;
   confidence: "high" | "medium" | "low";
   /** Usable sales per source (ebay, goldin, fanatics, heritage, charsi_internal). */
   sources: CompSourceCounts;
@@ -142,13 +152,46 @@ function weightedMedian(pairs: { price: number; weight: number }[]): number | nu
 
 const DAY_MS = 86_400_000;
 
+/** Slice 18B (§34.4): the comp window runs three years back, matching the chart window (§34.5). */
+export const COMP_WINDOW_DAYS = 1095;
+
+/**
+ * Slice 18B (§34.4): surviving sales disagree by multiples when the
+ * highest is at least this many times the lowest. At that spread the
+ * sales are not one market — a median of them is not a price.
+ */
+export const WILD_DISAGREEMENT_RATIO = 3;
+
+/** Pure: do these prices disagree by multiples? Needs at least 2 prices; a lone sale cannot disagree with itself. */
+export function wildDisagreement(prices: number[]): boolean {
+  const clean = [...prices].filter((price) => Number.isFinite(price) && price > 0).sort((a, b) => a - b);
+  if (clean.length < 2) return false;
+  const low = clean[0] ?? 0;
+  const high = clean[clean.length - 1] ?? 0;
+  if (low <= 0) return false;
+  return high / low >= WILD_DISAGREEMENT_RATIO;
+}
+
+/** Pure: highest / lowest, or null when fewer than 2 prices. */
+export function disagreementRatio(prices: number[]): number | null {
+  const clean = [...prices].filter((price) => Number.isFinite(price) && price > 0).sort((a, b) => a - b);
+  if (clean.length < 2) return null;
+  const low = clean[0] ?? 0;
+  if (low <= 0) return null;
+  return Math.round(((clean[clean.length - 1] ?? 0) / low) * 10) / 10;
+}
+
 /**
  * Pure: the comp summary for one exact grade scope — never blended
  * across scopes. `inputs` may carry several scopes (a chart loads
  * them all); only `gradeScope` is counted. Sales older than `days`
- * (default 365) are ignored entirely; the recent window is 90 days.
+ * (default 3 years) are ignored entirely; the recent window is 90 days.
+ * When the surviving sales disagree by multiples, the estimate is
+ * hidden (both medians null, estimateHidden true) — the sale count,
+ * low/high, and thin-market flag still report, so the absence is
+ * explainable, not silent.
  */
-export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = new Date(), days = 365): CompSummary {
+export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = new Date(), days = COMP_WINDOW_DAYS): CompSummary {
   const windowStart = asOf.getTime() - days * DAY_MS;
   const recentStart = asOf.getTime() - 90 * DAY_MS;
   const freshStart = asOf.getTime() - 30 * DAY_MS;
@@ -186,15 +229,20 @@ export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = 
   const recentCount = recent.length;
   const confidence: CompSummary["confidence"] = recentCount >= 5 ? "high" : recentCount >= 3 ? "medium" : "low";
   const sortedPrices = [...prices].sort((a, b) => a - b);
+  const estimateHidden = wildDisagreement(prices);
   return {
     gradeScope,
-    medianCents: medianCentsOf(prices),
-    weightedMedianCents: weightedMedian(usable.map((input) => ({ price: input.priceCents, weight: recencyWeight(input.soldAt, asOf) * bidWeight(input) }))),
+    medianCents: estimateHidden ? null : medianCentsOf(prices),
+    weightedMedianCents: estimateHidden
+      ? null
+      : weightedMedian(usable.map((input) => ({ price: input.priceCents, weight: recencyWeight(input.soldAt, asOf) * bidWeight(input) }))),
     lowCents: sortedPrices[0] ?? null,
     highCents: sortedPrices[sortedPrices.length - 1] ?? null,
     saleCount: usable.length,
     recentCount,
     thinMarket: recentCount < 3,
+    estimateHidden,
+    disagreementRatio: disagreementRatio(prices),
     confidence,
     sources,
     trendPct,

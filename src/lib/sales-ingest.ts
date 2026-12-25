@@ -1,11 +1,18 @@
-import { compInputFromCanonical, compInputFromRow, compSummary, isUsableCompSale, type CompSummary } from "./comp-engine";
+import { certCheckSales, type CertCheckDeps } from "./cert-check";
+import {
+  EBAY_COLLECTOR_LIMIT,
+  EBAY_COLLECTOR_PER_RUN,
+  orderSeriesByHeat,
+  type HeatSignal,
+} from "./collector-rules";
+import { compInputFromCanonical, compInputFromRow, compSummary, COMP_WINDOW_DAYS, isUsableCompSale, type CompSummary } from "./comp-engine";
 import { dbQuery, DatabaseUnavailableError, isDbNotSetupError } from "./db";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
-import { getCatalog, toPublic } from "./catalog";
+import { getCatalog, toPublic, type IndexedCatalog } from "./catalog";
 import { favoritePrintKeys, getLatestSold, getPriceSales, gradeScope, type FavoritePrint } from "./price-history";
 import { printKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
-import type { SoldGrade } from "./soldcomps";
+import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
 import type { PublicCard } from "./types";
 
 /**
@@ -29,15 +36,77 @@ import type { PublicCard } from "./types";
  * - A missing price_sales table, or a pre-025 database without the
  *   new columns, stores what it can (legacy 012 columns) and returns
  *   0 instead of failing the caller.
+ * - Slice 18B (§34.2–§34.3): rows carry `verified` (officiated) and
+ *   `source_item_id` (migration 033). The insert is bare ON CONFLICT
+ *   DO NOTHING, so either the item_id primary key or the
+ *   (source, source_item_id) unique index dedupes silently — the same
+ *   sale arriving from two different APIs/collectors lands as ONE row.
+ *   Verified is earned only by the cert check (cert-check.ts); the
+ *   funnel defaults it to false and never auto-verifies.
  *
  * §25 seam: recordCharsiInternalSale is the single funnel for the
  * `sale.recorded.charsi_internal` event; storeCanonicalSales is the
  * single funnel for house-sale rows landing in price_sales. Slice 22
  * wires notification emission into these two functions — no other
  * place creates these rows.
+ *
+ * Slice 18B core contract (§34.1–§34.2): any sale encountered, by any
+ * path, gets remembered for that exact card, variant, grade, and
+ * condition. The eBay collector (ingestEbaySalesForCard), the house
+ * collector (ingestHouseSalesForCard), /lastsold's SoldComps rows
+ * (canonicalSaleFromSold is the shared converter), and Charsi's own
+ * confirmed sales all funnel through storeCanonicalSales; nothing
+ * encountered gets dropped except junk / unusable rows (no price, no
+ * id, flagged) and cert-mismatch rows, which are thrown out by rule.
  */
 
 export type StoredSaleCounts = { stored: number; dropped: number; perSource: Record<string, number> };
+
+/** Pure: the marketplace-native id for a canonical sale — the item id with the `<source>:` prefix stripped (house ids are source-prefixed; eBay ids are already bare). This is the source_item_id migration 033 dedupes on. */
+export function sourceItemIdForCanonical(sale: CanonicalSale): string {
+  const prefix = `${sale.source}:`;
+  return sale.itemId.startsWith(prefix) ? sale.itemId.slice(prefix.length) : sale.itemId;
+}
+
+/**
+ * Pure: one SoldComps sale onto the canonical record — the shared
+ * converter for every eBay sale the funnel meets, whether it arrives
+ * from the scheduled collector, a /lastsold lookup, or (later) manual
+ * ingest. An eBay sale carries no cert through SoldComps, so a graded
+ * row is certMissing (never invents one) and unverified. Junk-flagged,
+ * priceless, or id-less sales return null: they are dropped, never
+ * stored. The all-in price IS the SoldComps price (eBay charges no
+ * buyer's premium); an accepted best offer lands at the accepted
+ * price, never the list price.
+ */
+export function canonicalSaleFromSold(item: SoldSale, grade: SoldGrade): CanonicalSale | null {
+  if (!item.itemId || item.priceCents == null || item.flags.length > 0) return null;
+  const isGraded = grade != null;
+  return {
+    itemId: item.itemId,
+    source: "soldcomps",
+    saleType: item.bestOfferAccepted ? "best_offer_accepted" : null,
+    hammerPriceCents: item.priceCents,
+    buyerPremiumCents: null,
+    allInPriceCents: item.priceCents,
+    isGraded,
+    grader: isGraded ? grade.company.trim().toUpperCase() : null,
+    grade: isGraded ? grade.grade : null,
+    conditionRaw: null,
+    certNumber: null,
+    certMissing: isGraded,
+    bidCount: null,
+    soldAt: item.soldAt,
+    sourceUrl: item.url,
+    listingTitleRaw: item.title,
+    flags: [...item.flags],
+    tier: null,
+    venue: null,
+    paymentStatus: null,
+    paymentConfirmed: null,
+    isEstimate: false,
+  };
+}
 
 /** Pure: the price_sales row for one canonical sale, or null when the sale cannot be stored (no all-in price, no identity, or unusable). */
 export function priceSaleRowForCanonical(
@@ -62,6 +131,10 @@ export function priceSaleRowForCanonical(
   certNumber: string | null;
   saleType: string | null;
   conditionRaw: string | null;
+  /** Slice 18B (§34.3): true only when the cert check passed. */
+  verified: boolean;
+  /** Slice 18B (§34.2): marketplace-native id for the (source, source_item_id) dedupe. */
+  sourceItemId: string;
 } | null {
   if (sale.allInPriceCents == null || sale.allInPriceCents <= 0) return null;
   if (!sale.itemId) return null;
@@ -74,7 +147,7 @@ export function priceSaleRowForCanonical(
     cardId,
     priceCents: sale.allInPriceCents,
     soldAt: sale.soldAt,
-    marketplace: sale.source === "charsi_internal" ? "charsi" : sale.source,
+    marketplace: sale.source === "charsi_internal" ? "charsi" : sale.source === "soldcomps" ? "ebay" : sale.source,
     source: sale.source,
     url: sale.sourceUrl,
     title: sale.listingTitleRaw,
@@ -84,10 +157,33 @@ export function priceSaleRowForCanonical(
     certNumber: sale.certNumber,
     saleType: sale.saleType,
     conditionRaw: sale.conditionRaw,
+    verified: sale.verified ?? false,
+    sourceItemId: sourceItemIdForCanonical(sale),
   };
 }
 
 type InsertableSaleRow = NonNullable<ReturnType<typeof priceSaleRowForCanonical>>;
+
+const EXTENDED_COLS_033 = [
+  "item_id",
+  "print_key",
+  "grade_scope",
+  "card_id",
+  "price_cents",
+  "sold_at",
+  "marketplace",
+  "source",
+  "url",
+  "title",
+  "buyer_premium_cents",
+  "hammer_price_cents",
+  "bid_count",
+  "cert_number",
+  "sale_type",
+  "condition_raw",
+  "verified",
+  "source_item_id",
+] as const;
 
 const EXTENDED_COLS = [
   "item_id",
@@ -149,6 +245,10 @@ function insertRows(rows: InsertableSaleRow[], cols: readonly string[]): { place
           return row.saleType;
         case "condition_raw":
           return row.conditionRaw;
+        case "verified":
+          return row.verified;
+        case "source_item_id":
+          return row.sourceItemId;
         default:
           return null;
       }
@@ -162,9 +262,11 @@ function insertRows(rows: InsertableSaleRow[], cols: readonly string[]): { place
 /**
  * Store normalized house sales for one print + grade scope. Returns
  * how many rows were newly inserted and how many were dropped as
- * unusable; per-source counts cover the stored rows only. A missing
- * table or pre-025 columns fall back to the legacy 012-column insert
- * (house detail is dropped, the all-in price still lands).
+ * unusable; per-source counts cover the stored rows only. The insert
+ * is bare ON CONFLICT DO NOTHING, so either the item_id primary key
+ * or the (source, source_item_id) unique index dedupes silently. A
+ * missing table or pre-033 columns fall back down the chain (033 →
+ * 025 → legacy 012) and return 0 instead of failing the caller.
  */
 export async function storeCanonicalSales(
   printKeyValue: string,
@@ -183,32 +285,26 @@ export async function storeCanonicalSales(
   const attempt = async (cols: readonly string[]): Promise<number> => {
     const { placeholders, params } = insertRows(rows, cols);
     const inserted = await query<{ item_id: string }>(
-      `INSERT INTO price_sales (${cols.join(", ")}) VALUES ${placeholders} ON CONFLICT (item_id) DO NOTHING RETURNING item_id`,
+      `INSERT INTO price_sales (${cols.join(", ")}) VALUES ${placeholders} ON CONFLICT DO NOTHING RETURNING item_id`,
       params,
     );
     return inserted.length;
   };
-  try {
-    const stored = await attempt(EXTENDED_COLS);
-    // perSource counts the rows that were eligible to store, per
-    // source; `stored` is the newly inserted total (a re-run that
-    // hits ON CONFLICT reports stored 0 with the same perSource).
-    for (const row of rows) perSource[row.source] = (perSource[row.source] ?? 0) + 1;
-    return { stored, dropped, perSource };
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) return { stored: 0, dropped, perSource };
-    if (isDbNotSetupError(error)) {
-      try {
-        const stored = await attempt(LEGACY_COLS);
-        return { stored, dropped, perSource };
-      } catch (fallbackError) {
-        if (fallbackError instanceof DatabaseUnavailableError) return { stored: 0, dropped, perSource };
-        if (isDbNotSetupError(fallbackError)) return { stored: 0, dropped, perSource };
-        throw fallbackError;
-      }
+  // perSource counts the rows that were eligible to store, per
+  // source; `stored` is the newly inserted total (a re-run that
+  // hits ON CONFLICT reports stored 0 with the same perSource).
+  for (const row of rows) perSource[row.source] = (perSource[row.source] ?? 0) + 1;
+  for (const cols of [EXTENDED_COLS_033, EXTENDED_COLS, LEGACY_COLS] as const) {
+    try {
+      const stored = await attempt(cols);
+      return { stored, dropped, perSource };
+    } catch (error) {
+      if (error instanceof DatabaseUnavailableError) return { stored: 0, dropped, perSource };
+      if (isDbNotSetupError(error)) continue;
+      throw error;
     }
-    throw error;
   }
+  return { stored: 0, dropped, perSource };
 }
 
 export type CharsiInternalSaleInput = {
@@ -309,12 +405,16 @@ export type HouseIngestCounts = { goldin: number; fanatics: number; heritage: nu
  * Fetch all three houses for one card + grade scope and store the
  * usable rows. Each house failing degrades to zero for that house,
  * never for the whole ingest. Returns per-house stored counts.
+ * Slice 18B (§34.3): every fetched sale runs the cert check once,
+ * over the combined batch, before anything is stored — a grade
+ * mismatch is thrown out, a pass earns verified status, the rest
+ * store unverified.
  */
 export async function ingestHouseSalesForCard(
   card: PublicCard,
   printSlug: string | null,
   grade: SoldGrade,
-  deps: HouseSalesDeps & { store?: typeof storeCanonicalSales } = {},
+  deps: HouseSalesDeps & { store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
 ): Promise<HouseIngestCounts> {
   const scope = gradeScope(grade);
   const key = printKey(card.id, printSlug ?? "normal");
@@ -325,33 +425,107 @@ export async function ingestHouseSalesForCard(
     fetchFanaticsSales(card, printSlug, grade, 10, deps).catch(() => ({ configured: false, sales: [] as CanonicalSale[] })),
     fetchHeritageSales(card, printSlug, grade, 10, deps).catch(() => ({ configured: false, sales: [] as CanonicalSale[] })),
   ]);
-  for (const [house, result] of [
-    ["goldin", goldin],
-    ["fanatics", fanatics],
-    ["heritage", heritage],
-  ] as const) {
-    if (result.sales.length === 0) continue;
-    const stored = await store(key, scope, card.id, result.sales).catch(() => ({ stored: 0, dropped: result.sales.length, perSource: {} }));
+  const allSales = [...goldin.sales, ...fanatics.sales, ...heritage.sales];
+  if (allSales.length === 0) return counts;
+  const checked = await certCheckSales(allSales, deps.certDeps).catch(() => ({
+    kept: allSales,
+    dropped: 0,
+    verified: 0,
+    uncerted: 0,
+    unverified: 0,
+  }));
+  counts.dropped += checked.dropped;
+  const keptBySource = new Map<string, CanonicalSale[]>();
+  for (const sale of checked.kept) {
+    const list = keptBySource.get(sale.source) ?? [];
+    list.push(sale);
+    keptBySource.set(sale.source, list);
+  }
+  for (const house of ["goldin", "fanatics", "heritage"] as const) {
+    const sales = keptBySource.get(house) ?? [];
+    if (sales.length === 0) continue;
+    const stored = await store(key, scope, card.id, sales).catch(() => ({ stored: 0, dropped: sales.length, perSource: {} }));
     counts[house] = stored.stored;
     counts.dropped += stored.dropped;
   }
   return counts;
 }
 
+/** One eBay fetch for one card + grade, normalized and stored. */
+export type EbayIngestCounts = { stored: number; dropped: number; walled: boolean; configured: boolean };
+
+/**
+ * The eBay SoldComps collector (slice 18B, spec §34.1): one SoldComps
+ * search for one card + grade scope, stored through the normalizer /
+ * dedupe path into price_sales — batch + cache, favorites-first. A
+ * search costs at most 30 credits (20 + limit=10 sales); the daily
+ * budget is two searches shared with the 09:00 chart refresh, so this
+ * leg runs at most one series per run. A walled call (429/403) answers
+ * walled:true and stores nothing — the run backs off and resumes next
+ * time, never hammering eBay. eBay sales carry no cert through
+ * SoldComps, so they land uncerted and unverified by nature.
+ */
+export async function ingestEbaySalesForCard(
+  card: PublicCard,
+  printSlug: string | null,
+  grade: SoldGrade,
+  deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
+): Promise<EbayIngestCounts> {
+  const fetchSold = deps.fetchSold ?? fetchSoldComps;
+  const result = await fetchSold(buildSoldQuery(card, printSlug, grade), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
+  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  const sales = result.items
+    .map((item) => canonicalSaleFromSold(item, grade))
+    .filter((sale): sale is CanonicalSale => sale !== null);
+  const checked = await certCheckSales(sales, deps.certDeps).catch(() => ({
+    kept: sales,
+    dropped: 0,
+    verified: 0,
+    uncerted: 0,
+    unverified: 0,
+  }));
+  const scope = gradeScope(grade);
+  const key = printKey(card.id, printSlug ?? "normal");
+  const store = deps.store ?? storeCanonicalSales;
+  const stored = await store(key, scope, card.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true };
+}
+
 /** Outer safety bound on how many favorited prints one run enumerates. */
 const MAX_INGEST_PRINTS = 200;
 
 /**
+ * Heat signals for a set of favorited series: latest stored median +
+ * day from price_history, set id from the catalog. A missing
+ * row is not an error — the series is simply unvalued and unrefreshed.
+ */
+async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCatalog): Promise<Map<string, HeatSignal>> {
+  const signals = new Map<string, HeatSignal>();
+  for (const print of prints) {
+    const latest = await getLatestSold(print.key, print.gradeScope).catch(() => null);
+    const card = catalog.cards.find((entry) => entry.id === print.cardId);
+    signals.set(`${print.key}::${print.gradeScope}`, {
+      latestMedianCents: latest ? latest.medianCents : null,
+      latestDay: latest ? latest.day : null,
+      setId: card ? card.set : null,
+    });
+  }
+  return signals;
+}
+
+/**
  * The daily house-sales import: at most ONE favorited (print, grade)
- * series per run, stalest first — the CompsAPI Free plan is 100
- * requests/month shared with /popcount (2 requests per uncached pop),
- * so one series a day (2 CompsAPI calls + 1 ReefAPI 130point call at
- * 5 credits from the 1,000-credit free pool) is the budget. A series
+ * series per run, heat-ordered (hottest first — vintage PSA 8s and 9s
+ * and the most expensive cards at the top, replacing the old
+ * stalest-first rotation, Dan Dec 24 ~11:19pm). The CompsAPI Free plan
+ * is 100 requests/month shared with /popcount (2 requests per uncached
+ * pop), so one series a day (2 CompsAPI calls + 1 ReefAPI 130point call
+ * at 5 credits from the 1,000-credit free pool) is the budget. A series
  * whose houses find nothing is still refreshed tomorrow — it can
  * occupy a slot, but it cannot exceed this budget, and it self-heals
  * when house sales appear.
  */
-export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { store?: typeof storeCanonicalSales } = {}): Promise<{ refreshed: number; skipped: number; counts: HouseIngestCounts }> {
+export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {}): Promise<{ refreshed: number; skipped: number; counts: HouseIngestCounts }> {
   const lists = await listAllInBucket("wishlists");
   const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
   const catalog = getCatalog();
@@ -360,18 +534,8 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
   // the price chart already tracks.
   const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
   if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
-  // Stalest first: the series whose price_history row is oldest (or
-  // missing) goes first, mirroring refreshFavoritedPrints.
-  const latestByKey = new Map<string, string | null>();
-  for (const print of prints) {
-    const latest = await getLatestSold(print.key, print.gradeScope).catch(() => null);
-    latestByKey.set(`${print.key}::${print.gradeScope}`, latest ? latest.day : null);
-  }
-  const sorted = [...prints].sort((a, b) => {
-    const dayA = latestByKey.get(`${a.key}::${a.gradeScope}`) ?? "";
-    const dayB = latestByKey.get(`${b.key}::${b.gradeScope}`) ?? "";
-    return dayA < dayB ? -1 : dayA > dayB ? 1 : 0;
-  });
+  const signals = await heatSignalsForPrints(prints, catalog);
+  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })));
   const target = sorted[0];
   if (!target) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
@@ -380,8 +544,44 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
   return { refreshed: 1, skipped: prints.length - 1, counts };
 }
 
-/** The comp summary for one print + grade scope, from stored rows only — the same rows the chart draws. */
-export async function compSummaryForPrint(printKeyValue: string, scope: string, days = 365, asOf = new Date()): Promise<CompSummary | null> {
+export type EbayRefreshSummary = { refreshed: number; skipped: number; counts: EbayIngestCounts };
+
+/**
+ * The eBay-sales import, driven by the 15-minute sales-poll (slice
+ * 18B, spec §34.1): the scheduled SoldComps collector writing eBay
+ * solds into price_sales through the normalizer/dedupe path. At most
+ * SOLD_COMPS_SALES_POLL_SHARE series per run (one — the other daily
+ * search belongs to the 09:00 chart refresh), heat-ordered, skipping
+ * series the chart refresh already covered today. A walled run stores
+ * nothing and reports walled:true; the next run resumes, never
+ * hammering eBay.
+ */
+export async function refreshEbaySalesForFavorites(
+  deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
+): Promise<EbayRefreshSummary> {
+  const lists = await listAllInBucket("wishlists");
+  const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
+  const catalog = getCatalog();
+  const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
+  const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: false };
+  if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: empty };
+  const signals = await heatSignalsForPrints(prints, catalog);
+  const today = new Date().toISOString().slice(0, 10);
+  const due = orderSeriesByHeat(
+    prints
+      .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
+      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
+  ).slice(0, EBAY_COLLECTOR_PER_RUN);
+  const target = due[0];
+  if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
+  const card = catalog.cards.find((entry) => entry.id === target.cardId);
+  if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
+  const counts = await ingestEbaySalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
+  return { refreshed: 1, skipped: prints.length - 1, counts };
+}
+
+/** The comp summary for one print + grade scope, from stored rows only — the same rows the chart draws. The window runs three years back (§34.5). */
+export async function compSummaryForPrint(printKeyValue: string, scope: string, days = COMP_WINDOW_DAYS, asOf = new Date()): Promise<CompSummary | null> {
   const rows = await getPriceSales(printKeyValue, scope, days).catch(() => []);
   const inputs = rows.map((row) => compInputFromRow(row)).filter((input): input is NonNullable<typeof input> => input !== null);
   const summary = compSummary(inputs, scope, asOf, days);

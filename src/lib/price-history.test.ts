@@ -94,7 +94,7 @@ test("two graded favorites of one print at different grades are two series", () 
   );
 });
 
-test("refresh selection skips prints refreshed today and caps at two, stalest first", () => {
+test("refresh selection skips prints refreshed today and caps at one (the other daily search belongs to the sales-poll slot), heat-ordered", () => {
   const prints = favoritePrintKeys([
     entry({ cardId: "a", printing: "holo" }),
     entry({ cardId: "b", printing: "holo" }),
@@ -109,7 +109,27 @@ test("refresh selection skips prints refreshed today and caps at two, stalest fi
   ]);
   assert.deepEqual(
     selectPrintsToRefresh(prints, latest, "2026-12-03", MAX_REFRESH_PER_RUN).map((print) => print.key),
-    ["b::holo", "d::holo"],
+    ["b::holo"],
+  );
+});
+
+test("refresh selection with heat signals puts the hottest series first, not the stalest", () => {
+  const prints = favoritePrintKeys([
+    entry({ cardId: "cheap-raw", printing: "holo" }),
+    entry({ cardId: "vintage-psa9", printing: "holo", kind: "graded", company: "PSA", grade: "9" }),
+  ]);
+  const latest = new Map<string, string | null>([
+    ["cheap-raw::holo::raw", "2026-11-28"],
+    ["vintage-psa9::holo::PSA-9", "2026-12-02"],
+  ]);
+  const signals = new Map([
+    ["cheap-raw::holo::raw", { latestMedianCents: 5_000, latestDay: "2026-11-28", setId: "sv3pt5" }],
+    ["vintage-psa9::holo::PSA-9", { latestMedianCents: 250_000, latestDay: "2026-12-02", setId: "ex8" }],
+  ]);
+  // The PSA 9 is fresher but far hotter (grade + value) — heat wins over staleness.
+  assert.deepEqual(
+    selectPrintsToRefresh(prints, latest, "2026-12-03", 2, signals).map((print) => print.key),
+    ["vintage-psa9::holo", "cheap-raw::holo"],
   );
 });
 
