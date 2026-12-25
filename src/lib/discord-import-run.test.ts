@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { getCatalog } from "./catalog";
+import { enrichDiscordPlan, planDiscordImport } from "./discord-import";
+import { importDiscordPost, type DiscordImportRunDeps } from "./discord-import-run";
+import type { DiscordMessage } from "./discord-scrape";
+
+const catalog = getCatalog();
+const GUILD = "1169678288780804176";
+const CHANNEL = "1584680973507891260";
+
+function message(text: string, pictures: string[] = [], bot = false): DiscordMessage {
+  return {
+    id: "130000000000000001",
+    content: text,
+    author: { id: "987654321098765432", username: "seller", global_name: "Seller", bot },
+    timestamp: "2026-12-25T04:00:00.000Z",
+    attachments: pictures.map((url) => ({ id: "a1", url, content_type: "image/jpeg", width: 800, height: 600 })),
+    embeds: [],
+  };
+}
+
+function harness(overrides: Partial<DiscordImportRunDeps> = {}) {
+  const created: Parameters<NonNullable<DiscordImportRunDeps["createListingFn"]>>[0][] = [];
+  const recorded: Parameters<NonNullable<DiscordImportRunDeps["recordImportFn"]>>[0][] = [];
+  let counter = 0;
+  const deps: DiscordImportRunDeps = {
+    planFn: planDiscordImport,
+    enrichFn: enrichDiscordPlan,
+    isImportedFn: async () => false,
+    recordImportFn: async (input) => {
+      recorded.push(input);
+      return true;
+    },
+    listCollectionFn: async () => [],
+    createListingFn: async (input) => {
+      created.push(input);
+      counter += 1;
+      return { id: `listing-${counter}` } as Awaited<ReturnType<DiscordImportRunDeps["createListingFn"]>>;
+    },
+    buildCompsSnapshotFn: async () => null,
+    ...overrides,
+  };
+  return { deps, created, recorded };
+}
+
+describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", () => {
+  test("single card + price drafts at that price, draft-first, source discord", async () => {
+    const { deps, created, recorded } = harness();
+    const result = await importDiscordPost({ catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" }, deps);
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(created.length, 1);
+    assert.equal(created[0]?.cardId, "pop5-16");
+    assert.equal(created[0]?.priceCents, 5000);
+    assert.equal(created[0]?.status, "draft");
+    assert.equal(created[0]?.source, "discord");
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0]?.status, "draft");
+    assert.equal(result.draftedListings.length, 1);
+    assert.equal(result.draftedListings[0]?.cardId, "pop5-16");
+  });
+
+  test("no price, any wording drafts Best Offer — never a skip", async () => {
+    const { deps, created } = harness();
+    const result = await importDiscordPost({ catalog, message: message("Espeon Gold Star"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" }, deps);
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(result.skippedNoPrice, 0);
+    assert.equal(created[0]?.priceCents, null);
+  });
+
+  test("multi-card multi-price drafts one listing per card", async () => {
+    const { deps, created } = harness();
+    const result = await importDiscordPost(
+      { catalog, message: message("Karen's Umbreon $120\nEspeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.equal(result.drafted, 2);
+    assert.deepEqual(
+      created.map((entry) => [entry.cardId, entry.priceCents]),
+      [
+        ["ja-VS1-091", 12000],
+        ["pop5-16", 5000],
+      ],
+    );
+  });
+
+  test("many cards + one price drafts ONE lot, not sliced", async () => {
+    const { deps, created } = harness();
+    const result = await importDiscordPost(
+      { catalog, message: message("Karen's Umbreon, Espeon Gold Star, $170 for both"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.drafted, 1);
+    assert.equal(created.length, 1);
+    assert.equal(created[0]?.priceCents, 17000);
+    assert.equal(created[0]?.lotItems?.length, 2);
+    assert.deepEqual((created[0]?.lotItems ?? []).map((item) => item.cardId), ["ja-VS1-091", "pop5-16"]);
+  });
+
+  test("unreadable name drafts unmatched with a null card — no wishlist entry", async () => {
+    const { deps, created } = harness();
+    const result = await importDiscordPost(
+      { catalog, message: message("selling my zqxjkl card $50", ["https://cdn.discordapp.com/attachments/1/photo.jpg"]), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.equal(result.drafted, 1);
+    assert.equal(created[0]?.cardId, null);
+    assert.equal(created[0]?.priceCents, 5000);
+    assert.equal(result.draftedListings.length, 0);
+  });
+
+  test("plain chatter is skipped, never drafted", async () => {
+    const { deps, created, recorded } = harness();
+    const result = await importDiscordPost({ catalog, message: message("anyone up for a game tonight?"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" }, deps);
+    assert.equal(result.outcome, "skipped");
+    assert.equal(result.skipped, 1);
+    assert.equal(created.length, 0);
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0]?.status, "skipped");
+  });
+
+  test("bot messages are ignored, nothing recorded", async () => {
+    const { deps, created, recorded } = harness();
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star $50", [], true), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.equal(result.outcome, "ignored-bot");
+    assert.equal(created.length, 0);
+    assert.equal(recorded.length, 0);
+  });
+
+  test("a message already in the seen set is not drafted twice", async () => {
+    const { deps, created } = harness();
+    const seen = new Set(["130000000000000001"]);
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull", seenIds: seen },
+      deps,
+    );
+    assert.equal(result.outcome, "already-imported");
+    assert.equal(created.length, 0);
+  });
+
+  test("a failed candidate is counted, its landed sibling still drafts", async () => {
+    const { deps, created } = harness({
+      createListingFn: async (input) => {
+        if (input.cardId === "pop5-16") throw new Error("db down");
+        created.push(input);
+        return { id: "listing-1" } as Awaited<ReturnType<DiscordImportRunDeps["createListingFn"]>>;
+      },
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("Karen's Umbreon $120\nEspeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.equal(result.drafted, 1);
+    assert.equal(result.failed, 1);
+    assert.equal(result.outcome, "drafted");
+    assert.equal(created.length, 1);
+    assert.equal(created[0]?.cardId, "ja-VS1-091");
+  });
+
+  test("collection pre-fill wins over the post text for grade and photos", async () => {
+    const { deps, created } = harness({
+      listCollectionFn: async () => [
+        {
+          id: "entry-1",
+          cardId: "pop5-16",
+          kind: "graded",
+          company: "PSA",
+          grade: "8",
+          printing: "holo",
+          wear: null,
+          quantity: 1,
+          addedAt: 0,
+          certNumber: "12345678",
+          slabPhotos: ["https://cdn.discordapp.com/slab.jpg"],
+        },
+      ],
+    });
+    const result = await importDiscordPost({ catalog, message: message("Espeon Gold Star PSA 8 $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" }, deps);
+    assert.equal(result.collectionMatched, 1);
+    assert.equal(created[0]?.kind, "graded");
+    assert.equal(created[0]?.company, "PSA");
+    assert.equal(created[0]?.grade, "8");
+    assert.equal(created[0]?.certNumber, "12345678");
+    assert.equal(created[0]?.photos[0], "https://cdn.discordapp.com/slab.jpg");
+  });
+
+  test("a failed enrichment still drafts from the plain plan", async () => {
+    const { deps, created } = harness({
+      enrichFn: async () => {
+        throw new Error("gemini down");
+      },
+    });
+    const result = await importDiscordPost({ catalog, message: message("Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" }, deps);
+    assert.equal(result.drafted, 1);
+    assert.equal(created[0]?.cardId, "pop5-16");
+  });
+});

@@ -5,12 +5,12 @@ import { asCertNumber } from "./cert";
 import { dbOne, dbQuery, dbTx } from "./db";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
-import { asPriceCents, hasOwnPhoto } from "./marketplace";
+import { asPriceCents, hasOwnPhoto, parseLotItems } from "./marketplace";
 import { isProductType, type ProductDetails, type ProductType } from "./product-types";
 import { printLabel } from "./prints";
 import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
 import { isWear } from "./wear";
-import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, OfferRow, PublicListing } from "./marketplace";
+import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, LotItem, OfferRow, PublicListing } from "./marketplace";
 
 /**
  * Server-only data access for listings, offers and inquiries. Routes and
@@ -85,6 +85,10 @@ function toPublicListing(row: ListingRow): PublicListing {
     // listListingsPage overwrite both from getProductInfo below.
     productType: row.productType ?? "card",
     title: row.title ?? null,
+    // Lot items are NOT in LISTING_COLS either (migration 034): rows
+    // built from the base select default to null, and the readers
+    // below overwrite from getLotItemsForListings.
+    lotItems: row.lotItems ?? null,
     card: card ? toPublic(catalog, card) : null,
     printLabel: printLabel(row.printSlug),
   };
@@ -138,6 +142,51 @@ async function attachProductInfo(listings: PublicListing[]): Promise<PublicListi
   return listings;
 }
 
+/**
+ * A lot listing's cards (Dec 24, migration 034) — the lot_items JSONB
+ * column, read best-effort. A malformed value reads as no lot, never
+ * an error; a pre-034 database answers null and the listing renders
+ * as a single card.
+ */
+export async function getLotItems(id: string): Promise<LotItem[] | null> {
+  try {
+    const row = await dbOne<{ lot_items: unknown }>(`SELECT lot_items FROM listings WHERE id = $1`, [id]);
+    return parseLotItems(row?.lot_items ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/** Lot items for a batch of listings (Dec 24). Best-effort — an empty map when the column is not there yet. */
+export async function getLotItemsForListings(ids: string[]): Promise<Map<string, LotItem[]>> {
+  const out = new Map<string, LotItem[]>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await dbQuery<{ id: string; lot_items: unknown }>(
+      `SELECT id, lot_items FROM listings WHERE id = ANY($1) AND lot_items IS NOT NULL`,
+      [ids],
+    );
+    for (const row of rows) {
+      const items = parseLotItems(row.lot_items);
+      if (items) out.set(row.id, items);
+    }
+  } catch {
+    // No lot_items column until migration 034 is applied.
+  }
+  return out;
+}
+
+/** Attach lot items to listings already built from the base select. */
+async function attachLotItems(listings: PublicListing[]): Promise<PublicListing[]> {
+  const items = await getLotItemsForListings(listings.map((listing) => listing.id));
+  if (items.size === 0) return listings;
+  for (const listing of listings) {
+    const entry = items.get(listing.id);
+    if (entry) listing.lotItems = entry;
+  }
+  return listings;
+}
+
 export async function listListings(filters: {
   cardId?: string;
   printSlug?: string;
@@ -171,7 +220,9 @@ export async function listListings(filters: {
   const finalized = await Promise.all(rows.map((row) => finalizeListingRow(row)));
   const listings = finalized.map(toPublicListing);
   // Slice 14 product type + title, best-effort (see toPublicListing).
-  return attachProductInfo(listings);
+  await attachProductInfo(listings);
+  // Lot items, best-effort (migration 034).
+  return attachLotItems(listings);
 }
 
 export async function getListing(id: string): Promise<PublicListing | null> {
@@ -184,6 +235,9 @@ export async function getListing(id: string): Promise<PublicListing | null> {
     listing.productType = product.productType;
     listing.title = product.title;
   }
+  // Lot items, best-effort (migration 034).
+  const lotItems = await getLotItems(id);
+  if (lotItems) listing.lotItems = lotItems;
   // Slice 8 columns (migration 015) read best-effort: a pre-015 database
   // answers null and the listing still renders.
   const origin = await getListingOrigin(id);
@@ -428,6 +482,8 @@ export async function listListingsPage(filters: ListingPageFilters, page: number
   const items = rows.map(toPublicListing);
   // Slice 14 product type + title, best-effort (see toPublicListing).
   await attachProductInfo(items);
+  // Lot items, best-effort (migration 034).
+  await attachLotItems(items);
   return { items, total: math.total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
 }
 
@@ -435,7 +491,12 @@ export async function createListing(input: {
   sellerId: string;
   sellerName: string;
   sellerAvatar: string | null;
-  cardId: string;
+  /**
+   * Null for an unmatched draft (Dec 24): the post named no card, so
+   * the draft has no card until the seller picks one on review. The
+   * listing still renders — card reads null, like a non-card product.
+   */
+  cardId: string | null;
   printSlug: string;
   kind: ListingKind;
   company: string | null;
@@ -477,6 +538,8 @@ export async function createListing(input: {
   title?: string | null;
   /** The minimal type-specific data (see product-types.ts); ignored for cards. */
   productDetails?: ProductDetails | null;
+  /** The cards in a lot listing (Dec 24, migration 034). Null for a single-card listing. */
+  lotItems?: LotItem[] | null;
 }): Promise<PublicListing> {
   const status = input.status ?? "active";
   const source = input.source ?? "charsi";
@@ -560,6 +623,16 @@ export async function createListing(input: {
       // No guild filter for this listing until the columns exist.
     }
   }
+  if (input.lotItems !== undefined && input.lotItems !== null) {
+    // Best-effort lot contents: the column only exists after migration
+    // 031, and a pre-034 draft still lands (just without its lot
+    // contents — the notes still name every card).
+    try {
+      await dbQuery("UPDATE listings SET lot_items = $2::jsonb WHERE id = $1", [row.id, JSON.stringify(input.lotItems)]);
+    } catch {
+      // No lot_items column until migration 034 is applied.
+    }
+  }
   if (input.origin !== undefined || input.compsSnapshot !== undefined || input.externalStatus !== undefined || input.productType !== undefined || input.title !== undefined || input.productDetails !== undefined) {
     // Slice 8 columns (migration 015): origin, comps_snapshot,
     // external_status. Slice 14 columns (migration 022): product_type,
@@ -639,6 +712,13 @@ export async function updateListing(
     grade?: string | null;
     certNumber?: string | null;
     /**
+     * The card for an unmatched draft (Dec 24): the seller picks it on
+     * review. Draft-only; the id must exist in the catalog. Setting
+     * the card resets the print to "normal" — the seller then fixes
+     * grading with the draft-only detail edits.
+     */
+    cardId?: string;
+    /**
      * Timestamp-photo attestation (slice 9, spec §15.3). Only read when
      * publishing a Discord draft: the author's checkbox, and which photo
      * is the timestamp photo. Ignored for every other transition.
@@ -671,6 +751,10 @@ export async function updateListing(
       (from === "reserved" && patch.status === "ended" && isAuction);
     if (!allowed) return null;
     if (patch.status === "active" && from === "draft") {
+      // An unmatched draft has no card — it cannot go live until the
+      // seller picks one on review. A priceless draft CAN publish: it
+      // goes live as a Best Offer listing (price stays NULL).
+      if (!current.cardId) throw new PublishBlockedError("Pick the card for this draft before publishing — it has no card yet.");
       if (current.source === "discord") {
         const gate = checkDiscordDraftPublish(
           { source: current.source, status: from, photos: (current.photos as string[] | null) ?? [] },
@@ -686,8 +770,26 @@ export async function updateListing(
   }
   const editRequested = patch.wear !== undefined || patch.kind !== undefined || patch.company !== undefined || patch.grade !== undefined || patch.certNumber !== undefined;
   if (editRequested && from !== "draft") return null;
+  // Picking the card for an unmatched draft (Dec 24) is draft-only
+  // too, and it resets the print + grading — the old read (if any)
+  // described a card that was never identified.
+  const cardRequested = patch.cardId !== undefined;
+  if (cardRequested && from !== "draft") return null;
+  if (cardRequested && !getCatalog().cards.some((entry) => entry.id === patch.cardId)) return null;
   const editSets: { column: string; value: unknown }[] = [];
-  if (editRequested) {
+  if (cardRequested) {
+    editSets.push({ column: "card_id", value: patch.cardId });
+    editSets.push({ column: "print_slug", value: "normal" });
+    editSets.push({ column: "kind", value: "raw" });
+    editSets.push({ column: "wear", value: null });
+    editSets.push({ column: "company", value: null });
+    editSets.push({ column: "grade", value: null });
+    editSets.push({ column: "cert_number", value: null });
+  }
+  // A card pick and a detail edit never ride in one request — the pick
+  // resets the grading, so applying both would set the same columns
+  // twice in one UPDATE.
+  if (editRequested && !cardRequested) {
     const kind = patch.kind ?? (current.kind as "raw" | "graded");
     if (kind === "raw") {
       if (patch.wear !== undefined && patch.wear !== null && !isWear(patch.wear)) return null;

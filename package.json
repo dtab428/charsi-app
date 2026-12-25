@@ -8,7 +8,8 @@
     "start": "next start -p 4177 -H 0.0.0.0",
     "lint": "eslint",
     "test": "tsx --test \"src/**/*.test.{ts,tsx}\"",
-    "catalog": "python3 scripts/build-catalog.py"
+    "catalog": "python3 scripts/build-catalog.py",
+    "gateway": "tsx worker/discord-gateway.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

@@ -82,10 +82,53 @@ export async function listImportedMessageIds(channelId: string): Promise<Set<str
 }
 
 /**
+ * One-message dedupe check for the gateway (Dec 24): the pull loads
+ * the whole channel's seen set once per run, but a gateway event is
+ * one message — a single-row lookup is cheaper and always fresh, so
+ * a message the pull just drafted is never drafted twice.
+ */
+export async function isMessageImported(messageId: string): Promise<boolean> {
+  try {
+    const row = await dbOne<{ one: number }>(`SELECT 1 AS one FROM discord_imports WHERE message_id = $1 LIMIT 1`, [messageId]);
+    return row !== null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Is this guild+channel opted in to the import? The gateway checks
+ * every MESSAGE_CREATE against it — a post in a channel the server
+ * never opted in never drafts.
+ */
+export async function isDiscordChannelEnabled(guildId: string, channelId: string): Promise<boolean> {
+  try {
+    const row = await dbOne<{ one: number }>(
+      `SELECT 1 AS one
+         FROM discord_channels c
+         JOIN discord_servers s ON s.guild_id = c.guild_id
+        WHERE c.guild_id = $1 AND c.channel_id = $2 AND c.enabled AND s.enabled
+        LIMIT 1`,
+      [guildId, channelId],
+    );
+    return row !== null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
  * Record one pulled message. Returns false when the message was already
  * recorded (the unique index is the second dedupe layer, for races).
  * `status` is 'draft' when a draft listing was created, 'skipped' when
- * the post named no card or no price, 'failed' when drafting threw.
+ * the post is not a sale post at all, 'failed' when drafting threw.
+ * One message can hold several drafts (Dec 24: a multi-card post
+ * drafts one listing per card), so the dedupe key is
+ * (message_id, listing_id) after migration 034 — on a pre-034 database
+ * the old (message_id) key still applies and only the first draft's
+ * row lands, which is fine: the seen set is per message either way.
  */
 export async function recordImport(input: {
   messageId: string;
@@ -100,43 +143,58 @@ export async function recordImport(input: {
   /** Slice 8: the matched collection entry, when the draft was pre-filled from the author's collection. */
   collectionEntryId?: string | null;
 }): Promise<boolean> {
-  const values: unknown[] = [input.messageId, input.guildId, input.channelId, input.authorId, input.authorName ?? null, input.listingId, input.status, input.messageText];
-  try {
+  // One insert attempt: `conflict` is the ON CONFLICT target, and the
+  // two flags drop columns a stale database does not have yet
+  // (collection_entry_id from migration 015, author_name from 032).
+  const attempt = async (conflict: string, withCollection: boolean, withAuthor: boolean): Promise<boolean> => {
+    const columns = ["message_id", "guild_id", "channel_id", "author_id"];
+    const values: unknown[] = [input.messageId, input.guildId, input.channelId, input.authorId];
+    if (withAuthor) {
+      columns.push("author_name");
+      values.push(input.authorName ?? null);
+    }
+    columns.push("listing_id", "status", "message_text");
+    values.push(input.listingId, input.status, input.messageText);
+    if (withCollection) {
+      columns.push("collection_entry_id");
+      values.push(input.collectionEntryId ?? null);
+    }
+    const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
     const row = await dbOne<{ message_id: string }>(
-      `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, author_name, listing_id, status, message_text, collection_entry_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       ON CONFLICT (message_id) DO NOTHING
-       RETURNING message_id`,
-      [...values, input.collectionEntryId ?? null],
+      `INSERT INTO discord_imports (${columns.join(", ")}) VALUES (${placeholders}) ON CONFLICT ${conflict} DO NOTHING RETURNING message_id`,
+      values,
     );
     return row !== null;
+  };
+  // A composite-key attempt that falls back to the old message_id key
+  // when the (message_id, listing_id) index does not exist yet (42P10,
+  // pre-034 database) — only the first draft's row lands then, and the
+  // seen set is per message either way.
+  const attemptKey = async (withCollection: boolean, withAuthor: boolean): Promise<boolean> => {
+    try {
+      return await attempt("(message_id, listing_id)", withCollection, withAuthor);
+    } catch (error) {
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42P10") {
+        return attempt("(message_id)", withCollection, withAuthor);
+      }
+      throw error;
+    }
+  };
+  try {
+    return await attemptKey(true, true);
   } catch (error) {
     if (!isDbNotSetupError(error)) throw error;
     // The collection_entry_id column does not exist yet (migration 015
     // not applied): record without it so the dedupe still lands.
     try {
-      const row = await dbOne<{ message_id: string }>(
-        `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, author_name, listing_id, status, message_text)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (message_id) DO NOTHING
-         RETURNING message_id`,
-        values,
-      );
-      return row !== null;
+      return await attemptKey(false, true);
     } catch (retryError) {
       if (!isDbNotSetupError(retryError)) throw retryError;
       // The author_name column does not exist yet either (migration 032
       // not applied): record without it; the digest falls back to the
       // author id for these rows.
       try {
-        const row = await dbOne<{ message_id: string }>(
-          `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           ON CONFLICT (message_id) DO NOTHING
-           RETURNING message_id`,
-          [input.messageId, input.guildId, input.channelId, input.authorId, input.listingId, input.status, input.messageText],
-        );
-        return row !== null;
+        return await attemptKey(false, false);
       } catch (finalError) {
         if (isDbNotSetupError(finalError)) return false;
         throw finalError;

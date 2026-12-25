@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, listingPrice, money, releaseYear } from "@/lib/format";
+import { printLabel } from "@/lib/prints";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
@@ -237,6 +238,12 @@ export function ListingDetail({
   }, []);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
+  // Unmatched draft (Dec 24): the import couldn't pin the post to a
+  // card, so the seller picks one here before publishing.
+  const [cardQuery, setCardQuery] = useState("");
+  const [cardOptions, setCardOptions] = useState<{ id: string; label: string }[]>([]);
+  const [cardSearchBusy, setCardSearchBusy] = useState(false);
+  const [cardPickError, setCardPickError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -542,6 +549,57 @@ export function ListingDetail({
     router.refresh();
   }
 
+  /** Unmatched draft (Dec 24): search the catalog for the card this post meant, then pick it. Publishing stays blocked until a card is picked. */
+  async function searchCards(event: React.FormEvent) {
+    event.preventDefault();
+    const query = cardQuery.trim();
+    if (!query) return;
+    setCardSearchBusy(true);
+    setCardPickError(null);
+    try {
+      const response = await fetch("/api/resolve", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: query }),
+      });
+      if (!response.ok) {
+        setCardPickError("That search didn’t work.");
+        return;
+      }
+      const body = (await response.json()) as {
+        items?: { card?: { id: string; name: string; set?: string; num?: string }; status?: string }[];
+      };
+      const options = (body.items ?? [])
+        .filter((item) => item.card && item.status === "matched")
+        .slice(0, 8)
+        .map((item) => ({
+          id: item.card?.id as string,
+          label: `${item.card?.name ?? ""} · ${item.card?.set ?? ""} #${item.card?.num ?? ""}`.trim(),
+        }));
+      setCardOptions(options);
+      if (options.length === 0) setCardPickError("No card matched that — try the set or number too.");
+    } catch {
+      setCardPickError("That search didn’t work.");
+    } finally {
+      setCardSearchBusy(false);
+    }
+  }
+
+  async function pickCard(cardId: string) {
+    setCardPickError(null);
+    const response = await fetch(`/api/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cardId }),
+    });
+    if (!response.ok) {
+      setCardPickError("That didn’t save.");
+      return;
+    }
+    toast("Card picked — fix the grading below, then publish.");
+    router.refresh();
+  }
+
   async function cancelListing() {
     const response = await fetch(`/api/listings/${listing.id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -829,6 +887,9 @@ export function ListingDetail({
   const showTimestampBadge = listing.status !== "draft" && hasTimestampPhoto(listing);
   // Auction display values: the current bid (or the starting bid before
   // the first bid), the minimum next bid, and the live countdown.
+  // Auctions always carry a starting bid, so the ?? 0 only covers an
+  // impossible state; a priceless fixed listing keeps displayBidCents
+  // null and renders "Best Offer" below.
   const currentBidCents = listing.currentBidCents;
   const startingBidCents = listing.startingBidCents ?? listing.priceCents ?? 0;
   const displayBidCents = isAuction ? (currentBidCents ?? startingBidCents) : listing.priceCents;
@@ -974,6 +1035,20 @@ export function ListingDetail({
             ) : null}
           </div>
           {listing.notes ? <p className="text-sm leading-relaxed text-[#f3ecdf]">{listing.notes}</p> : null}
+          {listing.lotItems && listing.lotItems.length > 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+              <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Lot contents — {listing.lotItems.length} cards, sold together</h3>
+              <ul className="flex flex-col gap-1 text-sm">
+                {listing.lotItems.map((item) => (
+                  <li key={item.cardId} className="text-[#f3ecdf]">
+                    {item.name} · {item.setName} #{item.number} · {printLabel(item.printSlug)}
+                    {item.kind === "graded" && item.company && item.grade ? ` · ${item.company} ${item.grade}` : ""}
+                    {item.quantity > 1 ? ` ×${item.quantity}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {feeFraming ? <p className="text-sm leading-relaxed text-[#b3a694]">{feeFraming}</p> : null}
           <p className="text-sm text-[#b3a694]">
             Sold by {listing.sellerName}
@@ -1061,6 +1136,37 @@ export function ListingDetail({
                   ) : null}
                   <div className="mb-3 rounded-xl border border-white/10 bg-[#14110e] p-3">
                     <h4 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Condition and grading</h4>
+                    {isDraft && listing.cardId === null ? (
+                      <div className="mb-3 rounded-xl border border-[#d4a574]/40 bg-[#d4a574]/10 p-3">
+                        <h4 className="mb-1 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Pick the card</h4>
+                        <p className="mb-2 text-xs leading-relaxed text-[#b3a694]">
+                          This draft came from a post the import couldn&apos;t pin to a card. Search and pick it — publishing stays blocked until you do.
+                        </p>
+                        <form onSubmit={searchCards} className="flex flex-wrap items-center gap-2">
+                          <input
+                            value={cardQuery}
+                            onChange={(event) => setCardQuery(event.target.value)}
+                            placeholder="Card name, set, number…"
+                            className="h-9 min-w-0 flex-1 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                          />
+                          <Button type="submit" size="sm" disabled={cardSearchBusy}>
+                            {cardSearchBusy ? "Searching…" : "Search"}
+                          </Button>
+                        </form>
+                        {cardOptions.length > 0 ? (
+                          <ul className="mt-2 flex flex-col gap-1">
+                            {cardOptions.map((option) => (
+                              <li key={option.id}>
+                                <button type="button" onClick={() => void pickCard(option.id)} className="w-full rounded-lg border border-white/10 px-3 py-1.5 text-left text-sm text-[#f3ecdf] hover:border-[#d4a574]">
+                                  {option.label}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {cardPickError ? <p className="mt-2 text-sm text-[#e8a0a0]">{cardPickError}</p> : null}
+                      </div>
+                    ) : null}
                     <p className="mb-2 text-xs leading-relaxed text-[#b3a694]">Fix anything the import read wrong — the title doesn’t always say it right.</p>
                     <div className="mb-2 flex gap-2" role="group" aria-label="Kind">
                       {(["raw", "graded"] as const).map((kind) => (
@@ -1329,7 +1435,7 @@ export function ListingDetail({
                       value={reprice}
                       onChange={(event) => setReprice(event.target.value)}
                       inputMode="decimal"
-                      placeholder={((listing.priceCents ?? 0) / 100).toFixed(2)}
+                      placeholder={listing.priceCents !== null ? (listing.priceCents / 100).toFixed(2) : "Best Offer"}
                       className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
                     />
                     <Button type="submit" size="sm">

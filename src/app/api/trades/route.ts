@@ -31,7 +31,7 @@ type DiscordRow = {
  * section instead of failing the Reddit feed.
  */
 async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
-  const imports = await listViewerDiscordDrafts(viewerId, 10);
+  const imports = await listViewerDiscordDrafts(viewerId, 25);
   const rows: DiscordRow[] = [];
   for (const item of imports) {
     if (!item.listingId) continue;
@@ -39,6 +39,18 @@ async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
     if (!listing || listing.status !== "draft") continue;
     const card = listing.card;
     const collectionMatched = item.collectionEntryId !== null;
+    // Dec 24: a draft says what it is — a lot, a priceless Best
+    // Offer, or one that still needs its card picked.
+    const lotCount = listing.lotItems?.length ?? 0;
+    const note = !card
+      ? "The post didn't name a card clearly — pick the card on the draft before publishing."
+      : lotCount > 1
+        ? `Lot of ${lotCount} cards for one price — sold together, not separately. Review it before publishing.`
+        : listing.priceCents === null
+          ? "Best Offer — no price on the post. Set a price or leave it open to offers. Review it before publishing."
+          : collectionMatched
+            ? "Matched to your collection — grade, cert, and slab photos came from your collection entry. Review it before publishing."
+            : "Draft from your Discord post — review it before publishing.";
     rows.push({
       id: item.messageId,
       title: item.messageText || "Discord post",
@@ -49,9 +61,7 @@ async function discordRowsFor(viewerId: string): Promise<DiscordRow[]> {
       matches: card
         ? [{ id: card.id, name: card.name, setName: card.setName, number: card.number, printedTotal: card.printedTotal }]
         : [],
-      note: collectionMatched
-        ? "Matched to your collection — grade, cert, and slab photos came from your collection entry. Review it before publishing."
-        : "Draft from your Discord post — review it before publishing.",
+      note,
       listingId: listing.id,
       listingUrl: `/listings/${listing.id}`,
       source: "discord",

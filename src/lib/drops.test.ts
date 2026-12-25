@@ -337,6 +337,7 @@ function fakeListing() {
     originRef: null,
     card: { id: "karens-umbreon", name: "Karen's Umbreon" } as never,
     printLabel: "Holo",
+    lotItems: null,
     createdAt: "2026-12-22T19:00:00.000Z",
     updatedAt: "2026-12-22T19:00:00.000Z",
   };
@@ -556,7 +557,7 @@ function makeFakePayLedger(opts: { stock?: number; claim?: DropClaim; now?: Date
   const now = opts.now ?? NOW;
   const claim = opts.claim ?? liveClaim();
   let status = claim.status;
-  let expiresAt = new Date(claim.expiresAt);
+  const expiresAt = new Date(claim.expiresAt);
   let quantity = opts.stock ?? 3;
   const seenSql: string[] = [];
   const closeCalls: { listingId: string; origin: string }[] = [];

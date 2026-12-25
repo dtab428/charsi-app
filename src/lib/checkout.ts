@@ -168,9 +168,6 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
   let dropClaim: DropClaim | null = null;
   let dropSessionExpiresAt: number | null = null;
   if (dropClaimId) {
-    // A drop claim is exactly one unit at the listing price, and
-    // the session expires when the claim does (checkDropClaimForCheckout,
-    // drops.ts — the tested money path).
     const claim = await deps.getDropClaimFn(dropClaimId);
     const dropInfo = await deps.getDropInfoFn(listing.id);
     const checkedDrop = checkDropClaimForCheckout({

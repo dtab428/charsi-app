@@ -1,0 +1,330 @@
+import type { IndexedCatalog } from "./catalog";
+import { listAllInBucket, listCollection } from "./collection-store";
+import { matchCollectionEntry, prefillFromCollection } from "./collection-match";
+import { buildCompsSnapshot } from "./comps-snapshot";
+import { buildAlertDMEmbeds, discordConfigured, sendDiscordDM } from "./discord";
+import { enrichDiscordPlan, planDiscordImport, type DraftCandidate } from "./discord-import";
+import { messageToTradePost, type DiscordMessage } from "./discord-scrape";
+import { isMessageImported, recordImport } from "./discord-scrape-store";
+import { wishlistMatchesForDrafts, type DraftedPostListing } from "./discord-wishlist";
+import {
+  channelSendsDiscord,
+  clearDiscordDmFailures,
+  DISCORD_DM_MAX_FAILURES,
+  favoritesFromEntries,
+  getAlertChannels,
+  getSentListingIds,
+  listEnabledAlertUsers,
+  recordDiscordDmFailure,
+  recordSentAlerts,
+} from "./favorites-store";
+import { createListing } from "./marketplace-store";
+import { printLabel } from "./prints";
+import type { ImportMatch } from "./reddit-import";
+
+/**
+ * One Discord post → draft listings, shared by the 15-minute pull
+ * (the backstop) and the gateway worker (the instant path, Dec 24).
+ * Both paths run the same parse/match/slice rules — no-price →
+ * Best Offer, multi-price → one listing per card, many cards + one
+ * price → one lot, fuzzy text → OCR → vision → unmatched draft —
+ * so a post drafts the same way however it arrives. Draft-first,
+ * never auto-publish.
+ *
+ * Dedupe: a message is imported once (discord_imports). A failed
+ * candidate leaves NO import row for itself, but its landed siblings
+ * do — so a later run sees the message as imported and the failed
+ * candidate is lost, not retried. That is deliberate: retrying the
+ * whole message would re-draft the landed candidates. A failed
+ * candidate is counted in `failed` and the seller can still list the
+ * card from the site.
+ */
+
+export type DiscordImportSource = "pull" | "gateway";
+
+export type DiscordImportRunInput = {
+  catalog: IndexedCatalog;
+  message: DiscordMessage;
+  guildId: string;
+  channelId: string;
+  origin: string;
+  source: DiscordImportSource;
+  /**
+   * Messages already known-imported for this channel (the pull's
+   * per-run set). When given, the fresh single-row check is skipped —
+   * the pull already loaded the set. The gateway passes none and gets
+   * the fresh check, so a message the pull just drafted is never
+   * drafted twice.
+   */
+  seenIds?: Set<string>;
+};
+
+export type DiscordImportRunResult = {
+  outcome: "drafted" | "skipped" | "ignored-bot" | "already-imported" | "failed";
+  drafted: number;
+  skipped: number;
+  /** Always 0 now — no-price posts draft as Best Offer, never skip. Kept so run stats keep their shape. */
+  skippedNoPrice: number;
+  failed: number;
+  collectionMatched: number;
+  draftedListings: DraftedPostListing[];
+  error?: string;
+};
+
+export type DiscordImportRunDeps = {
+  planFn: typeof planDiscordImport;
+  enrichFn: typeof enrichDiscordPlan;
+  isImportedFn: typeof isMessageImported;
+  recordImportFn: typeof recordImport;
+  listCollectionFn: typeof listCollection;
+  createListingFn: typeof createListing;
+  buildCompsSnapshotFn: typeof buildCompsSnapshot;
+};
+
+export const defaultDiscordImportRunDeps: DiscordImportRunDeps = {
+  planFn: planDiscordImport,
+  enrichFn: enrichDiscordPlan,
+  isImportedFn: isMessageImported,
+  recordImportFn: recordImport,
+  listCollectionFn: listCollection,
+  createListingFn: createListing,
+  buildCompsSnapshotFn: buildCompsSnapshot,
+};
+
+/** The collection matcher only reads cardId/kind/company/grade/printSlug — the rest is filler from the catalog card. */
+function matchForCandidate(catalog: IndexedCatalog, candidate: DraftCandidate): ImportMatch {
+  const card = catalog.cards.find((entry) => entry.id === candidate.cardId);
+  return {
+    cardId: candidate.cardId ?? "",
+    name: card?.alias ?? card?.name ?? "",
+    setName: card?.set ?? "",
+    number: card?.num ?? "",
+    printedTotal: 0,
+    printSlug: candidate.printSlug,
+    kind: candidate.itemKind,
+    company: candidate.company,
+    grade: candidate.grade,
+  };
+}
+
+export async function importDiscordPost(
+  input: DiscordImportRunInput,
+  depsInput: Partial<DiscordImportRunDeps> = {},
+): Promise<DiscordImportRunResult> {
+  const deps = { ...defaultDiscordImportRunDeps, ...depsInput };
+  const empty: DiscordImportRunResult = {
+    outcome: "skipped",
+    drafted: 0,
+    skipped: 0,
+    skippedNoPrice: 0,
+    failed: 0,
+    collectionMatched: 0,
+    draftedListings: [],
+  };
+  const normalized = messageToTradePost(input.message, input.guildId, input.channelId);
+  if (normalized.isBot) return { ...empty, outcome: "ignored-bot" };
+  const alreadyImported = input.seenIds
+    ? input.seenIds.has(input.message.id)
+    : await deps.isImportedFn(input.message.id).catch(() => false);
+  if (alreadyImported) return { ...empty, outcome: "already-imported" };
+  const rawText = input.message.content.slice(0, 2000);
+
+  const plan = deps.planFn(input.catalog, normalized.post);
+  if (plan.candidates.length === 0) {
+    await deps.recordImportFn({
+      messageId: input.message.id,
+      guildId: input.guildId,
+      channelId: input.channelId,
+      authorId: normalized.authorId,
+      authorName: normalized.authorName,
+      listingId: null,
+      status: "skipped",
+      messageText: rawText,
+    }).catch(() => undefined);
+    if (input.seenIds) input.seenIds.add(input.message.id);
+    return { ...empty, outcome: "skipped", skipped: 1 };
+  }
+
+  // Enrichment (OCR → vision → slicer) is best-effort: a failure
+  // leaves the plan exactly as parsed, and the drafts still land.
+  const enriched = await deps.enrichFn(input.catalog, plan, normalized.post).catch(() => plan);
+  const attributes = plan.candidates[0]?.attributes;
+  const result: DiscordImportRunResult = { ...empty, outcome: "drafted" };
+  let failures = 0;
+
+  for (const candidate of enriched.candidates) {
+    try {
+      let kind = candidate.itemKind;
+      let company = candidate.company;
+      let grade = candidate.grade;
+      let printSlug = candidate.printSlug;
+      let wear = candidate.itemKind === "raw" ? candidate.wear : null;
+      let certNumber = candidate.certNumber;
+      let photos = candidate.photos.slice(0, 6);
+      let collectionEntryId: string | null = null;
+      let compsSnapshot: Awaited<ReturnType<typeof buildCompsSnapshot>> = null;
+      // Collection pre-fill + comps are per-card: a lot spans cards
+      // and an unmatched draft has no card, so both skip them.
+      if (candidate.kind === "card" && candidate.cardId) {
+        try {
+          const entries = await deps.listCollectionFn(normalized.authorId, "collections");
+          const entry = matchCollectionEntry(entries, matchForCandidate(input.catalog, candidate), candidate.certNumber);
+          if (entry) {
+            const prefill = prefillFromCollection(entry);
+            kind = prefill.kind;
+            company = prefill.company;
+            grade = prefill.grade;
+            if (prefill.printSlug) printSlug = prefill.printSlug;
+            wear = prefill.wear;
+            certNumber = prefill.certNumber ?? candidate.certNumber;
+            photos = [...prefill.photos, ...candidate.photos].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6);
+            collectionEntryId = entry.id;
+            result.collectionMatched += 1;
+          }
+        } catch {
+          // No pre-fill; the draft still builds from the post.
+        }
+        compsSnapshot = await deps.buildCompsSnapshotFn({ cardId: candidate.cardId, printSlug, company, grade }).catch(() => null);
+      }
+      const noteParts = [
+        `Draft imported from Discord — review before publishing. ${normalized.messageUrl}`,
+        candidate.note,
+      ];
+      if (collectionEntryId) noteParts.push("Matched to your collection — grade, cert, and slab photos came from your collection entry.");
+      if (attributes?.shippingNotes) noteParts.push(`Shipping: ${attributes.shippingNotes}`);
+      if (attributes?.openToOffers) noteParts.push("Open to offers.");
+      const listing = await deps.createListingFn({
+        sellerId: normalized.authorId,
+        sellerName: normalized.authorName,
+        sellerAvatar: normalized.authorAvatar,
+        cardId: candidate.cardId,
+        printSlug,
+        kind,
+        company,
+        grade,
+        wear,
+        quantity: candidate.quantity,
+        priceCents: candidate.priceCents,
+        notes: noteParts.join(" ").slice(0, 500),
+        photos,
+        certNumber,
+        status: "draft",
+        source: "discord",
+        originRef: normalized.messageUrl,
+        sourceGuildId: input.guildId,
+        sourceMessageId: input.message.id,
+        origin: "auto",
+        compsSnapshot,
+        lotItems: candidate.lotItems,
+      });
+      await deps.recordImportFn({
+        messageId: input.message.id,
+        guildId: input.guildId,
+        channelId: input.channelId,
+        authorId: normalized.authorId,
+        authorName: normalized.authorName,
+        listingId: listing.id,
+        status: "draft",
+        messageText: rawText,
+        collectionEntryId,
+      });
+      if (input.seenIds) input.seenIds.add(input.message.id);
+      result.drafted += 1;
+      // Wishlist DMs need a card: unmatched drafts (no card yet) are
+      // left out; lots DM on their first card. A null price matches
+      // any favorite on card+grade — the DM line reads "price not
+      // shown" instead of a number.
+      if (candidate.kind !== "unmatched" && candidate.cardId) {
+        result.draftedListings.push({
+          id: listing.id,
+          cardId: candidate.cardId,
+          printSlug,
+          priceCents: candidate.priceCents,
+          sellerName: normalized.authorName,
+          sellerId: normalized.authorId,
+          company,
+          grade,
+          createdAt: new Date().toISOString(),
+          authorId: normalized.authorId,
+        });
+      }
+    } catch {
+      // No import row for this candidate (see the module note): its
+      // landed siblings still mark the message seen.
+      failures += 1;
+      result.failed += 1;
+    }
+  }
+  if (result.drafted === 0 && failures > 0) result.outcome = "failed";
+  return result;
+}
+
+/**
+ * Wishlist-match DMs for freshly drafted Discord listings — the
+ * slice-8 phase, moved out of the pull route so the gateway sends
+ * the same DMs for its instant drafts. One DM per user per call, at
+ * most; a failed DM is logged, not recorded, and never fails the
+ * caller. Best-effort throughout.
+ */
+export async function sendWishlistDMsForDrafts(input: {
+  catalog: IndexedCatalog;
+  origin: string;
+  draftedListings: DraftedPostListing[];
+}): Promise<{ sent: number; failed: number }> {
+  const out = { sent: 0, failed: 0 };
+  if (input.draftedListings.length === 0 || !discordConfigured()) return out;
+  try {
+    const users = await listEnabledAlertUsers(50);
+    const channelsByUser = await getAlertChannels(users.map((user) => user.userId));
+    const wishlists = await listAllInBucket("wishlists");
+    const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
+    const sentIdsByUser = new Map<string, Set<string>>();
+    for (const user of users) {
+      try {
+        sentIdsByUser.set(
+          user.userId,
+          await getSentListingIds(
+            user.userId,
+            input.draftedListings.map((listing) => listing.id),
+          ),
+        );
+      } catch {
+        sentIdsByUser.set(user.userId, new Set());
+      }
+    }
+    const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    const matches = wishlistMatchesForDrafts(
+      input.draftedListings,
+      users.map((user) => ({ userId: user.userId, favorites: favoritesFromEntries(byUser.get(user.userId) ?? []) })),
+      sentIdsByUser,
+      since,
+    );
+    for (const [userId, listings] of matches) {
+      const preference = channelsByUser.get(userId) ?? { channel: "email" as const, dmFailures: 0 };
+      if (!channelSendsDiscord(preference.channel) || preference.dmFailures >= DISCORD_DM_MAX_FAILURES) continue;
+      const alertListings = listings.map((listing) => ({
+        cardName: input.catalog.cards.find((card) => card.id === listing.cardId)?.name ?? listing.cardId,
+        printLabel: printLabel(listing.printSlug),
+        // A priceless draft has no price to show — the DM line reads
+        // "price not shown" for 0.
+        priceCents: listing.priceCents ?? 0,
+        url: `${input.origin}/listings/${listing.id}`,
+      }));
+      const dm = await sendDiscordDM(userId, buildAlertDMEmbeds(alertListings));
+      if (dm.ok) {
+        out.sent += 1;
+        await clearDiscordDmFailures(userId);
+        await recordSentAlerts(
+          userId,
+          listings.map((listing) => listing.id),
+        ).catch(() => undefined);
+      } else {
+        out.failed += 1;
+        await recordDiscordDmFailure(userId);
+      }
+    }
+  } catch {
+    // The DM phase never fails the caller.
+  }
+  return out;
+}

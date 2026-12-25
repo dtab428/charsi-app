@@ -183,6 +183,45 @@ export async function fetchChannelMessages(
   return { configured: true, ok: true, messages, contentEmpty };
 }
 
+export type SingleMessageFetchResult = {
+  configured: boolean;
+  ok: boolean;
+  error?: string;
+  message?: DiscordMessage;
+};
+
+/**
+ * Read ONE message by id. The gateway's MESSAGE_CREATE event carries
+ * no content without the Message Content intent, so the gateway fetches
+ * the message back over REST — REST message objects always include
+ * content — and imports that. Never throws; a failure is a result.
+ */
+export async function fetchChannelMessage(
+  channelId: string,
+  messageId: string,
+  opts: { fetcher?: typeof fetch } = {},
+): Promise<SingleMessageFetchResult> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false, error: "Discord bot is not configured." };
+  if (!isSnowflake(channelId) || !isSnowflake(messageId)) {
+    return { configured: true, ok: false, error: "That is not a Discord channel or message id." };
+  }
+  const fetchFn = opts.fetcher ?? fetch;
+  let response: Response;
+  try {
+    response = await fetchFn(`${DISCORD_API}/channels/${channelId}/messages/${messageId}`, {
+      headers: { authorization: `Bot ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+  if (!response.ok) return { configured: true, ok: false, error: fetchError(response.status) };
+  const payload = (await response.json().catch(() => null)) as unknown;
+  if (!isMessageRecord(payload)) return { configured: true, ok: false, error: "Discord did not return that message." };
+  return { configured: true, ok: true, message: payload };
+}
+
 /** Discord attachment / embed hosts — the only places message pictures come from. */
 const DISCORD_CDN = /^(?:cdn\.discordapp\.com|media\.discordapp\.net)$/i;
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif)(?:[?#]|$)/i;
@@ -249,8 +288,10 @@ export type NormalizedDiscordPost = {
  * Normalize one Discord message to a TradePost plus its author, the way
  * the Reddit import normalizes a post. The title is the message text
  * (trade shorthand stripped, 300 chars) for matching; the full text
- * stays in selftext (500 chars) for the price read. The raw text is
- * stored separately in discord_imports for the review UI.
+ * stays in selftext (2000 chars — a multi-card list is long, and the
+ * import parser reads prices and cards from the whole post) for the
+ * price read. The raw text is stored separately in discord_imports
+ * for the review UI.
  */
 export function messageToTradePost(message: DiscordMessage, guildId: string, channelId: string): NormalizedDiscordPost {
   const content = message.content ?? "";
@@ -263,7 +304,7 @@ export function messageToTradePost(message: DiscordMessage, guildId: string, cha
       permalink: `https://discord.com/channels/${guildId}/${channelId}/${message.id}`,
       created,
       pictures: picturesOfMessage(message),
-      selftext: content.slice(0, 500),
+      selftext: content.slice(0, 2000),
     },
     authorId: message.author.id,
     authorName: discordDisplayName(message.author),
