@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, listingPrice, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
+import { sellerHref } from "@/lib/seller-profile";
 import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
 import { cardHref, printingName } from "@/lib/printing";
 import { fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
@@ -73,7 +74,11 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
         {!isAuction && displayCents === null ? <p className="mt-1 text-xs text-[#b3a694]">Awaiting price — ask the seller</p> : null}
         {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}
         <p className="mt-auto pt-2 text-xs text-[#b3a694]">
-          Sold by {listing.sellerName} ·{" "}
+          Sold by{" "}
+          <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
+            {listing.sellerName}
+          </Link>{" "}
+          ·{" "}
           <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">
             View listing
           </Link>

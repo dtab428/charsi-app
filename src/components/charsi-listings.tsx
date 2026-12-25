@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CharsiListingsSkeleton } from "@/components/skeletons";
 import { listingPrice } from "@/lib/format";
+import { sellerHref } from "@/lib/seller-profile";
 import type { PublicListing } from "@/lib/marketplace";
 
 /**
@@ -45,7 +46,9 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
               {listing.kind === "raw" && listing.wear ? ` · ${listing.wear}` : ""}
             </Link>
             <span className="flex items-baseline gap-3">
-              <span className="text-xs text-[#b3a694]">{listing.sellerName}</span>
+              <Link href={sellerHref(listing.sellerId)} className="text-xs text-[#ecd0ab] hover:underline">
+                {listing.sellerName}
+              </Link>
               <span className="font-serif text-lg text-[#f3ecdf]">{listingPrice(listing.priceCents)}</span>
             </span>
           </li>
