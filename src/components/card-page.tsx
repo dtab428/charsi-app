@@ -14,6 +14,7 @@ import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { ChartSkeleton } from "@/components/skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
+import { aliasesForCard } from "@/lib/card-aliases";
 import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
 import { DEFAULT_FILTERS, type Filters } from "@/lib/feed";
 import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, quoteDate, variantLabel } from "@/lib/format";
@@ -31,6 +32,10 @@ function facts(card: PublicCard): [string, string][] {
     ["Rarity", card.rarity || "—"],
     ["Type", [card.supertype, ...card.subtypes.filter((sub) => sub !== card.supertype)].join(" · ")],
   ];
+  // Community nicknames (Dec 25): the official name stays the title —
+  // this is only the hint that explains a nickname match, e.g. Moonbreon.
+  const knownAs = aliasesForCard(card.id);
+  if (knownAs.length) rows.push(["Also known as", knownAs.join(" · ")]);
   if (card.hp) rows.push(["HP", card.hp]);
   if (card.types.length) rows.push(["Energy", card.types.join(" / ")]);
   if (card.regulation) rows.push(["Regulation", card.regulation]);

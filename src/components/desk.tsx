@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Board, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
 import { HoldingsProvider } from "@/components/holding-toggles";
+import { SearchSuggest } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -192,6 +193,27 @@ export function DeskNav({ items }: { items: { key: string; card: PublicCard | nu
 
 export function Desk() {
   const [text, setText] = useState("");
+  const [caret, setCaret] = useState(0);
+  const textRef = useRef<HTMLTextAreaElement | null>(null);
+  // The line under the caret — the autocomplete only ever completes
+  // this line, so a multi-line list keeps working line by line.
+  const caretLine = (() => {
+    const start = text.lastIndexOf("\n", caret - 1) + 1;
+    const end = text.indexOf("\n", caret);
+    return { line: text.slice(start, end === -1 ? undefined : end), start, end: end === -1 ? text.length : end };
+  })();
+  function replaceCurrentLine(next: string) {
+    const joined = `${text.slice(0, caretLine.start)}${next}${text.slice(caretLine.end)}`;
+    setText(joined);
+    const at = caretLine.start + next.length;
+    setCaret(at);
+    requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  }
   const [title, setTitle] = useState("");
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [columns, setColumns] = useState<1 | 2>(1);
@@ -586,20 +608,29 @@ export function Desk() {
               Use a messy sample
             </button>
           </div>
-          <Textarea
-            value={text}
-            readOnly={listening}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                void pull();
-              }
-            }}
-            aria-label="Card list"
-            placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
-            className="mt-4 min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
-          />
+          <SearchSuggest className="mt-4" line={caretLine.line} disabled={listening} onSelect={replaceCurrentLine}>
+            <Textarea
+              ref={textRef}
+              value={text}
+              readOnly={listening}
+              onChange={(event) => {
+                setText(event.target.value);
+                setCaret(event.target.selectionStart ?? 0);
+              }}
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  void pull();
+                }
+              }}
+              aria-label="Card list"
+              placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
+              className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
+            />
+          </SearchSuggest>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button
               type="button"

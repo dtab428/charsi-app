@@ -23,7 +23,7 @@ export const metadata: Metadata = {
   description: "Lay down a Pokémon card list. Pull the pictures, then open the market around each card.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${geist.variable} ${serif.variable} dark h-full antialiased`}>
       <body className="min-h-full bg-background font-sans text-foreground">

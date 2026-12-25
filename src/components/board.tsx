@@ -14,7 +14,7 @@ import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, var
 import { cardHref, printingSlug } from "@/lib/printing";
 import { COMPANIES, GRADES, type Company, type Filters } from "@/lib/feed";
 import { emptyLane } from "@/lib/links";
-import type { Wear } from "@/lib/wear";
+import { WEAR_LABEL, type Wear } from "@/lib/wear";
 import type { ListingLane, Pin, PriceQuote, PublicCard, ResolveItem } from "@/lib/types";
 
 export type View = { condition: "all" | "raw" | Company; grade: string; wear: Wear | "any" };
@@ -38,15 +38,23 @@ function legal(card: PublicCard): string {
   return "";
 }
 
-function typedView(grading: DeskItem["grading"]): View | null {
-  if (!grading) return null;
-  const company = COMPANIES.find((entry) => entry === grading.company);
-  if (!company) return null;
-  const allowed = GRADES[company];
-  if (grading.grade === null) return { condition: company, grade: allowed[0] ?? "10", wear: "NM" };
-  const wanted = Number(grading.grade);
-  const nearest = allowed.includes(grading.grade) ? grading.grade : allowed.slice().sort((a, b) => Math.abs(Number(a) - wanted) - Math.abs(Number(b) - wanted))[0];
-  return { condition: company, grade: nearest ?? "10", wear: "NM" };
+function typedView(grading: DeskItem["grading"], condition: DeskItem["condition"], rawCondition: boolean, fallbackGrade: string): View | null {
+  if (grading) {
+    const company = COMPANIES.find((entry) => entry === grading.company);
+    if (company) {
+      const allowed = GRADES[company];
+      if (grading.grade === null) return { condition: company, grade: allowed[0] ?? "10", wear: "NM" };
+      const wanted = Number(grading.grade);
+      const nearest = allowed.includes(grading.grade) ? grading.grade : allowed.slice().sort((a, b) => Math.abs(Number(a) - wanted) - Math.abs(Number(b) - wanted))[0];
+      return { condition: company, grade: nearest ?? "10", wear: "NM" };
+    }
+  }
+  // A raw-card condition ("near mint charizard") becomes the view's
+  // wear filter; "raw" alone becomes the raw view. A slab's wear is
+  // its grade, so a graded line never takes this branch.
+  if (condition) return { condition: "raw", grade: fallbackGrade, wear: condition };
+  if (rawCondition) return { condition: "raw", grade: fallbackGrade, wear: "any" };
+  return null;
 }
 
 function Face({
@@ -177,7 +185,7 @@ function CardDesk({
     seen.current = now;
     setUseTyped(false);
   }, [filters.condition, filters.grade, filters.wear]);
-  const view = item.view ?? (useTyped ? typedView(item.grading) : null) ?? { condition: filters.condition, grade: filters.grade, wear: filters.wear };
+  const view = item.view ?? (useTyped ? typedView(item.grading, item.condition, item.rawCondition, filters.grade) : null) ?? { condition: filters.condition, grade: filters.grade, wear: filters.wear };
   const cardFilters: Filters = { ...filters, condition: view.condition, grade: view.grade, wear: view.wear };
   const active = resolveActive({ finish: item.finish, modifiers: item.modifiers, variants: printings, pickedKey, pickedCardId: card?.id, loaded });
   const activeKey = active.key;
@@ -237,6 +245,12 @@ function CardDesk({
             {coversEditionStamp(activeKey) ? <p className="mt-1 text-xs leading-snug text-[#b3a694]">{editionOf(activeKey) === "shadowless" ? "Shadowless" : "Unlimited"} has no Edition 1 stamp, so it’s covered on this photo.</p> : null}
           </div>
           <p className="mt-1 text-xs text-[#d4a574]/90">Heard “{item.raw}”</p>
+          {!item.grading && (item.condition || item.rawCondition) ? (
+            <p className="mt-1 flex flex-wrap gap-1.5">
+              {item.rawCondition ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-[#f3ecdf]">Raw</span> : null}
+              {item.condition ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-[#f3ecdf]">{WEAR_LABEL[item.condition]}</span> : null}
+            </p>
+          ) : null}
           {item.corrections.map((correction) => (
             <p key={correction} className="text-xs text-[#f3ecdf]/80">{correction}</p>
           ))}
