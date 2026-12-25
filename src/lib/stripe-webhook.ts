@@ -30,6 +30,7 @@ import { payDropClaim, releaseDropClaim } from "./drops";
 import { announceSale, saleCardLabel } from "./sales-announcements";
 import { deliverProductPurchase } from "./product-delivery";
 import { emitCharsiWebhook, type CharsiWebhookEventType } from "./charsi-webhooks";
+import { recordCharsiInternalSale, removeCharsiInternalSale } from "./sales-ingest";
 import type { OrderStatus } from "./orders";
 
 /**
@@ -331,6 +332,24 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
       // never delivers before this paid transition. Drops are cards, so
       // it no-ops for them too.
       if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
+      // Slice 18 (§20): the same confirmed sale feeds the comp
+      // engine as a first-class source (charsi_internal) — payment
+      // confirmed only, same gate, best-effort so a comp-store
+      // failure never fails the webhook. A drop sale feeds it too:
+      // it is a confirmed sale of one card unit.
+      if (soldListing) {
+        await recordCharsiInternalSale({
+          orderId: order.id,
+          finalCents: order.finalCents,
+          cardId: soldListing.cardId,
+          printSlug: soldListing.printSlug,
+          kind: soldListing.kind,
+          company: soldListing.company,
+          grade: soldListing.grade,
+          certNumber: soldListing.certNumber,
+          listingType: soldListing.listingType,
+        }).catch(() => undefined);
+      }
       // Slice 10: same gate, same reason — the sale is announced only
       // on the first confirmed payment, never on a redelivery. A drop
       // sale announces too: it is a confirmed sale, for one unit.
@@ -424,6 +443,21 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
         amountCents: intent.amount,
         feeCents: order.feeCents,
       });
+      // Slice 18 (§20): the same confirmed sale feeds the comp
+      // engine as charsi_internal — see checkout.session.completed.
+      if (soldListing) {
+        await recordCharsiInternalSale({
+          orderId: order.id,
+          finalCents: order.finalCents,
+          cardId: soldListing.cardId,
+          printSlug: soldListing.printSlug,
+          kind: soldListing.kind,
+          company: soldListing.company,
+          grade: soldListing.grade,
+          certNumber: soldListing.certNumber,
+          listingType: soldListing.listingType,
+        }).catch(() => undefined);
+      }
     }
   }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
@@ -446,6 +480,10 @@ async function handleChargeRefunded(event: Stripe.Event, origin: string): Promis
   if (order.status === "paid" || order.status === "shipped" || order.status === "delivered") {
     await updateOrderStatus(order.id, "refunded", { refundRequested: false });
   }
+  // Slice 18 (§20): a refunded sale is not a sale — its Charsi-
+  // internal comp row comes out, so the median never prices a sale
+  // that was unwound. Best-effort; a missing row is a no-op.
+  await removeCharsiInternalSale(order.id).catch(() => undefined);
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "refund", stripeEventId: event.id, amountCents: refundedCents });
   if (!isNew) return { handled: true, reason: "duplicate" };
   const { cardName, printLabel } = await listingCard(order.listingId);

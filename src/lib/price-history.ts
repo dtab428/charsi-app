@@ -181,6 +181,18 @@ export type PriceSaleRow = {
   title: string;
   /** Set by the database on read; absent on a row built for insert. */
   fetchedAt?: string;
+  /** All-in buyer premium, cents — migration 025 (slice 18). Null on pre-025 rows and when the house never published one. */
+  buyerPremiumCents?: number | null;
+  /** Hammer price before any premium, cents — null when the house never published one (Heritage via 130point). */
+  hammerPriceCents?: number | null;
+  /** Bids on the lot, or null when the source gave none. */
+  bidCount?: number | null;
+  /** Slab cert number, or null — never invented (Goldin and Heritage rows are always uncerted). */
+  certNumber?: string | null;
+  /** AUCTION / FIXED_PRICE / best_offer_accepted ..., or null. */
+  saleType?: string | null;
+  /** Raw condition label (NM/LP/MP/HP/DMG) on ungraded rows, or null. */
+  conditionRaw?: string | null;
 };
 
 const SALE_COLS = [
@@ -195,6 +207,33 @@ const SALE_COLS = [
   "url",
   "title",
   `to_char(fetched_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "fetchedAt"`,
+  'buyer_premium_cents AS "buyerPremiumCents"',
+  'hammer_price_cents AS "hammerPriceCents"',
+  'bid_count AS "bidCount"',
+  'cert_number AS "certNumber"',
+  'sale_type AS "saleType"',
+  'condition_raw AS "conditionRaw"',
+].join(", ");
+
+/** The 012 column list, for a pre-025 database: the new fields read as null instead of failing the chart. */
+const SALE_COLS_LEGACY = [
+  'item_id AS "itemId"',
+  'print_key AS "printKey"',
+  'grade_scope AS "gradeScope"',
+  'card_id AS "cardId"',
+  'price_cents AS "priceCents"',
+  `to_char(sold_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "soldAt"`,
+  "marketplace",
+  "source",
+  "url",
+  "title",
+  `to_char(fetched_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "fetchedAt"`,
+  "NULL AS \"buyerPremiumCents\"",
+  "NULL AS \"hammerPriceCents\"",
+  "NULL AS \"bidCount\"",
+  "NULL AS \"certNumber\"",
+  "NULL AS \"saleType\"",
+  "NULL AS \"conditionRaw\"",
 ].join(", ");
 
 /**
@@ -276,6 +315,8 @@ export async function storeSales(
  * within the last `days` days (default 90). Dateless rows are included —
  * the chart skips them as dots, but callers that count sales may want
  * them. A missing table (migration 012 not applied yet) answers [].
+ * On a pre-025 database the new columns read as null (legacy select)
+ * instead of failing the chart until Dan pastes migration 025.
  */
 export async function getPriceSales(key: string, scope: string = "raw", days = 90): Promise<PriceSaleRow[]> {
   try {
@@ -289,7 +330,28 @@ export async function getPriceSales(key: string, scope: string = "raw", days = 9
     );
   } catch (error) {
     if (error instanceof DatabaseUnavailableError) return [];
-    if (isDbNotSetupError(error)) return [];
+    if (isDbNotSetupError(error)) {
+      // A 42703 (missing column) means pre-025: retry with the legacy
+      // columns. A 42P01 (missing table) means pre-012: no sales yet.
+      const code = (error as { code?: unknown }).code;
+      if (code === "42703") {
+        try {
+          const window = Math.max(1, Math.min(365, Math.floor(days) || 90));
+          return await dbQuery<PriceSaleRow>(
+            `SELECT ${SALE_COLS_LEGACY} FROM price_sales
+              WHERE print_key = $1 AND grade_scope = $2
+                AND (sold_at IS NULL OR sold_at >= now() - ($3 || ' days')::interval)
+              ORDER BY sold_at ASC NULLS LAST, fetched_at ASC`,
+            [key, scope, String(window)],
+          );
+        } catch (fallbackError) {
+          if (fallbackError instanceof DatabaseUnavailableError) return [];
+          if (isDbNotSetupError(fallbackError)) return [];
+          throw fallbackError;
+        }
+      }
+      return [];
+    }
     throw error;
   }
 }
