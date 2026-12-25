@@ -51,8 +51,10 @@ const NOTICES: Record<string, string> = {
  * buyer, seller, price, dates, carrier, tracking + live tracking
  * status — and the funnel category routes it to the right questions.
  * The reporter just picks a category and writes what happened. With
- * "Also send this to me in Discord", the bot DMs the ticket already
- * formatted (best-effort — a failed DM never blocks the ticket).
+ * "Keep me updated in Discord", the bot DMs a short confirmation
+ * with a link to the ticket (best-effort — a failed DM never blocks
+ * the ticket); later updates arrive as ticket DMs with the same
+ * link, via the slice-22 notification feed.
  */
 async function createOrderTicket(formData: FormData) {
   "use server";
@@ -136,7 +138,9 @@ async function replyToTicket(formData: FormData) {
   // Slice 22: a reply from someone else pings the reporter — the
   // reporter replying to their own ticket notifies nobody. Best-effort.
   // (Same wiring as POST /api/tickets/[id]; server actions have no
-  // Request, so the origin comes from defaultSiteOrigin().)
+  // Request, so the origin comes from defaultSiteOrigin().) The dedup
+  // key is the reply, not the ticket — every reply is its own update
+  // and its own DM, not just the first one.
   if (user.id !== ticket.reporterId) {
     await emitNotification(
       {
@@ -144,9 +148,9 @@ async function replyToTicket(formData: FormData) {
         type: "ticket_reply",
         title: `Reply on your ticket: ${ticket.subject}`,
         body: `${user.name} replied: “${message.slice(0, 200)}${message.length > 200 ? "…" : ""}”`,
-        link: `/support/tickets/${id}`,
+        link: `/support/tickets?id=${id}`,
         refType: "ticket",
-        refId: id,
+        refId: reply.id,
       },
       defaultSiteOrigin(),
     ).catch(() => undefined);
@@ -164,6 +168,25 @@ async function assignTicket(formData: FormData) {
   const assigneeId = String(formData.get("assignee") ?? "");
   const updated = await defaultTicketStore.assign(id, assigneeId === "me" ? user.id : null, assigneeId === "me" ? user.name : null);
   if (!updated) redirect(`/support/tickets?id=${id}&notice=error`);
+  // A status change is an update for the reporter, same as a reply:
+  // the bot DMs it with a link to the ticket. Best-effort; never the
+  // reporter DMing themself (Dan is both admin and reporter on test
+  // tickets). The dedup key is this change, not the ticket — a ticket
+  // assigned twice notifies twice.
+  if (user.id !== updated.reporterId) {
+    await emitNotification(
+      {
+        userId: updated.reporterId,
+        type: "ticket_assigned",
+        title: `Update on your ticket: ${updated.subject}`,
+        body: assigneeId === "me" ? `${user.name} is looking into it.` : "Your ticket is back in the open queue.",
+        link: `/support/tickets?id=${id}`,
+        refType: "ticket",
+        refId: `${id}::assigned::${updated.updatedAt}`,
+      },
+      defaultSiteOrigin(),
+    ).catch(() => undefined);
+  }
   redirect(`/support/tickets?id=${id}&notice=assigned`);
 }
 
@@ -176,6 +199,22 @@ async function closeTicket(formData: FormData) {
   if (!(await defaultTicketStore.isAdmin(user.id))) redirect(`/support/tickets?id=${id}&notice=error`);
   const updated = await defaultTicketStore.close(id);
   if (!updated) redirect(`/support/tickets?id=${id}&notice=error`);
+  // Same as assign: a close is an update for the reporter, with a
+  // link to the ticket. Best-effort, never a DM to themself.
+  if (user.id !== updated.reporterId) {
+    await emitNotification(
+      {
+        userId: updated.reporterId,
+        type: "ticket_closed",
+        title: `Update on your ticket: ${updated.subject}`,
+        body: "Your ticket was closed.",
+        link: `/support/tickets?id=${id}`,
+        refType: "ticket",
+        refId: `${id}::closed::${updated.updatedAt}`,
+      },
+      defaultSiteOrigin(),
+    ).catch(() => undefined);
+  }
   redirect(`/support/tickets?id=${id}&notice=closed`);
 }
 

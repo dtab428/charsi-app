@@ -1,16 +1,15 @@
 import { CHARSI_GOLD, sendDiscordDM, type DiscordComponent, type DiscordEmbed, type DiscordSendResult } from "./discord";
-import { ticketCategoryLabel, ticketFunnelPrompts } from "./ticket-categories";
 import type { Ticket } from "./tickets";
 
 /**
- * The Discord path for a pre-filled ticket (migration 036): after
- * the web form creates the ticket, the bot DMs the reporter the
- * ticket already formatted — the order facts, the category, and the
- * exact questions the funnel needs next — with a button straight to
- * the ticket on Charsi. The DM is a handoff, not a conversation:
- * the bot does not read DM replies in this slice (the gateway/DM
- * work is a separate build), so the embed says plainly to answer on
- * the ticket page.
+ * The Discord path for a ticket (migration 036, reworked Dec 25
+ * after Dan's read of the form): the DM is an update channel, not a
+ * copy of the ticket. At creation it is a short confirmation — the
+ * card and price, a link to the ticket — and on every later update
+ * (a reply, an assignment, a close) the reporter gets another DM
+ * with the update and the same link, via the slice-22
+ * notification feed. The ticket itself lives on the site; the DM
+ * never dumps the message or the funnel's questions into chat.
  *
  * sendTicketDM never throws: a failed DM returns { ok: false } and
  * the web form tells the user the ticket is open on the site either
@@ -18,35 +17,22 @@ import type { Ticket } from "./tickets";
  * here is the normal signal for that.
  */
 
-/** Pure: the DM embed for a ticket — order facts first, then what the funnel needs next. */
+/** Pure: the DM embed for a ticket — a short confirmation with the ticket link. */
 export function buildTicketDMEmbed(ticket: Ticket, origin: string): DiscordEmbed {
   const lines: string[] = [];
-  if (ticket.category) lines.push(`**${ticketCategoryLabel(ticket.category)}**`);
   if (ticket.orderSnapshot) {
     const snapshot = ticket.orderSnapshot;
     lines.push(
       `${snapshot.cardName}${snapshot.printLabel ? ` · ${snapshot.printLabel}` : ""}${snapshot.condition ? ` · ${snapshot.condition}` : ""} — $${(snapshot.priceCents / 100).toFixed(2)}`,
-      `Ordered ${snapshot.orderDate} · ${snapshot.deliveryStatus}`,
     );
-    if (snapshot.trackingNumber) {
-      lines.push(`Tracking: ${snapshot.carrier ?? "carrier not recorded"} ${snapshot.trackingNumber} · ${snapshot.trackingStatus}`);
-    }
   }
-  lines.push("", ticket.message.length > 500 ? `${ticket.message.slice(0, 499)}…` : ticket.message);
-  if (ticket.category) {
-    lines.push("", "To move this along, support will need:");
-    for (const prompt of ticketFunnelPrompts(ticket.category)) lines.push(`• ${prompt}`);
-    if (ticket.category === "not_as_described" || ticket.category === "damaged") {
-      lines.push("You can add those photos from the ticket page.");
-    }
-  }
-  lines.push("", "Reply on the ticket page — I don't read DMs yet, so answers here won't reach support.");
+  lines.push("Your ticket is open. Dan will reply on the ticket page — I'll DM you here when there's an update.");
   return {
     title: `Ticket opened — ${ticket.subject || "support ticket"}`,
     description: lines.join("\n").slice(0, 4000),
     url: `${origin}/support/tickets?id=${ticket.id}`,
     color: CHARSI_GOLD,
-    footer: { text: "Charsi support — a person (Dan) works through tickets, never an auto-reply." },
+    footer: { text: "Charsi support — replies come from a person (Dan)." },
   };
 }
 

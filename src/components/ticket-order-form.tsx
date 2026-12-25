@@ -159,8 +159,8 @@ export function TicketOrderForm({ orderId, summary, categories, createAction }: 
       <label className="flex cursor-pointer items-start gap-2 text-sm text-[#f3ecdf]">
         <input type="checkbox" name="discordDm" value="yes" className="mt-1 accent-[#d4a574]" />
         <span>
-          Also send this to me in Discord
-          <span className="block text-[#b3a694]">The Charsi bot DMs you the ticket already formatted, with what support needs next.</span>
+          Keep me updated in Discord
+          <span className="block text-[#b3a694]">The Charsi bot DMs you a link to this ticket when it opens, and again when support replies.</span>
         </span>
       </label>
 

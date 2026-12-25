@@ -31,6 +31,8 @@ const EVENT_TYPES = [
   "sale_completed",
   "order_shipped",
   "ticket_reply",
+  "ticket_assigned",
+  "ticket_closed",
   "favorite_listing",
   "favorite_sale",
   "saved_search_listing",

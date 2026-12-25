@@ -755,7 +755,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
           ? " Add photos of the card as you received it from the ticket page — front, back, and every flaw up close."
           : "";
       return {
-        content: `Ticket opened${linkNote}${orderNote}${orderLinked ? " — pre-filled with your order, so support already has the card, price, and tracking." : ""} — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.${photoNote}`,
+        content: `Ticket opened${linkNote}${orderNote}${orderLinked ? " — pre-filled with your order, so support already has the card, price, and tracking." : ""} — see it at ${origin}/support/tickets?id=${ticket.id}. Dan works through tickets there and will reply.${photoNote}`,
         flags: 64,
       };
     };
@@ -1024,7 +1024,7 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
           source: "ask",
         });
         await send({
-          content: `Ticket opened — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`,
+          content: `Ticket opened — see it at ${origin}/support/tickets?id=${ticket.id}. Dan works through tickets there and will reply.`,
           flags: 64,
         });
       } catch {
@@ -1042,7 +1042,7 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
         });
         return Response.json({
           type: 4,
-          data: { content: `Ticket opened — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`, flags: 64 },
+          data: { content: `Ticket opened — see it at ${origin}/support/tickets?id=${ticket.id}. Dan works through tickets there and will reply.`, flags: 64 },
         });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED, flags: 64 } });

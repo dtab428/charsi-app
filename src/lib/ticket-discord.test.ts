@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import { buildTicketDMComponents, buildTicketDMEmbed } from "./ticket-discord";
 import type { Ticket } from "./tickets";
 
-// Ticket DM (migration 036): the bot DMs the reporter the ticket
-// already formatted — order facts, category, and the funnel's next
-// questions — with a button to the ticket page. Pure builders; no
-// test ever DMs anyone.
+// Ticket DM (migration 036, reworked Dec 25 after Dan's read of the
+// form): the DM is an update channel, not a copy of the ticket — a
+// short confirmation (card + price, a link to the ticket) at
+// creation, and an update DM with the same link on every reply or
+// status change via the slice-22 feed. Pure builders; no test ever
+// DMs anyone.
 
 function ticket(): Ticket {
   return {
@@ -49,13 +51,16 @@ function ticket(): Ticket {
 }
 
 describe("buildTicketDMEmbed", () => {
-  it("leads with the order facts and the funnel's next questions", () => {
+  it("is a short confirmation with the ticket link — not a dump of the ticket", () => {
     const embed = buildTicketDMEmbed(ticket(), "https://charsi-app.vercel.app");
     assert.match(embed.title ?? "", /Order not as described/);
     assert.match(embed.description ?? "", /Charizard ex · Obsidian Flames · 125\/197 · PSA 9 — \$1200\.00/);
-    assert.match(embed.description ?? "", /Tracking: USPS 9400111899562968765432 · unknown/);
-    assert.match(embed.description ?? "", /photos of the card exactly as you received it, in your hands/);
-    assert.match(embed.description ?? "", /don't read DMs yet/);
+    assert.match(embed.description ?? "", /Your ticket is open/);
+    assert.match(embed.description ?? "", /DM you here when there's an update/);
+    assert.doesNotMatch(embed.description ?? "", /The card has a crease/);
+    assert.doesNotMatch(embed.description ?? "", /Tracking: USPS/);
+    assert.doesNotMatch(embed.description ?? "", /support will need/);
+    assert.doesNotMatch(embed.description ?? "", /photos of the card exactly as you received it/);
     assert.equal(embed.url, "https://charsi-app.vercel.app/support/tickets?id=00000000-0000-4000-8000-000000000001");
   });
 
@@ -64,7 +69,8 @@ describe("buildTicketDMEmbed", () => {
     plain.category = null;
     plain.orderSnapshot = null;
     const embed = buildTicketDMEmbed(plain, "https://charsi-app.vercel.app");
-    assert.match(embed.description ?? "", /The card has a crease/);
+    assert.match(embed.description ?? "", /Your ticket is open/);
+    assert.doesNotMatch(embed.description ?? "", /The card has a crease/);
     assert.doesNotMatch(embed.description ?? "", /support will need/);
   });
 });

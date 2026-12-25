@@ -124,6 +124,22 @@ export function parseTicketListingRef(value: string | undefined): string | null 
   return match ? match[0].toLowerCase() : null;
 }
 
+/**
+ * Pure: keep an order link only when it is a real order id — a
+ * UUID, the shape of `orders.id`. Demo (seed) orders carry ids like
+ * "demo-1001", which Postgres rejects against the UUID column
+ * (`invalid input syntax for type uuid`, 22P02) and the whole ticket
+ * create then throws — that was the "page couldn't load" when Dan
+ * opened a ticket from a demo order. A non-UUID order is stored
+ * unlinked; the ticket still carries the order facts in its
+ * orderSnapshot, so support sees the card, price, and tracking and
+ * the ticket page still links to the order.
+ */
+export function normalizeTicketOrderId(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null;
+}
+
 export function ticketStatusLabel(status: TicketStatus): string {
   if (status === "assigned") return "Assigned";
   if (status === "closed") return "Closed";
@@ -263,6 +279,7 @@ export const defaultTicketStore: TicketStore = {
   async create(input) {
     const category = isTicketCategory(input.category) ? input.category : null;
     const snapshot = input.orderSnapshot ?? null;
+    const orderId = normalizeTicketOrderId(input.orderId);
     const photoUrls = (input.photoUrls ?? []).filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4);
     let row: TicketDbRow | null;
     try {
@@ -270,7 +287,7 @@ export const defaultTicketStore: TicketStore = {
         `INSERT INTO tickets (reporter_id, reporter_name, subject, message, listing_id, order_id, source, category, order_snapshot)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING ${TICKET_COLS_036}`,
-        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, input.orderId ?? null, input.source, category, snapshot ? JSON.stringify(snapshot) : null],
+        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, orderId, input.source, category, snapshot ? JSON.stringify(snapshot) : null],
       );
     } catch (error) {
       if (!isDbNotSetupError(error)) throw error;
@@ -280,7 +297,7 @@ export const defaultTicketStore: TicketStore = {
         `INSERT INTO tickets (reporter_id, reporter_name, subject, message, listing_id, order_id, source)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING ${TICKET_COLS}`,
-        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, input.orderId ?? null, input.source],
+        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, orderId, input.source],
       );
     }
     if (!row) throw new Error("Ticket was not created.");
@@ -442,7 +459,7 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
         subject: input.subject,
         message: input.message,
         listingId: input.listingId ?? null,
-        orderId: input.orderId ?? null,
+        orderId: normalizeTicketOrderId(input.orderId),
         source: input.source,
         status: "open",
         assigneeId: null,
