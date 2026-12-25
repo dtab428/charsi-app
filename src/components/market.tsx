@@ -44,9 +44,19 @@ const BADGE_STYLE: Record<FeedSource, string> = {
   pin: "bg-[#d4a574]/25 text-[#ecd0ab]",
 };
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+function Chip({
+  active,
+  onClick,
+  children,
+  className,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <Button type="button" size="xs" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className="rounded-full">
+    <Button type="button" size="xs" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className={`rounded-full ${className ?? ""}`}>
       {children}
     </Button>
   );
@@ -87,19 +97,28 @@ export function ConditionControls({
   }
   return (
     <>
-      <Group label={label}>
-        <Chip active={condition === "all"} onClick={() => pick("all")}>
-          All
-        </Chip>
-        <Chip active={condition === "raw"} onClick={() => pick("raw")}>
-          Raw
-        </Chip>
-        {COMPANIES.map((company) => (
-          <Chip key={company} active={condition === company} onClick={() => pick(company)}>
-            <GraderLogo company={company} className="h-5 w-auto" />
+      {/* The grader row is one row, always: the label sits above the
+          pills on a phone, and the seven pills share the row equally
+          (flex-1, no wrap), so SGC never lands alone on a second line
+          — it did, at 390px, when the label sat inline and the row
+          wrapped (Dan, Dec 25). On wider screens the pills size
+          naturally and the label sits inline again. */}
+      <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center">
+        <span className="mr-1 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">{label}</span>
+        <div className="flex flex-nowrap items-center gap-1 max-sm:w-full">
+          <Chip active={condition === "all"} onClick={() => pick("all")} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+            All
           </Chip>
-        ))}
-      </Group>
+          <Chip active={condition === "raw"} onClick={() => pick("raw")} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+            Raw
+          </Chip>
+          {COMPANIES.map((company) => (
+            <Chip key={company} active={condition === company} onClick={() => pick(company)} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+              <GraderLogo company={company} />
+            </Chip>
+          ))}
+        </div>
+      </div>
       {condition === "raw" && onWear ? (
         <Group label="Wear">
           <Chip active={wear === "any"} onClick={() => onWear("any")}>
