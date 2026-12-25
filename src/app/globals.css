@@ -203,6 +203,40 @@
   animation: charsi-shimmer 1.6s linear infinite;
 }
 
+/* Loading skeleton bar (Dec 25, Desk dropdown): a shimmer block in
+ * the shape of the content that will land in its place — same
+ * keyframes as the shimmer text, ink at low opacity on the cream
+ * dropdown so the bars read as placeholders, not content. */
+.charsi-skeleton {
+  background: linear-gradient(
+    100deg,
+    rgba(36, 28, 20, 0.1) 35%,
+    rgba(36, 28, 20, 0.22) 50%,
+    rgba(36, 28, 20, 0.1) 65%
+  );
+  background-size: 200% auto;
+  animation: charsi-shimmer 1.6s linear infinite;
+}
+
+/* Desk textarea line treatments (Dec 25, Dan on his phone): a matched
+ * line reads as resolved — deep leaf green, slightly bolder — while a
+ * line that still needs work stays visibly distinct from it. The bold
+ * is a text-shadow, not a font-weight: the overlay text must wrap on
+ * exactly the same rows as the textarea text underneath it, and a
+ * heavier weight would change glyph widths and shift the wraps. */
+.desk-line-matched {
+  color: #2e5d3a;
+  text-shadow: 0 0 0.6px currentColor;
+}
+
+.desk-line-needs-variant {
+  color: #241c14;
+}
+
+.desk-line-unmatched {
+  color: rgb(36 28 20 / 0.5);
+}
+
 /* Small in-flight spinner: a plain ring, no emoji, no icon font. */
 .charsi-spinner {
   display: inline-block;
@@ -223,6 +257,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .charsi-shimmer-text,
+  .charsi-skeleton,
   .charsi-spinner {
     animation: none;
   }

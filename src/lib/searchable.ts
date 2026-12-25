@@ -71,6 +71,8 @@ function scoreTokens(
   setTokens: Set<string>,
   qTokens: string[],
   qNorm: string,
+  /** The set-alias phrases of this card's set ("base set" → Base). */
+  setAliasPhrases: ReadonlySet<string> = new Set(),
 ): number {
   if (displayNorm === qNorm) return 95;
   if (displayNorm.startsWith(qNorm)) return 85;
@@ -83,6 +85,16 @@ function scoreTokens(
     if (tokens.has(token)) return true;
     if (token.length < 2) return false;
     for (const cardToken of tokens) if (cardToken.startsWith(token)) return true;
+    // A one-letter misspelling still counts: "charzard" must match
+    // "charizard" (Dec 25, Dan on his phone: the messy-sample line
+    // "charzard base set 4" suggested nothing at all). Short tokens
+    // stay exact/prefix-only — a one-edit match on two or three
+    // letters is noise, not a signal.
+    if (token.length < 4) return false;
+    for (const cardToken of tokens) {
+      if (cardToken.length < 4) continue;
+      if (withinOneEdit(token, cardToken)) return true;
+    }
     return false;
   };
   const matched = qTokens.filter(tokenMatches).length;
@@ -90,7 +102,13 @@ function scoreTokens(
   if (matched === 0) return 0;
   const leftover = qTokens.filter((token) => !tokenMatches(token));
   const setHits = leftover.filter((token) => setTokens.has(token)).length;
-  return 40 + matched * 10 + setHits * 5;
+  // The leftover words spelling out the set's own alias phrase are a
+  // stronger signal than the same words scattered across a longer set
+  // name: "base set" IS Base (base1), while "Base Set 2" (base4) only
+  // happens to contain both words — without this the wrong #4
+  // Charizard outranked the Base Set one on the messy-sample line.
+  const setAliasHit = leftover.length > 0 && setAliasPhrases.has(leftover.join(" "));
+  return 40 + matched * 10 + setHits * 5 + (setAliasHit ? 10 : 0);
 }
 
 export function suggestItems(
@@ -148,21 +166,46 @@ export function suggestItems(
   // 2. Cards whose search tokens cover the query (exact token or
   // prefix, so "char" finds Charizard while the user is still typing).
   const candidateIndices = new Set<number>();
+  const hitTokens = new Set<string>();
   for (const token of matchTokens) {
     for (const [key, bucket] of catalog.tokenIndex) {
       if (key === token || key.startsWith(token)) {
+        hitTokens.add(token);
         for (const index of bucket) candidateIndices.add(index);
       }
     }
   }
-  // 3. Typo fallback: one edit off a dictionary word, same first letter.
-  if (candidateIndices.size === 0 && matchTokens.length === 1) {
-    const token = matchTokens[0] ?? "";
+  // 3. Typo fallback: one edit off a dictionary word, same first
+  // letter — per token, not just for a one-word query. A misspelling
+  // inside a longer line ("charzard base set 4", Dec 25, Dan on his
+  // phone) used to collect no candidates at all, because the old
+  // fallback only ran when the whole query was a single token and no
+  // other token had matched. Tokens that already hit stay as they are;
+  // only the ones that missed get the one-edit expansion, so a typo
+  // never floods the list with unrelated cards.
+  for (const token of matchTokens) {
+    if (hitTokens.has(token) || token.length < 4) continue;
     for (const word of catalog.dictionary.get(token[0] ?? "") ?? []) {
       if (!withinOneEdit(token, word)) continue;
       for (const index of catalog.tokenIndex.get(word) ?? []) candidateIndices.add(index);
     }
   }
+  // Set-alias phrases per set ("base set" → base1), for the exact-phrase
+  // bonus in scoreTokens below.
+  const setAliasPhrases = new Map<string, Set<string>>();
+  for (const alias of catalog.aliases) {
+    const phrase = normalize(alias.phrase);
+    if (!phrase) continue;
+    for (const setId of alias.sets) {
+      let phrases = setAliasPhrases.get(setId);
+      if (!phrases) {
+        phrases = new Set();
+        setAliasPhrases.set(setId, phrases);
+      }
+      phrases.add(phrase);
+    }
+  }
+
   for (const index of candidateIndices) {
     const card = catalog.cards[index];
     if (!card) continue;
@@ -175,6 +218,7 @@ export function suggestItems(
       setTokens,
       matchTokens,
       qNorm,
+      setAliasPhrases.get(card.set) ?? new Set(),
     );
     if (score <= 0) continue;
     push({

@@ -174,7 +174,17 @@ export type ParsedLine = {
 };
 
 export function normalize(value: string): string {
+  // Catalog names carry the ★ glyph for gold-star cards ("Espeon ★"),
+  // and the glyph is the card's identity — stripping it collapsed
+  // "Espeon ★ 16" into "espeon 16", which resolves to the Sandstorm
+  // Espeon #16 instead of Gold Star Espeon, POP Series 5 #16 (Dec 25,
+  // Dan on his phone: the pull overwrote his pick with the wrong #16).
+  // Expand the glyphs to the words the catalog already indexes them
+  // under (catalogSearchTokens does the same on the card side), so the
+  // query and the index agree.
   return value
+    .replace(/★/g, " gold star ")
+    .replace(/☆/g, " star ")
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")

@@ -85,6 +85,17 @@ function pulledMatch(item: DeskItem, quotes: Record<string, PriceQuote | null | 
  * line still reads exactly as pulled (item.raw); otherwise a dropdown
  * pick recorded for that line index counts while the line still names
  * the picked card's number. Everything else is unmatched.
+ *
+ * A newline must only split lines, never clear matched state (Dec 25,
+ * Dan on his phone: pressing Enter on the top line unmatched every
+ * line below). Picks and pulled items are recorded by line INDEX, so
+ * inserting a line above shifts every index below by one and the old
+ * slot lookup aligns each pick with the wrong line. The match is
+ * therefore by CONTENT first, position second: an exact slot hit wins,
+ * but a pick or pulled item whose line moved still attaches to the
+ * line that still reads as it did — each consumed once per render, so
+ * two identical lines share one pick between them instead of both
+ * claiming it.
  */
 export function lineMatchStates(
   lines: string[],
@@ -92,14 +103,33 @@ export function lineMatchStates(
   items: DeskItem[],
   quotes: Record<string, PriceQuote | null | undefined>,
 ): LineMatch[] {
+  const usedItems = new Set<DeskItem>();
+  const usedPickSlots = new Set<number>();
+  const pickEntries = Object.entries(picks).map(([slot, pick]) => [Number(slot), pick] as const);
   return lines.map((line, index) => {
-    const pulled = items.find((item) => item.slot === index && item.raw === line);
+    const pulled =
+      items.find((item) => !usedItems.has(item) && item.slot === index && item.raw === line) ??
+      items.find((item) => !usedItems.has(item) && item.raw === line);
     if (pulled) {
       const verdict = pulledMatch(pulled, quotes);
-      if (verdict) return verdict;
+      if (verdict) {
+        usedItems.add(pulled);
+        return verdict;
+      }
     }
-    const pick = picks[index];
-    if (pick && pick.number && line.includes(pick.number)) {
+    // The pick recorded for this slot first (the common case), then any
+    // still-unused pick whose line moved here — a newline above shifts
+    // every slot below by one, and the match must follow the content.
+    const pickEntry =
+      pickEntries.find(
+        ([slot, candidate]) => slot === index && !usedPickSlots.has(slot) && pickStillApplies(line, candidate),
+      ) ??
+      pickEntries.find(
+        ([slot, candidate]) => !usedPickSlots.has(slot) && pickStillApplies(line, candidate),
+      );
+    if (pickEntry) {
+      const [, pick] = pickEntry;
+      usedPickSlots.add(pickEntry[0]);
       return {
         state: pick.finish ? "matched" : "needs-variant",
         image: pick.image,
@@ -109,6 +139,42 @@ export function lineMatchStates(
     }
     return { state: "unmatched", image: null, name: line.trim(), finish: null };
   });
+}
+
+/**
+ * True while a recorded pick still describes a line: the line names
+ * the picked card's number AND the picked card's name. The name check
+ * matters because a bare number is a substring of other numbers —
+ * without it a "Dark Dragonite 15" pick could attach to
+ * "Mew ex 151 · Holo" through the "15" inside "151", or to a different
+ * card that happens to share the number.
+ */
+export function pickStillApplies(line: string, pick: LinePick): boolean {
+  if (!pick.number || !line.includes(pick.number)) return false;
+  return line.toLowerCase().includes(pick.name.toLowerCase());
+}
+
+/**
+ * How a textarea line reads once it is matched (Dec 25, Dan on his
+ * phone: at a glance it has to be obvious what got matched and what
+ * didn't — the thumbnail alone wasn't enough). Matched lines are a
+ * deep leaf green and slightly bolder; lines that still need work stay
+ * in the ink, full-strength when the card is known but the printing
+ * isn't, faded when nothing matched yet. The bold is a text-shadow,
+ * not a font-weight: a heavier weight would change glyph widths and
+ * the overlay text would wrap on different rows than the textarea
+ * text underneath it — the shadow thickens the strokes without
+ * moving a single wrap.
+ */
+export function lineTextClass(state: LineMatchState): string {
+  switch (state) {
+    case "matched":
+      return "desk-line-matched";
+    case "needs-variant":
+      return "desk-line-needs-variant";
+    default:
+      return "desk-line-unmatched";
+  }
 }
 
 function GutterThumb({ match }: { match: LineMatch }) {

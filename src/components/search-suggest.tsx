@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { finishLabel, type Finish } from "@/lib/format";
 import type { LineFinish } from "@/lib/parse";
 import { finishesForCard } from "@/lib/prints";
@@ -34,9 +34,74 @@ export function caretLineTopPx(lineHeights: number[], lineIndex: number): number
   return top;
 }
 
+/** Gap between the caret line and the dropdown, either side. */
+export const DROPDOWN_GAP_PX = 8;
+
 /** Dropdown top, in px from the wrapper's top: below the caret line, minus how far the box scrolled. */
 export function dropdownAnchorTopPx(args: { lineTop: number; lineHeight: number; scrollTop: number; gap?: number }): number {
-  return args.lineTop - args.scrollTop + args.lineHeight + (args.gap ?? 8);
+  return args.lineTop - args.scrollTop + args.lineHeight + (args.gap ?? DROPDOWN_GAP_PX);
+}
+
+/**
+ * Minimum room below the caret line for the dropdown to open downward
+ * (Dec 25, Dan on phone: with the keyboard up, the iOS autofill bar
+ * sits right above it, so a low caret line leaves almost no visible
+ * room below — the dropdown must flip above the line instead of
+ * sliding under the OS bar, which no web code can move). Two result
+ * rows plus the chips row.
+ */
+export const DROPDOWN_MIN_SPACE_BELOW_PX = 140;
+
+/** True when the caret line is too close to the bottom of the visible viewport for the dropdown to open below it. */
+export function dropdownFlipsAbove(args: { caretBottomViewportY: number; viewportHeight: number; minSpaceBelow?: number }): boolean {
+  return args.viewportHeight - args.caretBottomViewportY < (args.minSpaceBelow ?? DROPDOWN_MIN_SPACE_BELOW_PX);
+}
+
+/**
+ * Dropdown top (px from the wrapper's top) when opening ABOVE the
+ * caret line: rendered with translateY(-100%), so its bottom edge
+ * sits `gap` above the caret line's top and it grows upward.
+ */
+export function dropdownAboveTopPx(args: { lineTop: number; scrollTop: number; gap?: number }): number {
+  return args.lineTop - args.scrollTop - (args.gap ?? DROPDOWN_GAP_PX);
+}
+
+/**
+ * How long a suggestion fetch must run before the dropdown shows its
+ * loading skeleton (Dec 25, Dan on phone: no loading state was visible
+ * while the first fetch ran). Fast results never flash a skeleton;
+ * a slow fetch carries the user with skeleton rows shaped like the
+ * real rows that will land in their place.
+ */
+export const SUGGEST_SKELETON_DELAY_MS = 200;
+
+/**
+ * Whether the suggestion fetch runs for the line under the caret
+ * (Dec 25, Dan on his phone: after a pick, deleting the text and
+ * retyping on a fresh line opened NO picker at all until the page was
+ * refreshed). The old gate was "typed since focus" — a ref set only in
+ * onFocus, and only when the focused line wasn't the just-picked one.
+ * On iOS the keyboard stays up and focus never leaves the box, so
+ * after a pick that ref stayed false for the whole session and every
+ * later keystroke early-returned before fetching. The gate is now
+ * about the LINE, not the focus session: a line fetches unless it is
+ * the just-picked line (still being written back) or the already-picked
+ * line untouched since focus (refocus must not re-open a made match).
+ * Any edit since focus — including a delete-and-retype on a new line —
+ * fetches.
+ */
+export function suggestFetchDecision(args: {
+  show: boolean;
+  focused: boolean;
+  line: string;
+  pickedLine: string | null;
+  lastPickedLine: string | null;
+  lineAtFocus: string | null;
+}): "fetch" | "skip" | "picked" {
+  if (!args.show || !args.focused) return "skip";
+  if (args.line === args.pickedLine) return "picked";
+  if (args.line === args.lastPickedLine && args.line === args.lineAtFocus) return "skip";
+  return "fetch";
 }
 
 /**
@@ -66,9 +131,12 @@ export function dropdownAnchorTopPx(args: { lineTop: number; lineHeight: number;
  * load. The Desk restores the saved list into the box on mount, so the
  * first line already has a name and the old effect fetched and opened
  * with no focus and no typing at all. It now opens only while the box
- * has focus AND the user has typed since focusing — a restored list,
- * a shared link, or "Use a messy sample" all leave it closed until
- * the user actually types on a line.
+ * has focus — a restored list, a shared link, or "Use a messy sample"
+ * all leave it closed until the user actually focuses the box. And it
+ * never strands itself closed: the gate is the line, not the focus
+ * session (see suggestFetchDecision) — after a pick, deleting the
+ * text and retyping on a fresh line fetches again, with no page
+ * refresh and no need to blur and refocus first.
  *
  * Variants (same call): the finish the user typed ("reverse holo") is a
  * qualifier like the grade — it shows as a chip in "Heard as", rides on
@@ -119,6 +187,7 @@ export function SearchSuggest({
   disabled = false,
   className,
   anchorTopPx = null,
+  anchorAboveTopPx = null,
   onSelect,
   children,
 }: {
@@ -131,6 +200,13 @@ export function SearchSuggest({
    * to sitting below the whole box (top-full) — the old anchor.
    */
   anchorTopPx?: number | null;
+  /**
+   * Dropdown top in px from the wrapper's top when it opens ABOVE
+   * the caret line (flip: no room below). Rendered with
+   * translateY(-100%), so its bottom edge sits just above the caret
+   * line. When null the dropdown never flips and stays below.
+   */
+  anchorAboveTopPx?: number | null;
   onSelect: (line: string, pick?: SearchPick) => void;
   children: ReactNode;
 }) {
@@ -146,16 +222,31 @@ export function SearchSuggest({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  // Flip above the caret line when there is no room below it — set
+  // by the layout effect below, which measures against the visual
+  // viewport (the visible height with the keyboard up).
+  const [flipAbove, setFlipAbove] = useState(false);
+  // The loading skeleton (Dec 25, Dan on phone): the first fetch
+  // opened nothing until it resolved, so a slow fetch left the user
+  // staring at a bare line with no sign anything was happening. The
+  // skeleton only appears once the fetch has run past
+  // SUGGEST_SKELETON_DELAY_MS — instant results never flash it.
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const skeletonTimerRef = useRef<number | null>(null);
   const requestId = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  // Focus + typing gate (Dec 25, third bug): the dropdown opens only
-  // while the box has focus AND the user has typed since focusing.
-  // A restored list, a shared link, or "Use a messy sample" all set
-  // the text programmatically — no focus, no input event — so the
-  // dropdown stays closed on load until the user actually types.
+  // Focus gate (Dec 25, third bug): the dropdown opens only while the
+  // box has focus. A restored list, a shared link, or "Use a messy
+  // sample" all set the text programmatically — no focus — so the
+  // dropdown stays closed on load until the user actually focuses the
+  // box. Which line fetches is decided by suggestFetchDecision.
   const [focused, setFocused] = useState(false);
-  const typedSinceFocusRef = useRef(false);
+  // The line under the caret when focus entered the box. The fetch
+  // gate compares against it (see suggestFetchDecision): a line that
+  // changed since focus is always fetched, so delete-and-retype can
+  // never strand the picker closed.
+  const lineAtFocusRef = useRef<string | null>(null);
   // The line the last pick wrote back. The Desk sets the textarea to it,
   // which re-runs the fetch effect below — without this the dropdown pops
   // back open on the fetch success ~150ms after every tap. Consumed (set
@@ -189,6 +280,7 @@ export function SearchSuggest({
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         setOpen(false);
+        hideSkeleton();
         setPendingId(null);
         pendingRef.current = null;
         setExpandedId(null);
@@ -199,18 +291,67 @@ export function SearchSuggest({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
+  // Hides the loading skeleton and cancels its delayed appearance.
+  function hideSkeleton() {
+    if (skeletonTimerRef.current != null) {
+      window.clearTimeout(skeletonTimerRef.current);
+      skeletonTimerRef.current = null;
+    }
+    setShowSkeleton(false);
+  }
+
+  // Flip above the caret line when there is no room below it (Dec 25,
+  // Dan on phone: the iOS autofill bar + keyboard). The wrapper's top
+  // plus the dropdown anchor gives the caret line's bottom in viewport
+  // coordinates; the visual viewport is the visible height with the
+  // keyboard up. Re-measured on every anchor change and on resize /
+  // scroll, so opening the keyboard flips the dropdown live. The flip
+  // only moves the dropdown — it never moves the caret line or the
+  // text, so nothing the user typed ever jumps.
+  useLayoutEffect(() => {
+    if (anchorTopPx == null) return;
+    const update = () => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const caretBottomY = wrap.getBoundingClientRect().top + anchorTopPx - DROPDOWN_GAP_PX;
+      const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+      setFlipAbove((current) => {
+        const next = dropdownFlipsAbove({ caretBottomViewportY: caretBottomY, viewportHeight });
+        return current === next ? current : next;
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, { passive: true });
+    window.visualViewport?.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
+      window.visualViewport?.removeEventListener("resize", update);
+    };
+  }, [anchorTopPx, open, showSkeleton]);
+
   useEffect(() => {
     if (line !== lastPickedLineRef.current) lastPickedLineRef.current = null;
-    if (!show) return;
-    // No focus or no typing since focus: a restored/shared/sample list
-    // must not pop the dropdown open on load.
-    if (!focused || !typedSinceFocusRef.current) return;
-    if (line === pickedLineRef.current) {
+    const decision = suggestFetchDecision({
+      show,
+      focused,
+      line,
+      pickedLine: pickedLineRef.current,
+      lastPickedLine: lastPickedLineRef.current,
+      lineAtFocus: lineAtFocusRef.current,
+    });
+    if (decision === "skip") {
+      hideSkeleton();
+      return;
+    }
+    if (decision === "picked") {
       // The line this effect ran for is the one the user just picked:
       // no fetch, and stay closed even if a stale fetch resolved first
       // — unless a finish is still resolving for that pick, in which
       // case the dropdown stays open on the pending row.
       pickedLineRef.current = null;
+      hideSkeleton();
       if (pendingRef.current === null) setOpen(false);
       return;
     }
@@ -218,17 +359,27 @@ export function SearchSuggest({
     requestId.current = id;
     const timer = window.setTimeout(() => {
       setLoading(true);
+      // The skeleton appears only if this fetch is still out after
+      // the delay — a fast result never flashes it. The clock
+      // restarts on every keystroke, so the skeleton only shows
+      // once the user has paused and the fetch is still running.
+      if (skeletonTimerRef.current != null) window.clearTimeout(skeletonTimerRef.current);
+      skeletonTimerRef.current = window.setTimeout(() => setShowSkeleton(true), SUGGEST_SKELETON_DELAY_MS);
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
       void fetch(`/api/suggest?q=${encodeURIComponent(line)}`, { signal: controller.signal })
         .then(async (response) => {
-          if (!response.ok) return;
+          if (!response.ok) {
+            if (requestId.current === id) hideSkeleton();
+            return;
+          }
           const payload = (await response.json()) as SuggestPayload;
           if (requestId.current !== id) return;
           // A pick landed while this fetch was out — the user already
           // chose; never re-open on a stale result.
           if (pickedLineRef.current !== null) return;
+          hideSkeleton();
           setResult({ q: line, suggestions: payload.suggestions ?? [] });
           setOpen(true);
           setActive(-1);
@@ -236,6 +387,7 @@ export function SearchSuggest({
         .catch(() => {
           // A failed suggestion fetch never blocks typing — the line
           // still pulls as typed.
+          if (requestId.current === id) hideSkeleton();
         })
         .finally(() => {
           if (requestId.current === id) setLoading(false);
@@ -256,6 +408,7 @@ export function SearchSuggest({
     const next = canonicalQueryLine(lineParsed, suggestion.name, suggestion.kind === "card" ? suggestion.number : null);
     pickedLineRef.current = next;
     lastPickedLineRef.current = next;
+    hideSkeleton();
     if (!keepOpen) {
       setOpen(false);
       setPendingId(null);
@@ -370,7 +523,7 @@ export function SearchSuggest({
     }
   };
 
-  const visible = open && show;
+  const visible = (open || showSkeleton) && show;
   return (
     <div
       ref={wrapRef}
@@ -378,16 +531,19 @@ export function SearchSuggest({
       onKeyDown={onKeyDown}
       onFocus={() => {
         setFocused(true);
-        // Refocus on a line that never got a pick re-opens the drawer,
-        // so the match can still be made (Dec 25, Dan on phone: tap
-        // away by mistake, come back, the drawer must come back). A
-        // line that was already picked stays closed — the match is
-        // made; the user edits it to re-match.
-        if (line !== lastPickedLineRef.current) typedSinceFocusRef.current = true;
+        // The line under the caret when focus entered the box — the
+        // fetch gate compares against it, so refocus on a line that
+        // never got a pick re-opens the drawer (Dec 25, Dan on phone:
+        // tap away by mistake, come back, the drawer must come back)
+        // while refocus on an already-picked line stays closed. The
+        // line is recorded on every focus entry, so a later edit in
+        // the same focus session still fetches.
+        lineAtFocusRef.current = line;
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setOpen(false);
+          hideSkeleton();
           setFocused(false);
           setPendingId(null);
           pendingRef.current = null;
@@ -399,8 +555,14 @@ export function SearchSuggest({
       {children}
       {visible ? (
         <div
-          className={`absolute inset-x-0 z-30 overflow-hidden rounded-2xl border border-[#241c14]/15 bg-[#efe6d4] text-[#241c14] shadow-[0_18px_45px_rgba(0,0,0,0.35)] ${anchorTopPx == null ? "top-full mt-2" : "transition-[top] duration-150 ease-out"}`}
-          style={anchorTopPx != null ? { top: anchorTopPx } : undefined}
+          className={`absolute inset-x-0 z-30 overflow-hidden rounded-2xl border border-[#241c14]/15 bg-[#efe6d4] text-[#241c14] shadow-[0_18px_45px_rgba(0,0,0,0.35)] ${anchorTopPx == null ? "top-full mt-2" : "transition-[top,transform] duration-150 ease-out"}`}
+          style={
+            anchorTopPx != null
+              ? flipAbove
+                ? { top: anchorAboveTopPx ?? anchorTopPx, transform: "translateY(-100%)" }
+                : { top: anchorTopPx }
+              : undefined
+          }
         >
           <div
             className={`grid transition-[grid-template-rows] duration-150 ease-out ${parsed.chips.length > 0 ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
@@ -418,7 +580,24 @@ export function SearchSuggest({
               ) : null}
             </div>
           </div>
-          {suggestions.length === 0 && (loading || !tried) ? (
+          {showSkeleton && suggestions.length === 0 ? (
+            // Loading skeleton (Dec 25, Dan on phone): the same shape
+            // as a real result row — thumbnail block plus name and
+            // detail bars — so the rows that land in its place never
+            // move anything. Only shown once the fetch has run past
+            // the delay; fast results never flash it.
+            <ul aria-label="Loading matches" aria-busy="true" className="py-1">
+              {[0, 1, 2].map((row) => (
+                <li key={row} className="flex min-h-[44px] w-full items-center gap-3 px-3 py-2" aria-hidden="true">
+                  <span className="charsi-skeleton h-11 w-8 shrink-0 rounded-sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="charsi-skeleton block h-3.5 w-3/5 rounded" />
+                    <span className="charsi-skeleton mt-1.5 block h-3 w-2/5 rounded" />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : suggestions.length === 0 && (loading || !tried) ? (
             <p className="px-3 py-3 text-sm text-[#241c14]/60">
               <span className="charsi-shimmer-text">Looking through the catalog…</span>
             </p>
