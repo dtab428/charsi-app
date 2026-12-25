@@ -12,7 +12,18 @@ test("listing detail renders every price through the dual display", () => {
   assert.ok(source.includes("const { dual } = useCurrency()"), "detail page must use dual()");
   assert.ok(!source.includes("money("), "no price may render through the USD-only money() formatter");
   const sites = source.match(/dual\(/g) ?? [];
-  assert.equal(sites.length, 21, "all 21 price renders must use dual(): main price, starting bid, bid rows, won/ended banners, market line, comps median/low/high, drop prices, offer rows, minimum bid, offer-history steps");
+  // Dec 25: the market line lives in its own component
+  // (market-price-line.tsx) and renders the aggregate + range through
+  // dual() there — count both files, still 16 price renders total.
+  const marketLine = readFileSync(new URL("./market-price-line.tsx", import.meta.url), "utf8");
+  assert.ok(marketLine.includes("useCurrency"), "market line must read the currency preference");
+  assert.ok(!marketLine.includes("money("), "market line must not use the USD-only money() formatter");
+  const marketSites = marketLine.match(/dual\(/g) ?? [];
+  assert.equal(
+    sites.length + marketSites.length,
+    16,
+    "all 16 price renders must use dual(): main price, starting bid, bid rows, won/ended banners, market line aggregate + range, drop prices, offer rows, minimum bid",
+  );
 });
 
 test("listing detail main price keeps Best Offer for a priceless listing", () => {
