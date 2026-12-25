@@ -88,6 +88,9 @@ export default async function StorefrontPage({
           <Link href={`/listings?guild=${config.guildId}`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#ecd0ab] hover:underline">
             All listings in the marketplace →
           </Link>
+          <Link href={`/servers/digests/${config.guildId}`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#ecd0ab] hover:underline">
+            This server’s digest →
+          </Link>
         </div>
         {unconfigured ? (
           <DatabaseSetupNotice />

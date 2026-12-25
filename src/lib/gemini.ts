@@ -26,6 +26,8 @@ export type GeminiDeps = {
   fetchImpl?: typeof fetch;
   /** Override for tests — defaults to process.env.GEMINI_API_KEY. */
   apiKey?: string;
+  /** Max output tokens — defaults to 256 (short answers). Digests pass 1024. */
+  maxOutputTokens?: number;
 };
 
 type GeminiResponse = {
@@ -43,7 +45,7 @@ export async function generateAnswer(prompt: string, deps: GeminiDeps = {}): Pro
       headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 256 },
+        generationConfig: { temperature: 0.3, maxOutputTokens: deps.maxOutputTokens ?? 256 },
       }),
       signal: AbortSignal.timeout(20000),
     });
