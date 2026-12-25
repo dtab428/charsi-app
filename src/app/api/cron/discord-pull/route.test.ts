@@ -4,8 +4,8 @@ import { buildPullRunStats } from "@/lib/discord-scrape-store";
 
 // Discord pull route — per-run stats (spec §15.1, migration 028).
 //
-// The route runs for real (real buildPullRunStats, real recordPullRun
-// call site); only the edges are stubbed, via require-cache injection
+// The route runs for real (real buildPullRunStats, real
+// startPullRun/finishPullRun call sites); only the edges are stubbed, via require-cache injection
 // before the route module is first loaded — `mock.module` is ESM-only
 // and tsx compiles these tests to CJS, and the compiled module
 // exports are non-configurable getters, so injection is the way the
@@ -29,8 +29,12 @@ let fetchBehavior: FetchBehavior = "messages";
 type ImportBehavior = "priced" | "no-price" | "no-match";
 let importBehavior: ImportBehavior = "priced";
 
-/** Stats objects the route handed to recordPullRun, in call order. */
+/** Stats objects the route handed to finishPullRun, in call order. */
 const recordedRuns: unknown[] = [];
+/** Ids the route opened with startPullRun, in call order. */
+const startedRuns: unknown[] = [];
+/** { id, stats } pairs the route handed to finishPullRun, in call order. */
+const finishedRuns: { id: unknown; stats: unknown }[] = [];
 
 const message = {
   id: "120000000000000001",
@@ -59,9 +63,15 @@ before(async () => {
     listImportedMessageIds: async () => new Set<string>(),
     markChannelSeen: async () => undefined,
     // The real buildPullRunStats — the fold under test stays real;
-    // only the DB write is captured.
+    // only the DB writes are captured. startPullRun opens row 7;
+    // finishPullRun closes it with the final stats.
     buildPullRunStats,
-    recordPullRun: async (stats: unknown) => {
+    startPullRun: async () => {
+      startedRuns.push(7);
+      return 7;
+    },
+    finishPullRun: async (id: unknown, stats: unknown) => {
+      finishedRuns.push({ id, stats });
       recordedRuns.push(stats);
     },
   });
@@ -124,6 +134,8 @@ function reset() {
   fetchBehavior = "messages";
   importBehavior = "priced";
   recordedRuns.length = 0;
+  startedRuns.length = 0;
+  finishedRuns.length = 0;
 }
 
 describe("GET /api/cron/discord-pull — per-run stats", () => {
@@ -149,6 +161,22 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     assert.deepEqual(run.errors, []);
   });
 
+  it("opens the run row before any work and finishes the same row", async () => {
+    reset();
+    const response = await GET(request());
+    assert.equal(response.status, 200);
+
+    // One row per run: opened at the start, finished at the end with
+    // the final stats — never two inserts, never a vanished run.
+    assert.deepEqual(startedRuns, [7]);
+    assert.equal(finishedRuns.length, 1);
+    assert.equal(finishedRuns[0].id, 7);
+    assert.equal(finishedRuns[0].stats, recordedRuns[0]);
+    const run = recordedRuns[0] as { messagesFetched: number; draftsCreated: number };
+    assert.equal(run.messagesFetched, 1);
+    assert.equal(run.draftsCreated, 1);
+  });
+
   it("records the run with a timeout error when the channel fetch throws", async () => {
     reset();
     fetchBehavior = "throw";
@@ -158,6 +186,11 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
     assert.equal(body.channels[0].error, "Discord did not answer in time.");
+
+    // Even a failed run opens and finishes its row.
+    assert.deepEqual(startedRuns, [7]);
+    assert.equal(finishedRuns.length, 1);
+    assert.equal(finishedRuns[0].id, 7);
 
     assert.equal(recordedRuns.length, 1);
     const run = recordedRuns[0] as { messagesFetched: number; draftsCreated: number; errors: unknown[] };

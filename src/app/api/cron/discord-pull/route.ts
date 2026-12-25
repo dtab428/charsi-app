@@ -1,7 +1,7 @@
 import { getCatalog } from "@/lib/catalog";
 import { processPendingBackfills } from "@/lib/discord-backfill";
 import { discordScrapeConfigured, fetchChannelMessages, newestMessageId } from "@/lib/discord-scrape";
-import { buildPullRunStats, listEnabledChannels, listImportedMessageIds, markChannelSeen, recordPullRun } from "@/lib/discord-scrape-store";
+import { buildPullRunStats, finishPullRun, listEnabledChannels, listImportedMessageIds, markChannelSeen, startPullRun } from "@/lib/discord-scrape-store";
 import { importDiscordPost, sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
 import { cronGuard, dbErrorResponse, noStore } from "@/lib/market-guard";
 import { appOrigin } from "@/lib/session";
@@ -82,12 +82,16 @@ export async function GET(request: Request) {
   if (!discordScrapeConfigured()) {
     return Response.json({ ok: false, unconfigured: true, error: "Discord bot is not configured. Set DISCORD_BOT_TOKEN in Vercel, then redeploy." }, { status: 503 });
   }
-  // Per-run stats (spec §15.1, migration 028): the row is recorded
-  // on both paths below — success and the outer catch — so a run that
-  // fails partway still leaves a row with partial counts + errors.
+  // Per-run stats (spec §15.1, migration 028): the row is opened
+  // BEFORE any work and finished at the end (or in the catch) — a run
+  // that dies mid-flight still leaves a visible row saying it never
+  // finished, instead of vanishing silently. Dec 25: a tesseract
+  // worker crash killed the function before the old end-of-run insert,
+  // so the pull looked "paused" for hours with no trace in Neon.
   // `summary` lives outside the try so the catch can see it.
   const startedAt = Date.now();
   const summary: ChannelSummary[] = [];
+  const runId = await startPullRun();
   try {
     const catalog = getCatalog();
     const origin = appOrigin(request);
@@ -175,10 +179,10 @@ export async function GET(request: Request) {
     // the pull — its own failures are results on its row — and it
     // never sends wishlist DMs (old posts, not new listings).
     const backfills = await processPendingBackfills({ catalog, origin });
-    // Per-run stats (spec §15.1): one row per run in
-    // discord_pull_runs. Best-effort — recordPullRun never throws,
-    // so the stats insert can never fail the pull itself.
-    await recordPullRun(buildPullRunStats(summary, Date.now() - startedAt));
+    // Per-run stats (spec §15.1): finish the row opened at the start
+    // with the run's final counts. Best-effort — finishPullRun never
+    // throws, so the stats write can never fail the pull itself.
+    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt));
     return Response.json(
       {
         ok: true,
@@ -195,9 +199,9 @@ export async function GET(request: Request) {
       { headers: noStore },
     );
   } catch (error) {
-    // A run that fails partway still leaves a row (partial counts +
-    // errors) before the error response goes out.
-    await recordPullRun(buildPullRunStats(summary, Date.now() - startedAt));
+    // A run that fails partway still leaves a finished row (partial
+    // counts + errors) before the error response goes out.
+    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt));
     return dbErrorResponse(error);
   }
 }

@@ -330,6 +330,83 @@ export async function recordPullRun(
   }
 }
 
+/**
+ * Open a run's stats row BEFORE the pull does any work, and hand back
+ * its id. The route updates the same row when the run finishes
+ * (finishPullRun) — so a run that dies mid-flight still leaves a
+ * visible row: zero counts, and an error saying it never finished.
+ * Dec 25: a tesseract worker crash killed the function before the old
+ * end-of-run insert, so the pull looked "paused" for hours with no
+ * trace in Neon. A failing cron must be OBVIOUS — a row stuck on
+ * "run started" is the signal. Best-effort like recordPullRun: never
+ * throws; null when the table is missing or the insert fails.
+ * `deps.query` exists so tests can observe the row without Postgres.
+ */
+export async function startPullRun(
+  deps: { query?: (text: string, params: unknown[]) => Promise<{ id: number } | null> } = {},
+): Promise<number | null> {
+  const query = deps.query ?? ((text: string, params: unknown[]) => dbOne<{ id: number }>(text, params));
+  try {
+    const row = await query(
+      `INSERT INTO discord_pull_runs (servers_pulled, channels_pulled, messages_fetched, drafts_created, skipped, failed, duration_ms, errors)
+       VALUES (0, 0, 0, 0, 0, 0, 0, $1::jsonb) RETURNING id`,
+      [JSON.stringify([{ guild_id: "", channel_id: "", error: "run started — no completion recorded yet", timeout: false }])],
+    );
+    return typeof row?.id === "number" ? row.id : null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    console.error("[discord-pull] failed to open pull run stats row", error);
+    return null;
+  }
+}
+
+/**
+ * Finish a run opened by startPullRun: overwrite the placeholder row
+ * with the run's final stats, so there is still exactly one row per
+ * run. Falls back to a fresh insert when the row is gone (null id, or
+ * the update matched nothing), so the stats are never lost.
+ * Best-effort; never throws.
+ */
+export async function finishPullRun(
+  id: number | null,
+  stats: PullRunStats,
+  deps: {
+    query?: (text: string, params: unknown[]) => Promise<{ id: number } | null>;
+    insert?: (text: string, params: unknown[]) => Promise<unknown>;
+  } = {},
+): Promise<void> {
+  if (id === null) {
+    await recordPullRun(stats, { insert: deps.insert });
+    return;
+  }
+  const query = deps.query ?? ((text: string, params: unknown[]) => dbOne<{ id: number }>(text, params));
+  try {
+    const row = await query(
+      `UPDATE discord_pull_runs
+          SET servers_pulled = $1, channels_pulled = $2, messages_fetched = $3, drafts_created = $4,
+              skipped = $5, failed = $6, duration_ms = $7, errors = $8::jsonb
+        WHERE id = $9
+        RETURNING id`,
+      [
+        stats.serversPulled,
+        stats.channelsPulled,
+        stats.messagesFetched,
+        stats.draftsCreated,
+        stats.skipped,
+        stats.failed,
+        stats.durationMs,
+        JSON.stringify(stats.errors),
+        id,
+      ],
+    );
+    if (!row) await recordPullRun(stats, { insert: deps.insert });
+  } catch (error) {
+    if (isDbNotSetupError(error)) return;
+    console.error("[discord-pull] failed to finish pull run stats row", error);
+    await recordPullRun(stats, { insert: deps.insert });
+  }
+}
+
 /** The viewer's own Discord drafts, newest first — the Trades tab section. Only the author ever sees their drafts. */export async function listViewerDiscordDrafts(viewerId: string, limit = 10): Promise<DiscordImportRow[]> {
   const capped = Math.max(1, Math.min(50, limit));
   const toRow = (row: {
