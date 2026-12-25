@@ -10,6 +10,12 @@ export const runtime = "nodejs";
  * Upload listing photos to Vercel Blob. POST multipart with up to 6
  * `photos` (JPEG, PNG or WebP, 700 KB each). Answers { urls }.
  *
+ * The forms shrink big phone photos on-device first (see
+ * src/lib/photo-compress.ts), so the 700 KB cap here is a backstop for
+ * direct API use, not the rejection users used to hit. A stored photo
+ * IS the WebP derivative the Dec 22 image rule calls for; the blob URL
+ * stays the full-res zoom source.
+ *
  * Vercel Blob free tier (Hobby, verified Dec 2026): 1 GB storage, 10 GB
  * data transfer/month, 10,000 simple operations and 2,000 advanced
  * operations (each put counts) a month, with hard caps — over the cap,

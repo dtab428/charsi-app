@@ -22,6 +22,36 @@ export function holoScan<T extends { id: string; rarity: string; large: string }
   return twin?.large || card.large;
 }
 
+/**
+ * The catalog image for one exact print — the photo ladder's last
+ * rung. The catalog has one row per card number, and a holo and its
+ * non-holo twin are often different numbers (Skyridge Umbreon: #32
+ * non-holo, H30 holo), so the linked card's own scan is the right
+ * photo only when its finish already matches the print. A holo print
+ * takes the holo twin's scan; a reverse holo has no scan of its own
+ * (the foil sits around the holo artwork), so it takes the holo
+ * twin's scan too; a non-holo print saved on a holo entry takes the
+ * flat twin's scan. No matching twin: the linked card's own scan.
+ * Never throws, never guesses beyond the family.
+ */
+export function printScan<T extends { id: string; rarity: string; large: string }>(card: T, printing: string | null, family: T[]): string {
+  const finish = finishOf(printing);
+  if (finish === "holo") return holoScan(card, printing, family);
+  if (finish === "reverse") {
+    if (/holo/i.test(card.rarity)) return card.large;
+    const twin = family.find(
+      (other) => other.id !== card.id && finishTwins(card.rarity, other.rarity) && /holo/i.test(other.rarity) && !/reverse/i.test(other.rarity),
+    );
+    return twin?.large || card.large;
+  }
+  if (finish === "normal") {
+    if (!/holo/i.test(card.rarity)) return card.large;
+    const twin = family.find((other) => other.id !== card.id && finishTwins(card.rarity, other.rarity) && !/holo/i.test(other.rarity));
+    return twin?.large || card.large;
+  }
+  return card.large;
+}
+
 export function unlimitedPicture(src: string): string {
   if (!src.startsWith("https://images.pokemontcg.io/")) return src;
   return `/api/image?src=${encodeURIComponent(src)}&cover=stamp`;

@@ -3,6 +3,7 @@ import { finalizeExpiredAuctions, finalizeListingRow } from "./auction-notify";
 import { getCatalog, toPublic } from "./catalog";
 import { asCertNumber } from "./cert";
 import { dbOne, dbQuery, dbTx } from "./db";
+import { printScan } from "./facts";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
 import { asPriceCents, hasOwnPhoto, parseLotItems } from "./marketplace";
@@ -75,6 +76,21 @@ const INQUIRY_COLS = [
 function toPublicListing(row: ListingRow): PublicListing {
   const catalog = getCatalog();
   const card = catalog.cards.find((entry) => entry.id === row.cardId);
+  const pub = card ? toPublic(catalog, card) : null;
+  // The catalog fallback must match the listing's print: a holo
+  // listing saved on the non-holo number shows the holo twin's scan,
+  // never the flat one (Skyridge Umbreon #32 vs H30). The family is
+  // the same name in the same set, with each member's public image
+  // (which carries the Japanese Limitless fallback when there is no
+  // TCGdex art).
+  const family = card
+    ? catalog.cards
+        .filter((other) => other.set === card.set && other.name.toLowerCase() === card.name.toLowerCase())
+        .map((other) => {
+          const otherPub = toPublic(catalog, other);
+          return { id: otherPub.id, rarity: otherPub.rarity, large: otherPub.large };
+        })
+    : [];
   return {
     ...row,
     // A non-card listing has no card_id (NULL after migration 022) —
@@ -90,8 +106,9 @@ function toPublicListing(row: ListingRow): PublicListing {
     // built from the base select default to null, and the readers
     // below overwrite from getLotItemsForListings.
     lotItems: row.lotItems ?? null,
-    card: card ? toPublic(catalog, card) : null,
+    card: pub,
     printLabel: printLabel(row.printSlug),
+    catalogImage: pub ? printScan(pub, row.printSlug, family) : "",
   };
 }
 

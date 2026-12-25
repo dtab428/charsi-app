@@ -197,6 +197,15 @@ export type ListingRow = {
 export type PublicListing = ListingRow & {
   card: PublicCard | null;
   printLabel: string;
+  /**
+   * The catalog image for this listing's exact print: the holo twin's
+   * scan for a holo print, the holo scan for a reverse holo, the flat
+   * twin for a non-holo print saved on a holo entry — never the wrong
+   * printing's photo (Skyridge Umbreon #32 vs H30). "" when there is
+   * no card. The photo ladder's last rung; an own photo or a PSA cert
+   * photo still wins.
+   */
+  catalogImage: string;
 };
 
 export type OfferStatus = "open" | "accepted" | "declined" | "withdrawn";
