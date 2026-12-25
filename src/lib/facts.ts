@@ -190,7 +190,14 @@ export function pickVariant(modifiers: string[], variants: VariantQuote[]): Vari
 export function saleAverages(quote: PriceQuote | null | undefined, variant: VariantQuote | null): (EuroSales & { currency: "EUR" }) | null {
   const market = quote?.cardmarket;
   if (!market) return null;
-  const holo = variant && /holo/i.test(variant.key) && !/reverse/i.test(variant.key) ? market.holo : null;
+  // Cardmarket prices a product as normal vs reverse holo: its plain
+  // fields are the base finish, and its "-holo" fields are the REVERSE
+  // holo prices. So only a reverse-holo variant reads market.holo — a
+  // plain holo printing reads the plain fields, like normal. (The old
+  // condition handed the -holo figures to the holo variant and the plain
+  // figures to reverse holo — exactly inverted. Dark Dragonite TRR
+  // showed $41.24 for reverse holo when the real figure was ~$851.)
+  const holo = variant && finishOf(variant.key) === "reverse" ? market.holo : null;
   const picked = holo && (holo.avg1 != null || holo.avg7 != null || holo.avg30 != null || holo.trend != null) ? holo : market;
   if (picked.avg1 == null && picked.avg7 == null && picked.avg30 == null && picked.trend == null) return null;
   return { ...picked, currency: "EUR" };

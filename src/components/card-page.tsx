@@ -146,7 +146,14 @@ export function CardPage({
         return value != null ? [{ label: snap.d, value }] : [];
       })
     : [];
-  const cardmarketHistory: ChartPoint[] = snapshots.flatMap((snap) => (snap.cm?.avg7 != null ? [{ label: snap.d, value: snap.cm.avg7 }] : []));
+  const cardmarketHistory: ChartPoint[] = snapshots.flatMap((snap) => {
+    // Cardmarket's "-holo" averages are the reverse-holo prices, saved
+    // per day as cmHolo. Snapshots from before cmHolo existed have no
+    // reverse-holo point, so those days are skipped for reverse holo
+    // until new snapshots accumulate; the live averages cover the gap.
+    const cm = selected != null && finishOf(selected.key) === "reverse" ? (snap.cmHolo ?? null) : snap.cm;
+    return cm?.avg7 != null ? [{ label: snap.d, value: cm.avg7 }] : [];
+  });
   const averages = saleAverages(quote, selected);
   const averagePoints: ChartPoint[] = averages
     ? [
