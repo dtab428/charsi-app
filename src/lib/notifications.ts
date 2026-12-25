@@ -35,7 +35,7 @@ import { asPrintSlug } from "./marketplace";
  * (user, type, ref) dedupes redelivered webhooks and double emits.
  */
 
-/** Event kinds the feed carries. No counter-offer kind yet — the app has no counter-offer flow; add it with the flow, not before. */
+/** Event kinds the feed carries. No counter-offer kind yet — the app has no counter-offer flow; add it with the flow, not before. "ticket_created" is the admin's ping when a ticket opens (bug reports, Dec 25) — the reporter is never notified of their own ticket. */
 export type NotificationType =
   | "offer_received"
   | "offer_accepted"
@@ -48,6 +48,7 @@ export type NotificationType =
   | "ticket_reply"
   | "ticket_assigned"
   | "ticket_closed"
+  | "ticket_created"
   | "favorite_listing"
   | "favorite_sale"
   | "saved_search_listing"

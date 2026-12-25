@@ -48,7 +48,7 @@ describe("resolveSellerProfile", () => {
 
   it("falls back to the listing when the users row has a blank name", () => {
     const profile = resolveSellerProfile({
-      user: { id: "1", name: "", avatarUrl: null, memberSince: "2026-12-21" },
+      user: { id: "1", name: "", username: null, avatarUrl: null, memberSince: "2026-12-21" },
       latestListing: { sellerName: "Vexius", sellerAvatar: "https://cdn.example/b.png" },
     });
     assert.equal(profile.name, "Vexius");
