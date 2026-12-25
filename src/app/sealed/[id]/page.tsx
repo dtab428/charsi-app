@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ListingSalesView } from "@/components/listing-sales";
@@ -59,9 +60,9 @@ export default async function Page({ params }: { params: Params }) {
           >
             Search eBay ↗
           </a>
-          <a href="/sealed" className="text-sm text-[#d4a574] underline underline-offset-4">
+          <Link href="/sealed" className="text-sm text-[#d4a574] underline underline-offset-4">
             All sealed products
-          </a>
+          </Link>
         </div>
       </header>
 
