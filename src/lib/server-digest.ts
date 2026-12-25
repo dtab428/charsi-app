@@ -19,6 +19,9 @@ import {
   type ServerDigest,
 } from "./server-digest-store";
 
+// Re-exported so the refresh route and button can type the period.
+export type { DigestPeriod };
+
 /**
  * Server digests — generation (spec §27, slice 24).
  *
