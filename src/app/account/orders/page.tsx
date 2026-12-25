@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CardPicture } from "@/components/card-picture";
+import { TicketStatusIcon } from "@/components/ticket-status-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { money, relativeDateLabel } from "@/lib/format";
 import { orderImageUrl } from "@/lib/order-images";
@@ -11,6 +12,7 @@ import type { Order, OrderStatus } from "@/lib/orders";
 import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
 import { SUBSCRIPTION_PLAN_NAME, listSubscriptionPaymentsForOwner, subscriptionPeriodLabel, type SubscriptionPayment } from "@/lib/subscription-payments";
 import { currentUser } from "@/lib/session";
+import { defaultTicketStore, type TicketStatus } from "@/lib/tickets";
 
 export const metadata: Metadata = { title: "Order History · Charsi" };
 
@@ -55,13 +57,30 @@ async function OrderHistoryBody({ userId }: { userId: string }) {
   // Migration 039: the owner's plan payments — reads as [] until 039
   // is applied, so the section simply stays empty meanwhile.
   const planPayments = await listSubscriptionPaymentsForOwner(userId);
+  // One open ticket per order: the rows show a chip for orders
+  // with one, so an open ticket is visible from the history itself
+  // — the row opens the order, and the bar there links to the
+  // ticket. Keyed by the order link or the snapshot's order id, so
+  // demo orders (stored unlinked) match too. A missing or
+  // unreachable ticket store never breaks history.
+  const openTicketByOrder = new Map<string, { id: string; status: TicketStatus }>();
+  try {
+    const tickets = await defaultTicketStore.listForUser(userId);
+    for (const ticket of tickets) {
+      if (ticket.status === "closed") continue;
+      const key = ticket.orderId ?? ticket.orderSnapshot?.orderId;
+      if (key && !openTicketByOrder.has(key)) openTicketByOrder.set(key, { id: ticket.id, status: ticket.status });
+    }
+  } catch {
+    // No chip — history still renders.
+  }
 
   return (
     <div className="flex flex-col gap-6">
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Purchases · {purchases.length}</h3>
         {purchases.length > 0 ? (
-          <OrderRows orders={purchases} />
+          <OrderRows orders={purchases} openTicketByOrder={openTicketByOrder} />
         ) : (
           <p className="text-sm text-[#b3a694]">No purchases yet.</p>
         )}
@@ -70,7 +89,7 @@ async function OrderHistoryBody({ userId }: { userId: string }) {
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Sales · {sales.length}</h3>
         {sales.length > 0 ? (
-          <OrderRows orders={sales} />
+          <OrderRows orders={sales} openTicketByOrder={openTicketByOrder} />
         ) : (
           <p className="text-sm text-[#b3a694]">No sales yet.</p>
         )}
@@ -88,7 +107,7 @@ async function OrderHistoryBody({ userId }: { userId: string }) {
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Demo orders · {SEED_ORDERS.length}</h3>
         <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
-        <OrderRows orders={SEED_ORDERS} />
+        <OrderRows orders={SEED_ORDERS} openTicketByOrder={openTicketByOrder} />
       </section>
     </div>
   );
@@ -127,7 +146,7 @@ function StatusPill({ status }: { status: OrderStatus }) {
  * card (order-images.ts); with no match the name tile renders instead
  * of a broken image.
  */
-function OrderRows({ orders }: { orders: Order[] }) {
+function OrderRows({ orders, openTicketByOrder }: { orders: Order[]; openTicketByOrder?: Map<string, { id: string; status: TicketStatus }> }) {
   return (
     <ul className="flex flex-col divide-y divide-white/10">
       {orders.map((order) => (
@@ -146,6 +165,12 @@ function OrderRows({ orders }: { orders: Order[] }) {
               </span>
               <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <StatusPill status={order.status} />
+                {openTicketByOrder?.get(order.id) ? (
+                  <span className="flex items-center gap-1 text-xs text-[#ecd0ab]">
+                    <TicketStatusIcon status={openTicketByOrder.get(order.id)?.status ?? "open"} className="h-3.5 w-3.5 shrink-0" />
+                    Ticket open
+                  </span>
+                ) : null}
                 <span className="text-xs text-[#b3a694]">
                   {order.role === "sold" ? "Sold" : "Bought"} · {relativeDateLabel(order.date)}
                   {order.condition ? ` · ${order.condition}` : ""}

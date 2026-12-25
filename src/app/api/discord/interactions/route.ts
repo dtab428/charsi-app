@@ -738,6 +738,26 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
           finalSubject = orderTicketSubject(built.snapshot, category);
         }
       }
+      // One open ticket per order — or per listing, when there is
+      // no order: a repeat /ticket for the same thing points at the
+      // open ticket instead of opening another one.
+      if (orderLinked && orderId) {
+        const existing = await defaultTicketStore.findOpenForOrder(orderId, callerId);
+        if (existing) {
+          return {
+            content: `You already have an open ticket for this order — see it at ${origin}/support/tickets?id=${existing.id}. Add to that one instead of opening another.`,
+            flags: 64,
+          };
+        }
+      } else if (linked && listingId) {
+        const existing = await defaultTicketStore.findOpenForListing(listingId, callerId);
+        if (existing) {
+          return {
+            content: `You already have an open ticket for this listing — see it at ${origin}/support/tickets?id=${existing.id}. Add to that one instead of opening another.`,
+            flags: 64,
+          };
+        }
+      }
       const ticket = await defaultTicketStore.create({
         reporterId: callerId,
         reporterName: callerName,

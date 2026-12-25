@@ -260,6 +260,141 @@ describe("memoryTicketStore", () => {
   });
 });
 
+describe("one open ticket per order (round 2)", () => {
+  const ORDER = "00000000-0000-4000-8000-000000000001";
+  const LISTING = "00000000-0000-4000-8000-000000000002";
+  const demoSnapshot = {
+    orderId: "demo-1001",
+    cardName: "Charizard ex",
+    printLabel: null,
+    condition: "PSA 9",
+    priceCents: 120000,
+    orderDate: "2026-12-20",
+    status: "shipped",
+    buyerName: "Dan",
+    sellerName: "ash",
+    carrier: null,
+    trackingNumber: null,
+    trackingStatus: "unknown",
+    trackingStatusSource: "none",
+    estimatedDelivery: null,
+    trackingUrl: null,
+    deliveryStatus: "Shipped — not delivered yet",
+  };
+
+  it("a second create for the same open order returns the existing ticket — no duplicate", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const first = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "My order never arrived.",
+      orderId: ORDER,
+      source: "web",
+      category: "not_received",
+    });
+    const second = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "Still nothing — any update?",
+      orderId: ORDER,
+      source: "web",
+      category: "not_received",
+    });
+    assert.equal(second.id, first.id);
+    assert.equal((await store.listForUser(REPORTER)).length, 1);
+    assert.equal((await store.findOpenForOrder(ORDER, REPORTER))?.id, first.id);
+  });
+
+  it("an assigned ticket still blocks; a closed ticket does not", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const first = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "My order never arrived.",
+      orderId: ORDER,
+      source: "web",
+    });
+    await store.assign(first.id, ADMIN, "Dan");
+    assert.equal((await store.findOpenForOrder(ORDER, REPORTER))?.id, first.id);
+    assert.equal((await store.create({ reporterId: REPORTER, reporterName: "Dan", subject: "", message: "again", orderId: ORDER, source: "web" })).id, first.id);
+    await store.close(first.id);
+    assert.equal(await store.findOpenForOrder(ORDER, REPORTER), null);
+    const fresh = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "It happened again.",
+      orderId: ORDER,
+      source: "web",
+    });
+    assert.notEqual(fresh.id, first.id);
+    assert.equal((await store.listForUser(REPORTER)).length, 2);
+  });
+
+  it("a demo order dedupes on its snapshot — the ticket is stored unlinked", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const first = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "Demo order never arrived.",
+      orderId: "demo-1001",
+      source: "web",
+      category: "not_received",
+      orderSnapshot: demoSnapshot,
+    });
+    assert.equal(first.orderId, null);
+    assert.equal((await store.findOpenForOrder("demo-1001", REPORTER))?.id, first.id);
+    const second = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "Still nothing.",
+      orderId: "demo-1001",
+      source: "web",
+      category: "not_received",
+      orderSnapshot: demoSnapshot,
+    });
+    assert.equal(second.id, first.id);
+    assert.equal((await store.listForUser(REPORTER)).length, 1);
+  });
+
+  it("another reporter's ticket never blocks, and a listing dedupes only per reporter", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const mine = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "Card arrived damaged.",
+      listingId: LISTING,
+      source: "web",
+    });
+    // A stranger's ticket about the same listing is their own.
+    const theirs = await store.create({
+      reporterId: STRANGER,
+      reporterName: "Mia",
+      subject: "",
+      message: "Same listing, my own problem.",
+      listingId: LISTING,
+      source: "web",
+    });
+    assert.notEqual(theirs.id, mine.id);
+    assert.equal((await store.findOpenForListing(LISTING, REPORTER))?.id, mine.id);
+    // My second ticket about the same listing returns mine.
+    assert.equal(
+      (await store.create({ reporterId: REPORTER, reporterName: "Dan", subject: "", message: "again", listingId: LISTING, source: "web" })).id,
+      mine.id,
+    );
+    // A general ticket (no order, no listing) never dedupes.
+    const general = await store.create({ reporterId: REPORTER, reporterName: "Dan", subject: "", message: "How do I sell?", source: "web" });
+    assert.notEqual(general.id, mine.id);
+    assert.equal(await store.findOpenForOrder(ORDER, REPORTER), null);
+  });
+});
+
 describe("normalizeTicketOrderId", () => {
   it("keeps UUID order ids, drops demo ids and anything else", () => {
     assert.equal(normalizeTicketOrderId("00000000-0000-4000-8000-000000000001"), "00000000-0000-4000-8000-000000000001");

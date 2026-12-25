@@ -58,6 +58,12 @@ export async function POST(request: Request) {
       const listing = await getListing(listingId).catch(() => null);
       if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
     }
+    // One open ticket per card, when the ticket has no order — same
+    // rule as orders, keyed on the listing instead.
+    if (!orderId && listingId) {
+      const existing = await defaultTicketStore.findOpenForListing(listingId, checked.user.id);
+      if (existing) return Response.json({ ticket: existing, existing: true }, { status: 200, headers: noStore });
+    }
     let finalMessage = message;
     let finalSubject = subject;
     let orderSnapshot = null;
@@ -67,6 +73,11 @@ export async function POST(request: Request) {
       if (order.buyerId !== checked.user.id && order.sellerId !== checked.user.id) {
         return Response.json({ error: "That order isn’t yours." }, { status: 403 });
       }
+      // One open ticket per order: a second ticket for the same
+      // order is never created — the caller adds to the open one
+      // instead. The existing ticket comes back with `existing`.
+      const existing = await defaultTicketStore.findOpenForOrder(orderId, checked.user.id);
+      if (existing) return Response.json({ ticket: existing, existing: true }, { status: 200, headers: noStore });
       if (category) {
         const built = await snapshotForOrder(orderId, checked.user.id);
         if (built) {
