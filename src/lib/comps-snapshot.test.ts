@@ -47,6 +47,13 @@ describe("snapshotFromSales", () => {
     assert.equal(snapshotFromSales([], "PSA-8"), null);
     assert.equal(snapshotFromSales([sale(0)], "PSA-8"), null);
   });
+
+  it("hides the estimate when the surviving sales disagree by multiples (§34.4)", () => {
+    // $100 vs $2,000 — the §34.4 example: no estimate anywhere.
+    assert.equal(snapshotFromSales([sale(10_000), sale(200_000)], "PSA-8"), null);
+    // Inside the ratio, the median still publishes.
+    assert.equal(snapshotFromSales([sale(100_000), sale(290_000)], "PSA-8")?.medianCents, 195_000);
+  });
 });
 
 describe("buildCompsSnapshot", () => {

@@ -109,6 +109,12 @@ export type SoldCompsResult =
       /** Clean sales behind the stats (count minus excluded junk). */
       count: number;
       items: SoldSale[];
+      /**
+       * Slice 18B: true when SoldComps answered 429/403 — eBay (or its
+       * upstream) walled the call. Callers back off and resume next
+       * run; a walled call is never billed and never fails the run.
+       */
+      walled?: boolean;
     };
 
 type ParsedStats = Omit<Extract<SoldCompsResult, { configured: true }>, "configured">;
@@ -170,7 +176,7 @@ export function parseSoldCompsResponse(payload: unknown): ParsedStats {
 export async function fetchSoldComps(query: string, limit = 50): Promise<SoldCompsResult> {
   const key = process.env.SOLDCOMPS_API_KEY?.trim();
   if (!key) return { configured: false };
-  const empty: Extract<SoldCompsResult, { configured: true }> = { configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [] };
+  const empty: Extract<SoldCompsResult, { configured: true }> = { configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], walled: false };
   const url = new URL(SOLD_ENDPOINT);
   url.searchParams.set("q", query);
   url.searchParams.set("limit", String(Math.max(1, Math.min(200, Math.floor(limit) || 50))));
@@ -179,9 +185,11 @@ export async function fetchSoldComps(query: string, limit = 50): Promise<SoldCom
       headers: { authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) return empty;
+    // A 429/403 is a wall, not an error to retry in a loop: the caller
+    // backs off and resumes next run. Failed calls are not billed.
+    if (!response.ok) return { ...empty, walled: response.status === 429 || response.status === 403 };
     const payload = (await response.json()) as unknown;
-    return { configured: true, ...parseSoldCompsResponse(payload) };
+    return { configured: true, ...parseSoldCompsResponse(payload), walled: false };
   } catch {
     return empty;
   }

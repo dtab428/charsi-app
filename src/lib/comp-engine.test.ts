@@ -116,12 +116,64 @@ test("weighted median follows the weights: one-bid outliers pull less", () => {
   const inputs = [
     input({ priceCents: 100_000, soldAt: "2026-12-20T12:00:00Z", bidCount: 12 }),
     input({ priceCents: 102_000, soldAt: "2026-12-19T12:00:00Z", bidCount: 9 }),
-    input({ priceCents: 500_000, soldAt: "2026-12-18T12:00:00Z", bidCount: 1 }),
+    input({ priceCents: 150_000, soldAt: "2026-12-18T12:00:00Z", bidCount: 1 }),
   ];
   const summary = compSummary(inputs, "PSA-8", AS_OF);
   assert.equal(summary.medianCents, 102_000);
-  // Weighted: 1.0 + 1.0 vs 0.5 — the 1-bid $5,000 outlier cannot drag the median to itself.
+  // Weighted: 1.0 + 1.0 vs 0.5 — the 1-bid $1,500 outlier cannot drag the median to itself.
+  // (A $5,000 outlier here would trip the §34.4 hide-the-estimate rule instead — see below.)
   assert.equal(summary.weightedMedianCents, 102_000);
+});
+
+test("hide-the-estimate: sales disagreeing by multiples hide the estimate, never publish a median", () => {
+  // The §34.4 example: a median of two sales $1,900 apart is not a price.
+  const inputs = [
+    input({ priceCents: 10_000, soldAt: "2026-12-20T12:00:00Z", bidCount: 12 }),
+    input({ priceCents: 200_000, soldAt: "2026-12-19T12:00:00Z", bidCount: 9 }),
+  ];
+  const summary = compSummary(inputs, "PSA-8", AS_OF);
+  assert.equal(summary.estimateHidden, true);
+  assert.equal(summary.medianCents, null);
+  assert.equal(summary.weightedMedianCents, null);
+  assert.equal(summary.disagreementRatio, 20);
+  // The absence is explainable, not silent: count, low/high, and the thin-market flag still report.
+  assert.equal(summary.saleCount, 2);
+  assert.equal(summary.lowCents, 10_000);
+  assert.equal(summary.highCents, 200_000);
+  assert.equal(summary.thinMarket, true);
+  // The summary line shows nothing when there is no estimate.
+  assert.equal(compSummaryLine(summary), null);
+});
+
+test("hide-the-estimate: a 3x spread hides it, a 2.9x spread does not", () => {
+  const wide = compSummary(
+    [input({ priceCents: 100_000 }), input({ priceCents: 300_000 })],
+    "PSA-8",
+    AS_OF,
+  );
+  assert.equal(wide.estimateHidden, true);
+  assert.equal(wide.medianCents, null);
+  const narrow = compSummary(
+    [input({ priceCents: 100_000 }), input({ priceCents: 290_000 })],
+    "PSA-8",
+    AS_OF,
+  );
+  assert.equal(narrow.estimateHidden, false);
+  assert.equal(narrow.medianCents, 195_000);
+  // A lone sale cannot disagree with itself.
+  const single = compSummary([input({ priceCents: 100_000 })], "PSA-8", AS_OF);
+  assert.equal(single.estimateHidden, false);
+  assert.equal(single.medianCents, 100_000);
+});
+
+test("comp window runs three years back, keeping the recency weights", () => {
+  const old = input({ priceCents: 100_000, soldAt: "2024-06-01T12:00:00Z" });
+  const ancient = input({ priceCents: 100_000, soldAt: "2022-06-01T12:00:00Z" });
+  // 2.5 years old is inside the window; 4.5 years old is outside it.
+  assert.equal(compSummary([old], "PSA-8", AS_OF).saleCount, 1);
+  assert.equal(compSummary([ancient], "PSA-8", AS_OF).saleCount, 0);
+  // Older sales still count inside the window, at the lowest weight.
+  assert.equal(recencyWeight("2024-06-01T12:00:00Z", AS_OF), 0.25);
 });
 
 test("thin-market flag: fewer than 3 recent sales is thin, 3–4 is medium, 5+ is high", () => {
