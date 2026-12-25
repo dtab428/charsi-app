@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CurrencySelect } from "@/components/currency";
 import { PayoutsSection } from "@/components/payouts-section";
@@ -99,7 +99,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : (
           <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} payoutsParam={payouts ?? null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />

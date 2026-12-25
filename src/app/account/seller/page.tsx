@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { CouponForm } from "@/components/coupon-form";
 import { GiveawayForm } from "@/components/giveaway-form";
 import { GiveawayDrawButton, ReferralLinkBox } from "@/components/seller-growth-buttons";
@@ -38,7 +38,7 @@ export default async function SellerDashboardPage() {
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your seller dashboard.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : (
           <SellerBody userId={user.id} />

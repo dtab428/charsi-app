@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
 import { BugReportForm } from "@/components/bug-report-form";
 import { TicketOrderForm } from "@/components/ticket-order-form";
@@ -297,7 +297,7 @@ export default async function SupportTicketsPage({ searchParams }: { searchParam
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your tickets.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : bug ? (
           <BugReportSection />

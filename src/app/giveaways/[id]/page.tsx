@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { GiveawayEnterButton } from "@/components/seller-growth-buttons";
 import { listingPrice } from "@/lib/format";
 import { getGiveaway, giveawayAcceptsEntries, hasEnteredGiveaway } from "@/lib/giveaways";
@@ -66,7 +66,7 @@ export default async function GiveawayPage({ params }: { params: Params }) {
           ) : !user ? (
             <div className="mt-4 flex flex-col items-start gap-3">
               <p className="text-sm text-[#f3ecdf]">Sign in with Discord to enter.</p>
-              <AccountMenu />
+              <SignInButton />
             </div>
           ) : entered ? (
             <p className="mt-3 text-sm text-[#f3ecdf]">You’re entered — one entry, picked at random when the seller draws.</p>

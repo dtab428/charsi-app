@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CancelListingButton } from "@/components/cancel-listing-button";
 import { DatabaseSetupNotice } from "@/components/listings";
@@ -31,7 +31,7 @@ export default async function MyListingsPage() {
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your listings.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : (
           <MyListingsBody userId={user.id} />

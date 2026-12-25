@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SiteHeader } from "./account-menu";
+import { SignInButton, SiteHeader } from "./account-menu";
 import { CurrencyProvider } from "./currency";
 import { HEADER_PILL_LINKS, MENU_LINKS } from "../lib/nav";
 
@@ -145,6 +145,35 @@ test("mobile menu puts the avatar/auth block at the top, above the nav sections"
   assert.ok(authAt > 0, "auth block missing from menu panel");
   assert.ok(sectionsAt > 0, "grouped sections missing from menu panel");
   assert.ok(authAt < sectionsAt, "avatar/auth block must sit above the nav sections in the mobile menu");
+});
+
+test("SignInButton renders the Discord sign-in link", () => {
+  const rendered = renderToStaticMarkup(<SignInButton />);
+  assert.match(rendered, /href="\/api\/auth\/discord"/);
+  assert.match(rendered, /Sign in with Discord/);
+});
+
+test("signed-out pages use the sign-in button, never the header nav cluster", () => {
+  // Dan, Dec 25: My Listings' signed-out notice rendered <AccountMenu />
+  // — the whole header nav cluster, hamburger pill included — so on
+  // mobile the pill sat inside the page where the sign-in button
+  // belongs, and no working sign-in link rendered at all (the menu's
+  // auth block server-renders a skeleton until /api/me resolves). The
+  // pill belongs only in the header (SiteHeader); signed-out pages use
+  // <SignInButton />. Scan every page and component for a stray usage.
+  const roots = [new URL("../app/", import.meta.url), new URL("./", import.meta.url)];
+  const offenders: string[] = [];
+  const visit = (dir: URL) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) visit(new URL(`${entry.name}/`, dir));
+      else if (entry.isFile() && entry.name.endsWith(".tsx") && !entry.name.endsWith(".test.tsx") && entry.name !== "account-menu.tsx") {
+        const file = new URL(entry.name, dir);
+        if (readFileSync(file, "utf8").includes("<AccountMenu")) offenders.push(file.pathname);
+      }
+    }
+  };
+  for (const root of roots) visit(root);
+  assert.deepEqual(offenders, [], `AccountMenu leaked into page content: ${offenders.join(", ")}`);
 });
 
 test("mobile menu panel is a distinct surface with a viewport-capped height", () => {

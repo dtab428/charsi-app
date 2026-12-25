@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { ListCopyForm } from "@/components/list-copy-form";
 import { NewListingPicker } from "@/components/sell-anything-form";
 import { getCatalog, toPublic } from "@/lib/catalog";
@@ -23,7 +23,7 @@ export default async function NewListingPage({ searchParams }: { searchParams: P
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to list a copy.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : !entryId ? (
           // Slice 14 (§16.3): the listing form gains a product-type

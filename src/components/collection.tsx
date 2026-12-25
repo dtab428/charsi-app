@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
 import { PokeballIcon, SwordIcon } from "@/components/charsi-icons";
 import { Slab } from "@/components/slab";
@@ -511,7 +511,7 @@ function Holdings({
         {error === "signin" ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">{signin}</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : error === "failed" ? (
           <p className="rounded-2xl border border-dashed border-white/15 p-6 text-sm text-[#b3a694]">{title} didn’t load. Reload to try again.</p>
