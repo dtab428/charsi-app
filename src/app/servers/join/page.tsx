@@ -3,9 +3,9 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { PaymentMethodPicker } from "@/components/payment-method-picker";
 import { BillingModeBadge } from "@/components/billing-mode-badge";
+import { JoinChannels } from "@/components/join-channels";
 import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
-import { looksLikeTradingChannel } from "@/lib/discord-channels";
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { guildRoleLabel, listUserGuilds, manageableGuilds, userGuildIconUrl, type UserGuild } from "@/lib/discord-user-guilds";
 import {
@@ -53,7 +53,10 @@ const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscri
  *      a channel with no row is never read). Channels that look like
  *      selling/trading are pre-checked (Dan Dec 25) — the owner opts
  *      out by unchecking; chat channels start unchecked. A saved
- *      choice always wins over the name guess. Then enlist.
+ *      choice always wins over the name guess. The checklist notices
+ *      the bot's arrival itself (it polls bot-status and re-checks
+ *      when the tab regains focus) — no reload after authorizing.
+ *      Then enlist.
  *   4. Start the free 30-day pilot and set up the $19/month Stripe
  *      subscription — full price math on the page, never "just 2%",
  *      never "paid by the server" (the server owner pays only the
@@ -339,11 +342,8 @@ export default async function JoinServerPage({
                 Authorize the bot in this server →
               </a>
               <p className="mt-2 text-xs text-[#b3a694]">
-                After authorizing, come back here and reload this step to see the channel list — the bot has to be in the server before
-                Charsi can list its channels.{" "}
-                <Link href={`/servers/join?step=3&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
-                  Reload this step
-                </Link>
+                After authorizing, come back to this tab — the channel list appears on its own below once the bot is in the server.
+                The bot has to be in the server before Charsi can list its channels.
               </p>
             </div>
             <form method="post" action="/api/servers" className={`flex flex-col gap-4 ${CARD}`}>
@@ -363,40 +363,12 @@ export default async function JoinServerPage({
                   ))}
                 </div>
               </fieldset>
-              <fieldset>
-                <legend className={LABEL}>Channels Charsi reads — opt in the sell/trade channels</legend>
-                {guildChannels.length === 0 ? (
-                  <p className="text-xs text-[#b3a694]">
-                    No channels listed yet — the bot has to be in the server first (authorize it above, then reload this step). You can
-                    also opt channels in later from the{" "}
-                    <Link href={`/servers/${guildParam}/settings`} className="text-[#ecd0ab] hover:underline">
-                      storefront settings
-                    </Link>
-                    . A server that never opts a channel in is never read.
-                  </p>
-                ) : (
-                  <>
-                    <p className="mb-2 text-xs text-[#b3a694]">
-                      Channels that look like selling or trading are checked by default — uncheck any channel you don&apos;t want read.
-                      Only checked channels are read. A channel with no opt-in is never read, however many posts it has.
-                    </p>
-                    <div className="flex flex-col gap-1.5">
-                      {guildChannels.map((channel) => (
-                        <label key={channel.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            name="channels"
-                            value={channel.id}
-                            defaultChecked={optedIn.has(channel.id) || (!decided.has(channel.id) && looksLikeTradingChannel(channel.name))}
-                            className="accent-[#d4a574]"
-                          />
-                          #{channel.name}
-                        </label>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </fieldset>
+              <JoinChannels
+                guildId={guildParam}
+                initialChannels={guildChannels.map((channel) => ({ id: channel.id, name: channel.name }))}
+                optedInIds={[...optedIn]}
+                decidedIds={[...decided]}
+              />
               <fieldset>
                 <legend className={LABEL}>Also import recent posts — optional</legend>
                 <p className="mb-2 text-xs text-[#b3a694]">
