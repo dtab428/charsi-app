@@ -47,6 +47,55 @@ function finishFrom(modifiers: string[]): { finish: LineFinish | null; stampRead
   return { finish: null, stampRead: false };
 }
 
+const FINISH_PHRASES: [string, string][] = [
+  ["reverse holofoil", "reverse"],
+  ["reverse holo", "reverse"],
+  ["reverse foil", "reverse"],
+  ["rev holo", "reverse"],
+  ["non holofoil", "nonholo"],
+  ["non holo", "nonholo"],
+  ["nonholo", "nonholo"],
+  ["non foil", "nonholo"],
+];
+
+const FINISH_WORDS: Record<string, string> = {
+  reverse: "reverse",
+  rev: "reverse",
+  holo: "holo",
+  holofoil: "holo",
+  holographic: "holo",
+  stamp: "stamp",
+  stamped: "stamp",
+};
+
+/**
+ * Pull a finish out of a normalized phrase ("deoxys rayquaza 22
+ * reverse" → "deoxys rayquaza 22" + reverse). Same vocabulary as
+ * pullModifiers, finish words only — edition words (first,
+ * unlimited, staff, promo, shadowless, cosmos) stay in the name, so
+ * the Desk autocomplete matches the base card and the finish travels
+ * as a qualifier instead of diluting the match. Precedence mirrors
+ * finishFrom: reverse beats non-holo beats holo beats stamp.
+ */
+export function pullFinish(phrase: string): { text: string; finish: LineFinish | null; stampRead: boolean } {
+  const modifiers: string[] = [];
+  let working = phrase;
+  for (const [words, name] of FINISH_PHRASES) {
+    if (working.includes(words)) {
+      modifiers.push(name);
+      working = working.replace(words, " ");
+    }
+  }
+  const kept: string[] = [];
+  for (const token of working.split(" ").filter(Boolean)) {
+    const modifier = FINISH_WORDS[token];
+    if (modifier) modifiers.push(modifier);
+    else kept.push(token);
+  }
+  const asked = finishFrom([...new Set(modifiers)]);
+  return { text: kept.join(" "), finish: asked.finish, stampRead: asked.stampRead };
+}
+
 const MODIFIER_WORDS: Record<string, string> = {
   stamp: "stamp",
   stamped: "stamp",

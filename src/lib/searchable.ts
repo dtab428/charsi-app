@@ -1,6 +1,6 @@
 import { catalogSearchTokens, toPublic, type IndexedCatalog } from "./catalog";
 import { findAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
-import { normalize } from "./parse";
+import { normalize, numbersEqual } from "./parse";
 import { parseNaturalQuery, stripTrailingStages, type ParsedQuery } from "./query-parse";
 
 /**
@@ -94,7 +94,16 @@ export function suggestItems(
   if (!name) return [];
   const qTokens = stripTrailingStages(normalize(name).split(" ").filter(Boolean));
   if (qTokens.length === 0) return [];
-  const qNorm = qTokens.join(" ");
+  // A bare number in the query ("rayquaza 22") is the card number, not
+  // a name word: no catalog token ever matches it, so it only drags the
+  // score down. Pull it out and let an exact number match lift the card
+  // instead — "Deoxys Rayquaza 22 reverse" should rank ex8-22 above the
+  // Rayquaza & Deoxys LEGEND 89/90, which share the name words but not
+  // the number.
+  const numberToken = qTokens.find((token) => /^\d{1,3}$/.test(token) && Number(token) < 1990) ?? null;
+  const matchTokens = numberToken ? qTokens.filter((token) => token !== numberToken) : qTokens;
+  if (matchTokens.length === 0) return [];
+  const qNorm = matchTokens.join(" ");
 
   const suggestions: SearchSuggestion[] = [];
   const seen = new Set<string>();
@@ -128,7 +137,7 @@ export function suggestItems(
   // 2. Cards whose search tokens cover the query (exact token or
   // prefix, so "char" finds Charizard while the user is still typing).
   const candidateIndices = new Set<number>();
-  for (const token of qTokens) {
+  for (const token of matchTokens) {
     for (const [key, bucket] of catalog.tokenIndex) {
       if (key === token || key.startsWith(token)) {
         for (const index of bucket) candidateIndices.add(index);
@@ -136,8 +145,8 @@ export function suggestItems(
     }
   }
   // 3. Typo fallback: one edit off a dictionary word, same first letter.
-  if (candidateIndices.size === 0 && qTokens.length === 1) {
-    const token = qTokens[0] ?? "";
+  if (candidateIndices.size === 0 && matchTokens.length === 1) {
+    const token = matchTokens[0] ?? "";
     for (const word of catalog.dictionary.get(token[0] ?? "") ?? []) {
       if (!withinOneEdit(token, word)) continue;
       for (const index of catalog.tokenIndex.get(word) ?? []) candidateIndices.add(index);
@@ -153,7 +162,7 @@ export function suggestItems(
       normalize(pub.name),
       new Set(catalogSearchTokens(card)),
       setTokens,
-      qTokens,
+      matchTokens,
       qNorm,
     );
     if (score <= 0) continue;
@@ -165,7 +174,9 @@ export function suggestItems(
       number: pub.number,
       printedTotal: pub.printedTotal,
       image: pub.small || null,
-      score,
+      // An exact number match lifts the card above same-name cards with
+      // a different number (see the numberToken note above).
+      score: score + (numberToken && numbersEqual(numberToken, pub.number) ? 25 : 0),
     });
   }
 
@@ -173,7 +184,7 @@ export function suggestItems(
   for (const item of sealed) {
     const displayNorm = normalize(item.name);
     const tokens = new Set([...displayNorm.split(" ").filter(Boolean), ...normalize(item.setName ?? "").split(" ").filter(Boolean)]);
-    const score = scoreTokens(displayNorm, tokens, new Set<string>(), qTokens, qNorm);
+    const score = scoreTokens(displayNorm, tokens, new Set<string>(), matchTokens, qNorm);
     if (score <= 0) continue;
     push({
       kind: "sealed",
@@ -183,7 +194,7 @@ export function suggestItems(
       number: item.number ?? "",
       printedTotal: 0,
       image: item.image ?? null,
-      score,
+      score: score + (numberToken && numbersEqual(numberToken, item.number ?? "") ? 25 : 0),
     });
   }
 

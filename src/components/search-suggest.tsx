@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { finishLabel } from "@/lib/format";
 import { canonicalQueryLine, parseNaturalQuery } from "@/lib/query-parse";
 import type { SearchSuggestion } from "@/lib/searchable";
 
@@ -17,6 +18,22 @@ import type { SearchSuggestion } from "@/lib/searchable";
  *
  * Mobile: rows are real buttons, at least 44px tall. Desktop:
  * ArrowUp / ArrowDown move, Enter picks, Escape closes.
+ *
+ * Closing (Dec 25, 2026, Dan on a voice call): the dropdown must close
+ * when a suggestion is picked and stay closed — the Desk writes the
+ * picked line back, which re-runs the fetch effect, and the old code
+ * re-opened on the fetch success ~150ms after every tap, so the window
+ * "still persisted" and took many taps to dismiss. A pick now marks its
+ * line as picked and the effect skips the fetch for that line entirely.
+ * A tap anywhere outside the wrapper also closes it (document
+ * pointerdown — blur alone is unreliable on touch).
+ *
+ * Variants (same call): the finish the user typed ("reverse holo") is a
+ * qualifier like the grade — it shows as a chip in "Heard as", rides on
+ * every suggestion row as the variant being picked, and is written back
+ * into the canonical line so the pull lands on that printing. Without a
+ * finish the pick lands on the card's default print, and the variant is
+ * picked later on the pulled Desk item's own printing picker.
  */
 
 type SuggestPayload = {
@@ -48,11 +65,35 @@ export function SearchSuggest({
   const [active, setActive] = useState(-1);
   const requestId = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  // The line the last pick wrote back. The Desk sets the textarea to it,
+  // which re-runs the fetch effect below — without this the dropdown pops
+  // back open on the fetch success ~150ms after every tap. Consumed (set
+  // back to null) the first time the effect sees it, so typing the same
+  // line again later still fetches normally.
+  const pickedLineRef = useRef<string | null>(null);
   const suggestions = result?.q === line ? result.suggestions : [];
   const tried = result?.q === line;
 
+  // Tap-outside closes (mobile): blur alone does not reliably fire on
+  // touch, so a tap anywhere outside this wrapper closes the dropdown.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
   useEffect(() => {
     if (!show) return;
+    if (line === pickedLineRef.current) {
+      // The line this effect ran for is the one the user just picked:
+      // no fetch, and stay closed even if a stale fetch resolved first.
+      pickedLineRef.current = null;
+      setOpen(false);
+      return;
+    }
     const id = requestId.current + 1;
     requestId.current = id;
     const timer = window.setTimeout(() => {
@@ -65,6 +106,9 @@ export function SearchSuggest({
           if (!response.ok) return;
           const payload = (await response.json()) as SuggestPayload;
           if (requestId.current !== id) return;
+          // A pick landed while this fetch was out — the user already
+          // chose; never re-open on a stale result.
+          if (pickedLineRef.current !== null) return;
           setResult({ q: line, suggestions: payload.suggestions ?? [] });
           setOpen(true);
           setActive(-1);
@@ -85,6 +129,7 @@ export function SearchSuggest({
 
   const pick = (suggestion: SearchSuggestion) => {
     const next = canonicalQueryLine(parsed, suggestion.name, suggestion.kind === "card" ? suggestion.number : null);
+    pickedLineRef.current = next;
     setOpen(false);
     onSelect(next);
   };
@@ -111,6 +156,7 @@ export function SearchSuggest({
   const visible = open && show;
   return (
     <div
+      ref={wrapRef}
       className={`relative ${className ?? ""}`}
       onKeyDown={onKeyDown}
       onBlur={(event) => {
@@ -162,6 +208,7 @@ export function SearchSuggest({
                       <span className="block truncate text-xs text-[#241c14]/60">
                         {suggestion.setName}
                         {suggestion.number ? ` · ${suggestion.printedTotal ? `${suggestion.number}/${suggestion.printedTotal}` : suggestion.number}` : ""}
+                        {parsed.finish && suggestion.kind === "card" ? ` · ${finishLabel(parsed.finish)}` : ""}
                       </span>
                       {suggestion.aliasMatched ? <span className="block truncate text-xs text-[#241c14]/60">Also known as {suggestion.aliasMatched}</span> : null}
                     </span>
