@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { quotesFor } from "./prices";
+import { saleAverages } from "./facts";
+import { fromTcgdex, quotesFor } from "./prices";
+import type { VariantQuote } from "./types";
 
 // Karen's Umbreon (ja-VS1-091): TCGdex EN 404s, TCGdex JA has the card
 // with pricing null, pokemontcg.io 404s — so the price feeds never price
@@ -87,5 +89,48 @@ describe("quotesFor TCGplayer listing fallback", () => {
   it("returns null when TCGplayer has no product for the card", async () => {
     const quotes = await quotesFor(["ja-VS1-090"]);
     assert.equal(quotes["ja-VS1-090"], null);
+  });
+});
+
+// fromTcgdex Cardmarket gate: a card whose Cardmarket data exists ONLY
+// in the "-holo" fields still has real reverse-holo figures. The old
+// gate required the plain fields, so those cards got cardmarket: null
+// and showed nothing on their reverse-holo page (PR #81 fixed the same
+// inversion one layer down, in saleAverages).
+describe("fromTcgdex keeps Cardmarket data that exists only in -holo fields", () => {
+  function tcgdexCard(cardmarket: Record<string, unknown>): Record<string, unknown> {
+    return { pricing: { cardmarket: { updated: "2026-12-25", ...cardmarket } } };
+  }
+
+  function variant(key: string): VariantQuote {
+    return { key, label: key, market: null, low: null, mid: null, high: null, currency: "USD", productUrl: null };
+  }
+
+  it("keeps a reverse-only card's Cardmarket figures and the reverse page reads them", () => {
+    const quote = fromTcgdex(
+      tcgdexCard({ "trend-holo": 1197.26, "avg1-holo": 850, "avg7-holo": 795.7, "avg30-holo": 699.17, "low-holo": 500 }),
+    );
+    assert.ok(quote);
+    assert.ok(quote.cardmarket);
+    assert.equal(quote.cardmarket.avg7, null);
+    assert.equal(quote.cardmarket.holo?.avg7, 795.7);
+    assert.equal(quote.cardmarket.holo?.trend, 1197.26);
+    assert.equal(saleAverages(quote, variant("reverseHolofoil"))?.avg7, 795.7);
+    // No plain data exists, so the normal finish still shows nothing.
+    assert.equal(saleAverages(quote, variant("normal")), null);
+  });
+
+  it("leaves plain-only data unchanged", () => {
+    const quote = fromTcgdex(tcgdexCard({ trend: 30.25, avg1: 40, avg7: 38.56, avg30: 35, low: 20 }));
+    assert.ok(quote);
+    assert.ok(quote.cardmarket);
+    assert.equal(quote.cardmarket.avg7, 38.56);
+    assert.equal(quote.cardmarket.holo, null);
+    assert.equal(saleAverages(quote, variant("reverseHolofoil"))?.avg7, 38.56);
+    assert.equal(saleAverages(quote, variant("normal"))?.avg7, 38.56);
+  });
+
+  it("still returns null when neither series has data", () => {
+    assert.equal(fromTcgdex(tcgdexCard({})), null);
   });
 });

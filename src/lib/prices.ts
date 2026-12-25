@@ -541,7 +541,9 @@ function printingKey(raw: string): string {
   return raw.replace(/-([a-z0-9])/g, (_, char: string) => char.toUpperCase());
 }
 
-function fromTcgdex(card: Record<string, unknown>): PriceQuote | null {
+// Exported for tests: the TCGdex ingest gate decides whether a card
+// keeps its Cardmarket figures at all.
+export function fromTcgdex(card: Record<string, unknown>): PriceQuote | null {
   const pricing = record(card.pricing);
   const tcg = record(pricing?.tcgplayer);
   const market = record(pricing?.cardmarket);
@@ -582,15 +584,24 @@ function fromTcgdex(card: Record<string, unknown>): PriceQuote | null {
   variants.splice(0, variants.length, ...flagged);
   const plain = market ? euroSales(market, "") : null;
   const holo = market ? euroSales(market, "-holo") : null;
-  const cardmarket: CardmarketQuote | null = plain && hasSale(plain)
-    ? {
-        ...plain,
-        currency: "EUR",
-        updatedAt: text(market?.updated),
-        url: null,
-        holo: holo && hasSale(holo) ? holo : null,
-      }
-    : null;
+  // Cardmarket prices a product as normal vs reverse holo: its plain
+  // fields are the base finish, and its "-holo" fields are the REVERSE
+  // holo prices. A card whose Cardmarket data exists ONLY in the "-holo"
+  // fields still has real reverse-holo figures — keep the quote when
+  // EITHER series has data. (The old gate required the plain fields, so
+  // a reverse-only card got cardmarket: null and showed nothing on its
+  // reverse-holo page — same inversion family as the saleAverages fix
+  // in PR #81, one layer up in the ingest path.)
+  const cardmarket: CardmarketQuote | null =
+    plain && holo && (hasSale(plain) || hasSale(holo))
+      ? {
+          ...plain,
+          currency: "EUR",
+          updatedAt: text(market?.updated),
+          url: null,
+          holo: hasSale(holo) ? holo : null,
+        }
+      : null;
   const printed = withoutGenericEditions(variants);
   if (printed.length === 0 && !cardmarket) return null;
   return {
