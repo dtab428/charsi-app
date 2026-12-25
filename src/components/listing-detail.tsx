@@ -10,7 +10,7 @@ import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { findPrinting } from "@/lib/printing";
-import { finishOf, money, releaseYear } from "@/lib/format";
+import { finishOf, listingPrice, money, releaseYear } from "@/lib/format";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
@@ -830,7 +830,7 @@ export function ListingDetail({
   // Auction display values: the current bid (or the starting bid before
   // the first bid), the minimum next bid, and the live countdown.
   const currentBidCents = listing.currentBidCents;
-  const startingBidCents = listing.startingBidCents ?? listing.priceCents;
+  const startingBidCents = listing.startingBidCents ?? listing.priceCents ?? 0;
   const displayBidCents = isAuction ? (currentBidCents ?? startingBidCents) : listing.priceCents;
   const minimumCents = isAuction ? nextMinimumBid(currentBidCents, startingBidCents) : 0;
   const bidCheck = isAuction ? canBid(listing, viewerId, new Date(nowMs)) : { ok: false as const, reason: "not-auction" as const };
@@ -942,7 +942,8 @@ export function ListingDetail({
           </div>
 
           <div className="flex flex-wrap items-baseline gap-4">
-            <p className="font-serif text-4xl text-[#f3ecdf]">{money(displayBidCents / 100, "USD")}</p>
+            <p className="font-serif text-4xl text-[#f3ecdf]">{listingPrice(displayBidCents)}</p>
+            {!isAuction && displayBidCents === null ? <p className="text-sm text-[#b3a694]">Awaiting price — ask the seller</p> : null}
             {isAuction ? (
               <p className="text-sm text-[#b3a694]">
                 {listing.status === "active" ? (
@@ -1026,7 +1027,7 @@ export function ListingDetail({
                     </p>
                   ) : drop.status === "scheduled" ? (
                     <p className="text-sm leading-relaxed text-[#f3ecdf]">
-                      Goes live {new Date(drop.startsAt).toLocaleString()} · {drop.stock} units at {money(listing.priceCents / 100, "USD")} each.
+                      Goes live {new Date(drop.startsAt).toLocaleString()} · {drop.stock} units at {money((listing.priceCents ?? 0) / 100, "USD")} each.
                     </p>
                   ) : drop.status === "live" ? (
                     <p className="text-sm leading-relaxed text-[#f3ecdf]">
@@ -1328,7 +1329,7 @@ export function ListingDetail({
                       value={reprice}
                       onChange={(event) => setReprice(event.target.value)}
                       inputMode="decimal"
-                      placeholder={(listing.priceCents / 100).toFixed(2)}
+                      placeholder={((listing.priceCents ?? 0) / 100).toFixed(2)}
                       className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
                     />
                     <Button type="submit" size="sm">
@@ -1484,7 +1485,7 @@ export function ListingDetail({
                       <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Live drop</h3>
                       {drop.status === "scheduled" ? (
                         <p className="text-sm leading-relaxed text-[#f3ecdf]">
-                          This drop goes live {new Date(drop.startsAt).toLocaleString()} — {drop.stock} units at {money(listing.priceCents / 100, "USD")}{" "}
+                          This drop goes live {new Date(drop.startsAt).toLocaleString()} — {drop.stock} units at {money((listing.priceCents ?? 0) / 100, "USD")}{" "}
                           each. Claims open when it goes live.
                         </p>
                       ) : drop.status === "sold-out" ? (
@@ -1532,7 +1533,7 @@ export function ListingDetail({
                         </span>
                       </p>
                     ) : null}
-                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured"} onClick={() => void startCheckout()}>
+                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured" || (!isAuction && listing.priceCents === null)} onClick={() => void startCheckout()}>
                       {checkoutBusy
                         ? "Starting checkout…"
                         : canPayNow
@@ -1541,6 +1542,9 @@ export function ListingDetail({
                             ? "Buy"
                             : "Buy — test checkout"}
                     </Button>
+                    {!isAuction && forSale && listing.priceCents === null ? (
+                      <p className="mt-2 text-sm text-[#b3a694]">No price yet — this is a Best Offer listing. Make an offer below and ask the seller.</p>
+                    ) : null}
                     {forSale && !canPayNow ? (
                       <label className="mt-3 flex max-w-xs flex-col gap-1 text-sm text-[#f3ecdf]">
                         Coupon code (optional)

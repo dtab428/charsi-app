@@ -90,7 +90,7 @@ function dollars(cents: number): string {
 
 function alertLine(listing: AlertListing): string {
   const label = listing.printLabel ? `${listing.cardName} · ${listing.printLabel}` : listing.cardName;
-  const price = listing.priceCents > 0 ? dollars(listing.priceCents) : "price not shown";
+  const price = (listing.priceCents ?? 0) > 0 ? dollars(listing.priceCents as number) : "price not shown";
   // Slice 9: the timestamp-photo badge, in the same honest words as the
   // web listing page — "photo included", never "verified" or a guarantee.
   const badge = listing.timestampPhotoIncluded ? ` · ${TIMESTAMP_BADGE_LABEL}` : "";

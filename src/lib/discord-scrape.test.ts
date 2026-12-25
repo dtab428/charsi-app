@@ -115,6 +115,39 @@ describe("fetchChannelMessages", () => {
     assert.match(result.error ?? "", /rate-limiting/);
   });
 
+  it("a 401 names the stale token and tells Dan to paste a fresh one", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 401;
+    payload = { message: "401: Unauthorized", code: 0 };
+    const result = await fetchChannelMessages(CHANNEL);
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /HTTP 401/);
+    assert.match(result.error ?? "", /paste a fresh bot token/);
+  });
+
+  it("retries once on a 500, then succeeds", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    let calls = 0;
+    const fetcher = (async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, status: 500, json: async () => ({ message: "Internal Server Error" }) } as unknown as Response;
+      return { ok: true, status: 200, json: async () => [message()] } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const result = await fetchChannelMessages(CHANNEL, { fetcher });
+    assert.equal(result.ok, true);
+    assert.equal(result.messages.length, 1);
+    assert.equal(calls, 2);
+  });
+
+  it("a 500 twice records the status instead of the old generic message", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 500;
+    payload = { message: "Internal Server Error" };
+    const result = await fetchChannelMessages(CHANNEL);
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /HTTP 500/);
+  });
+
   it("rejects a bad channel id without fetching", async () => {
     process.env.DISCORD_BOT_TOKEN = "test-token";
     calls = [];

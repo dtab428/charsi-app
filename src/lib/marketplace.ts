@@ -72,12 +72,16 @@ export type ListingRow = {
   wear: string | null;
   quantity: number;
   /**
-   * The ask for fixed listings. For auctions this MIRRORS
-   * startingBidCents at creation (deliberate dual-use, design Q2) so
-   * existing price filters/sorts keep working — it is never a buyable
-   * price for an auction; the listing page shows "Starting bid" instead.
+   * The ask for fixed listings. NULL means priceless — a Best Offer
+   * listing awaiting a price (migration 031): it shows with no BIN
+   * price, takes offers, and cannot check out until the seller sets
+   * a price. For auctions this MIRRORS startingBidCents at creation
+   * (deliberate dual-use, design Q2) so existing price filters/sorts
+   * keep working — it is never a buyable price for an auction; the
+   * listing page shows "Starting bid" instead. Never NULL for an
+   * auction.
    */
-  priceCents: number;
+  priceCents: number | null;
   currency: string;
   notes: string;
   status: ListingStatus;

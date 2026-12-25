@@ -19,7 +19,8 @@ export type PublicListingSummary = {
   title: string;
   cardName: string | null;
   printLabel: string;
-  priceCents: number;
+  /** Null for a priceless (Best Offer) listing. */
+  priceCents: number | null;
   currency: string;
   status: string;
   listingType: string;

@@ -26,6 +26,9 @@ let parseBehavior: ParseBehavior = "priced";
 /** Stats objects the route handed to recordPullRun, in call order. */
 const recordedRuns: unknown[] = [];
 
+/** The last input the route handed to createListing, so tests can see the draft it built. */
+let createdListing: { priceCents?: unknown; notes?: string } | null = null;
+
 const message = {
   id: "120000000000000001",
   content: "WTS Karen's Umbreon PSA 8 $2000",
@@ -118,7 +121,12 @@ before(async () => {
       };
     },
   });
-  inject("@/lib/marketplace-store", { createListing: async () => ({ id: "listing-1" }) });
+  inject("@/lib/marketplace-store", {
+    createListing: async (input: { priceCents?: unknown; notes?: string }) => {
+      createdListing = input;
+      return { id: "listing-1" };
+    },
+  });
   inject("@/lib/collection-store", { listCollection: async () => [], listAllInBucket: async () => [] });
   inject("@/lib/comps-snapshot", { buildCompsSnapshot: async () => null });
   inject("@/lib/discord", {
@@ -139,6 +147,7 @@ function reset() {
   fetchBehavior = "messages";
   parseBehavior = "priced";
   recordedRuns.length = 0;
+  createdListing = null;
 }
 
 describe("GET /api/cron/discord-pull — per-run stats", () => {
@@ -195,19 +204,23 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     ]);
   });
 
-  it("folds no-price skips into the run's skipped count", async () => {
+  it("drafts a priceless (Best Offer) listing when a card matches with no price — never skips for no-price", async () => {
     reset();
     parseBehavior = "no-price";
     const response = await GET(request());
     const body = (await response.json()) as { ok: boolean; drafted: number; skippedNoPrice: number };
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
-    assert.equal(body.drafted, 0);
-    assert.equal(body.skippedNoPrice, 1);
+    assert.equal(body.drafted, 1);
+    assert.equal(body.skippedNoPrice, 0);
 
     assert.equal(recordedRuns.length, 1);
     const run = recordedRuns[0] as { skipped: number; draftsCreated: number };
-    assert.equal(run.skipped, 1);
-    assert.equal(run.draftsCreated, 0);
+    assert.equal(run.skipped, 0);
+    assert.equal(run.draftsCreated, 1);
+    // The draft carries no price: the listing is Best Offer, and the
+    // note flags it awaiting a price.
+    assert.equal(createdListing?.priceCents, null);
+    assert.match(createdListing?.notes ?? "", /Awaiting price/);
   });
 });

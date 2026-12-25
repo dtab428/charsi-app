@@ -88,6 +88,10 @@ describe("checkoutAmountCents", () => {
     assert.equal(checkoutAmountCents(makeListing()), 2000);
     assert.equal(checkoutAmountCents(makeListing({ listingType: "auction", currentBidCents: 5000 })), 5000);
   });
+
+  it("is null for a priceless (Best Offer) fixed listing — there is no amount to charge", () => {
+    assert.equal(checkoutAmountCents(makeListing({ priceCents: null })), null);
+  });
 });
 
 describe("listingDisplayTitle (checkout line item)", () => {
@@ -125,6 +129,14 @@ describe("createCheckoutSession", () => {
     assert.deepEqual(
       await createCheckoutSession({ listingId: "listing-1", buyerId: "buyer-1", buyerName: null, origin: "https://example.com" }, sold.deps),
       { ok: false, status: 409, error: "That listing isn’t for sale right now." },
+    );
+  });
+
+  it("409s a priceless (Best Offer) listing — there is no amount to charge, the buyer path is an offer", async () => {
+    const priceless = fakeDeps({ getListingFn: async () => makeListing({ priceCents: null }) });
+    assert.deepEqual(
+      await createCheckoutSession({ listingId: "listing-1", buyerId: "buyer-1", buyerName: null, origin: "https://example.com" }, priceless.deps),
+      { ok: false, status: 409, error: "This listing has no price yet — make an offer and ask the seller instead." },
     );
   });
 

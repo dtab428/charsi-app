@@ -102,6 +102,17 @@ export function money(amount: number | null | undefined, currency: string): stri
   }
 }
 
+/**
+ * The price line for a listing: "Best Offer" when there is no ask
+ * price (a priceless listing, migration 031), else the money amount.
+ * A priceless listing takes offers and cannot check out until the
+ * seller sets a price.
+ */
+export function listingPrice(priceCents: number | null | undefined): string {
+  if (priceCents == null) return "Best Offer";
+  return money(priceCents / 100, "USD");
+}
+
 export function percent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const sign = value > 0 ? "+" : "";

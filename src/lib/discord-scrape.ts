@@ -21,6 +21,10 @@ import type { TradePost } from "./reddit";
  *   `fetchChannelMessages` reports `contentEmpty` when every message
  *   came back blank, so the cron can say so plainly instead of
  *   drafting nothing.
+ * - A failed read records the HTTP status in the error: a 401 means
+ *   the token in Vercel is stale or the wrong value was pasted (bot
+ *   token, not client secret) — a human fix, never a retry. 429s and
+ *   Discord 5xx get one retry, honoring Retry-After.
  */
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -75,12 +79,47 @@ export function discordScrapeConfigured(): boolean {
   return Boolean(process.env.DISCORD_BOT_TOKEN?.trim());
 }
 
-function fetchError(status: number): string {
+/**
+ * What a failed history read means, in the words the pull-run stats
+ * record. The status is always part of the message now: the old
+ * generic "Discord did not return the channel history." hid whether
+ * the token was rejected (401 — the token in Vercel is stale, or the
+ * wrong value was pasted), the bot cannot see the channel (403), or
+ * Discord itself errored (5xx) — three different fixes. `detail` is
+ * Discord's own error message when the body parsed, never a secret.
+ */
+function fetchError(status: number, detail?: string): string {
+  if (status === 401) {
+    return "Discord rejected the bot token (HTTP 401). The DISCORD_BOT_TOKEN in Vercel is no longer valid — paste a fresh bot token from the Discord Developer Portal (Bot page → Reset Token) into DISCORD_BOT_TOKEN and redeploy. Use the bot token, not the client secret.";
+  }
   if (status === 403) return "Discord would not let the bot read this channel (it needs View Channel + Read Message History there).";
   if (status === 404) return "Discord does not know this channel.";
   if (status === 429) return "Discord is rate-limiting reads right now.";
-  return "Discord did not return the channel history.";
+  const suffix = detail ? ` Discord said: ${detail}` : "";
+  return `Discord returned HTTP ${status} for the channel history.${suffix}`;
 }
+
+/** Discord's error body, when it parsed: {message, code}. Never a secret — just the words Discord sent back. */
+function discordErrorDetail(payload: unknown): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.message !== "string") return undefined;
+  const code = typeof record.code === "number" ? ` (code ${record.code})` : "";
+  return `${record.message}${code}`.slice(0, 200);
+}
+
+/** Retryable: rate-limited (honor Retry-After) or Discord's own 5xx. 401/403/404 never get better on retry. */
+function retryDelayMs(response: Response, attempt: number): number | null {
+  if (response.status === 429) {
+    const retryAfter = Number(response.headers?.get?.("retry-after"));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.min(retryAfter * 1000, 10_000);
+    return 1000;
+  }
+  if (response.status >= 500) return 1000 * attempt;
+  return null;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isMessageRecord(value: unknown): value is DiscordMessage {
   if (typeof value !== "object" || value === null) return false;
@@ -108,16 +147,34 @@ export async function fetchChannelMessages(
   const params = new URLSearchParams({ limit: String(limit) });
   if (opts.after && isSnowflake(opts.after)) params.set("after", opts.after);
   const fetchFn = opts.fetcher ?? fetch;
-  let response: Response;
-  try {
-    response = await fetchFn(`${DISCORD_API}/channels/${channelId}/messages?${params.toString()}`, {
-      headers: { authorization: `Bot ${token}`, accept: "application/json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
+  // One retry on transient failures (429 with Retry-After, Discord
+  // 5xx): a walled or hiccuping read gets a second chance instead of
+  // failing the whole run. Auth/permission errors (401/403/404) never
+  // retry — they need a human fix, and hammering them helps nobody.
+  let response: Response | null = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      response = await fetchFn(`${DISCORD_API}/channels/${channelId}/messages?${params.toString()}`, {
+        headers: { authorization: `Bot ${token}`, accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      response = null;
+      break;
+    }
+    if (response.ok) break;
+    const delay = retryDelayMs(response, attempt);
+    if (attempt === 2 || delay === null) break;
+    await sleep(delay);
+    response = null;
+  }
+  if (!response) {
     return { configured: true, ok: false, error: "Discord did not answer in time.", messages: [], contentEmpty: false };
   }
-  if (!response.ok) return { configured: true, ok: false, error: fetchError(response.status), messages: [], contentEmpty: false };
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    return { configured: true, ok: false, error: fetchError(response.status, discordErrorDetail(payload)), messages: [], contentEmpty: false };
+  }
   const payload = (await response.json().catch(() => null)) as unknown;
   const messages = (Array.isArray(payload) ? payload : []).filter(isMessageRecord);
   const contentEmpty =

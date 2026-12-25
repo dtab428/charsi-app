@@ -162,7 +162,8 @@ export type RecentListing = {
   id: string;
   cardId: string;
   printSlug: string;
-  priceCents: number;
+  /** Null for a priceless (Best Offer) draft — the DM line reads "price not shown". */
+  priceCents: number | null;
   sellerName: string;
   /** Slice 12: the seller's user id — the favorites cron reads the Seller badge off it for the DM embed. */
   sellerId: string;
@@ -432,7 +433,7 @@ export function matchNewListings(favorites: Favorite[], listings: RecentListing[
         if ((listing.company ?? "").toUpperCase() !== favorite.grade.company.toUpperCase()) return false;
         if ((listing.grade ?? "") !== favorite.grade.grade) return false;
       }
-      if (favorite.maxPriceCents != null && listing.priceCents > favorite.maxPriceCents) return false;
+      if (favorite.maxPriceCents != null && listing.priceCents !== null && listing.priceCents > favorite.maxPriceCents) return false;
       return true;
     });
     if (fresh.length > 0) matched.push({ ...favorite, listings: fresh });
