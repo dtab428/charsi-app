@@ -37,10 +37,16 @@ export async function POST(request: Request, { params }: { params: Params }) {
   if ("response" in checked) return checked.response;
   const input = await readBody(request);
   if (!input) return Response.json({ error: "That wasn’t readable." }, { status: 400 });
+  // The amount and the note are checked separately so the error can
+  // name the actual problem (Dec 25: a $5 offer with the optional
+  // note left empty was rejected and the error blamed the amount).
   const amountCents = asPriceCents(input.amountCents);
+  if (amountCents === null) {
+    return Response.json({ error: "Enter an amount between $0.50 and $100,000, like 12.50." }, { status: 400 });
+  }
   const message = asMessage(input.message ?? "");
-  if (amountCents === null || message === null) {
-    return Response.json({ error: "Send an amount between $0.50 and $100,000, and a note under 1,000 characters." }, { status: 400 });
+  if (message === null) {
+    return Response.json({ error: "Keep the note under 1,000 characters." }, { status: 400 });
   }
   try {
     const listing = await getListing(id);

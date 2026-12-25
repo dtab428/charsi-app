@@ -17,6 +17,7 @@ describe("resolveSellerProfile", () => {
     assert.deepEqual(resolveSellerProfile({ user: null, latestListing: null }), {
       known: false,
       name: "Seller",
+      username: null,
       avatarUrl: null,
       memberSince: null,
     });
@@ -25,16 +26,29 @@ describe("resolveSellerProfile", () => {
   it("prefers the users row for name, avatar and member-since", () => {
     assert.deepEqual(
       resolveSellerProfile({
-        user: { id: "1", name: "Vexius", avatarUrl: "https://cdn.example/a.png", memberSince: "2026-12-21" },
+        user: { id: "1", name: "Vexius", username: "dtab428", avatarUrl: "https://cdn.example/a.png", memberSince: "2026-12-21" },
         latestListing: { sellerName: "Old Name", sellerAvatar: "https://cdn.example/b.png" },
       }),
-      { known: true, name: "Vexius", avatarUrl: "https://cdn.example/a.png", memberSince: "2026-12-21" },
+      { known: true, name: "Vexius", username: "dtab428", avatarUrl: "https://cdn.example/a.png", memberSince: "2026-12-21" },
     );
+  });
+
+  it("carries the Discord username from the users row, null when the row has none", () => {
+    const withHandle = resolveSellerProfile({
+      user: { id: "1", name: "Vexius", username: "dtab428", avatarUrl: null, memberSince: null },
+      latestListing: null,
+    });
+    assert.equal(withHandle.username, "dtab428");
+    const withoutHandle = resolveSellerProfile({
+      user: { id: "1", name: "Vexius", username: null, avatarUrl: null, memberSince: null },
+      latestListing: null,
+    });
+    assert.equal(withoutHandle.username, null);
   });
 
   it("falls back to the listing when the users row has a blank name", () => {
     const profile = resolveSellerProfile({
-      user: { id: "1", name: "", avatarUrl: null, memberSince: "2026-12-21" },
+      user: { id: "1", name: "", username: null, avatarUrl: null, memberSince: "2026-12-21" },
       latestListing: { sellerName: "Vexius", sellerAvatar: "https://cdn.example/b.png" },
     });
     assert.equal(profile.name, "Vexius");
@@ -48,7 +62,7 @@ describe("resolveSellerProfile", () => {
         user: null,
         latestListing: { sellerName: "Vexius", sellerAvatar: null },
       }),
-      { known: true, name: "Vexius", avatarUrl: null, memberSince: null },
+      { known: true, name: "Vexius", username: null, avatarUrl: null, memberSince: null },
     );
   });
 });

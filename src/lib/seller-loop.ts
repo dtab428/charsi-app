@@ -111,25 +111,42 @@ export function sharedGuildIds(userGuildIds: string[], enlistedGuildIds: string[
  * 030 (users.referred_by) is not applied yet, the write with the
  * column fails and is retried without it — the identity row still
  * lands, only the attribution is missed until 030 is applied.
+ *
+ * Dec 25: `user.username` is the raw Discord handle (dtab428), stored
+ * on users.username (migration 044) so listings and seller profiles
+ * can show it next to the display name. Same retry rule as the
+ * referrer: when 044 is not applied yet, the write with the column
+ * fails and is retried without it — the identity row still lands.
  */
 export async function recordSignIn(
-  user: { id: string; name: string; avatar: string | null },
+  user: { id: string; name: string; avatar: string | null; username?: string | null },
   userGuildIds: string[],
   guildSnapshot?: unknown,
   referredBy?: string | null,
 ): Promise<void> {
-  const write = async (withReferrer: boolean) => {
+  const write = async (withReferrer: boolean, withUsername: boolean) => {
+    const columns = ["id", "name", "avatar_url", "first_seen_at", "last_seen_at"];
+    const placeholders = ["$1", "$2", "$3", "now()", "now()"];
+    const params: unknown[] = [user.id, user.name, user.avatar];
+    const updates = ["name = EXCLUDED.name", "avatar_url = EXCLUDED.avatar_url", "last_seen_at = now()"];
+    if (withUsername) {
+      columns.push("username");
+      placeholders.push(`$${params.length + 1}`);
+      params.push(user.username ?? null);
+      updates.push("username = EXCLUDED.username");
+    }
+    if (withReferrer) {
+      columns.push("referred_by");
+      placeholders.push(`$${params.length + 1}`);
+      params.push(referredBy);
+      updates.push("referred_by = COALESCE(users.referred_by, EXCLUDED.referred_by)");
+    }
     await dbTx(async (query) => {
       await query(
-        withReferrer
-          ? `INSERT INTO users (id, name, avatar_url, first_seen_at, last_seen_at, referred_by)
-             VALUES ($1, $2, $3, now(), now(), $4)
-             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now(),
-               referred_by = COALESCE(users.referred_by, EXCLUDED.referred_by)`
-          : `INSERT INTO users (id, name, avatar_url, first_seen_at, last_seen_at)
-             VALUES ($1, $2, $3, now(), now())
-             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now()`,
-        withReferrer ? [user.id, user.name, user.avatar, referredBy] : [user.id, user.name, user.avatar],
+        `INSERT INTO users (${columns.join(", ")})
+             VALUES (${placeholders.join(", ")})
+             ON CONFLICT (id) DO UPDATE SET ${updates.join(", ")}`,
+        params,
       );
       const enlisted = await query<{ guild_id: string }>(`SELECT guild_id FROM discord_servers WHERE enabled`);
       const shared = sharedGuildIds(userGuildIds, enlisted.map((row) => row.guild_id));
@@ -140,19 +157,21 @@ export async function recordSignIn(
     });
   };
   try {
-    await write(Boolean(referredBy));
+    await write(Boolean(referredBy), true);
   } catch {
-    // Pre-030 database: the referred_by column is not there yet.
-    // Retry without it so the identity row still lands.
-    if (referredBy) {
+    // Pre-030 database: the referred_by column is not there yet, or
+    // pre-044: the username column is not there yet. Retry without
+    // the referrer first, then without the username, so the identity
+    // row still lands — sign-in stands without the record either way.
+    try {
+      await write(false, true);
+    } catch {
       try {
-        await write(false);
+        await write(false, false);
       } catch {
         // Sign-in stands without the record; see the doc comment above.
       }
     }
-    // Without a referrer there is nothing to retry; sign-in stands
-    // without the record (see the doc comment above).
   }
   if (guildSnapshot !== undefined) {
     try {

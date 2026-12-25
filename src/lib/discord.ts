@@ -85,6 +85,32 @@ export async function fetchDiscordUsername(userId: string): Promise<string | nul
   }
 }
 
+/**
+ * The raw Discord username for a user id — the @handle buyers use to
+ * find a seller on Discord. The global name is NOT a handle, so this
+ * reads `username` only, and validates it the way Discord does
+ * (2–32 characters, letters, digits, underscore, period). Best-effort,
+ * never throws: null when the bot is not configured, the user does
+ * not exist, or Discord does not answer.
+ */
+export async function fetchDiscordHandle(userId: string): Promise<string | null> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return null;
+  if (!/^\d{17,20}$/.test(userId)) return null;
+  try {
+    const response = await fetch(`${DISCORD_API}/users/${userId}`, {
+      headers: { authorization: `Bot ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return null;
+    const user = (await response.json()) as { username?: unknown };
+    const handle = typeof user.username === "string" ? user.username.trim() : "";
+    return /^[A-Za-z0-9_.]{2,32}$/.test(handle) ? handle : null;
+  } catch {
+    return null;
+  }
+}
+
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }

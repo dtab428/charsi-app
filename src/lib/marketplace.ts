@@ -269,10 +269,17 @@ export function asNotes(value: unknown): string | null {
   return trimmed.length <= MAX_NOTES ? trimmed : null;
 }
 
+/**
+ * A note or message attached to an offer or inquiry: up to 1,000
+ * characters. Empty is fine — the offer note is optional (Dec 25:
+ * a $5 offer with no note was rejected by the old length >= 1 rule
+ * and blamed on the amount). Callers that need a real message —
+ * the inquiry route — reject an empty string themselves.
+ */
 export function asMessage(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return trimmed.length >= 1 && trimmed.length <= MAX_MESSAGE ? trimmed : null;
+  return trimmed.length <= MAX_MESSAGE ? trimmed : null;
 }
 
 /** Listing photos: 1–6 https URLs, each short enough to be a real link. Order is display order. */

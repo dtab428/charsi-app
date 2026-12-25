@@ -20,6 +20,8 @@ export type SellerUserRow = {
   /** May be blank: the users row defaults name to ''. */
   name: string;
   avatarUrl: string | null;
+  /** The raw Discord username (dtab428) — the handle buyers use to find the seller. Null before migration 044 or when never stored. */
+  username: string | null;
   /** ISO date (YYYY-MM-DD) the seller first signed in, or null. */
   memberSince: string | null;
 };
@@ -28,6 +30,8 @@ export type SellerProfileIdentity = {
   /** False when neither the users row nor any listing names this seller. */
   known: boolean;
   name: string;
+  /** The raw Discord username, when known. */
+  username: string | null;
   avatarUrl: string | null;
   memberSince: string | null;
 };
@@ -44,7 +48,7 @@ export function resolveSellerProfile(input: {
 }): SellerProfileIdentity {
   const { user, latestListing } = input;
   if (!user && !latestListing) {
-    return { known: false, name: "Seller", avatarUrl: null, memberSince: null };
+    return { known: false, name: "Seller", username: null, avatarUrl: null, memberSince: null };
   }
   const name =
     user?.name.trim() !== "" && user?.name
@@ -53,6 +57,7 @@ export function resolveSellerProfile(input: {
   return {
     known: true,
     name,
+    username: user?.username ?? null,
     avatarUrl: user?.avatarUrl ?? latestListing?.sellerAvatar ?? null,
     memberSince: user?.memberSince ?? null,
   };
