@@ -70,7 +70,8 @@ import { defaultTicketStore, parseTicketListingRef, parseTicketMessage } from "@
 import { buildBugTicketMessage, bugTicketSubject, notifyDanOfBugReport, parseBugWhere } from "@/lib/bug-report";
 import { snapshotForOrder } from "@/lib/order-ticket";
 import { formatTicketPrefill, isTicketCategory, orderTicketSubject, ticketCategoryNeedsPhotos } from "@/lib/ticket-categories";
-import { listCollection } from "@/lib/collection-store";
+import { listCollection, removeFromCollection } from "@/lib/collection-store";
+import { decodeDigestRemoveButtonId } from "@/lib/wishlist-digest";
 import { getListing } from "@/lib/marketplace-store";
 import { decrementCollectionForSale } from "@/lib/sale-sync";
 import { parsePopGrader, runPopcountForCard, runPopcountLookup, type PopGrader } from "@/lib/popcount";
@@ -1154,6 +1155,52 @@ async function handleComponent(interaction: DiscordInteraction, origin: string, 
       try {
         const favorited = await favoriteCard(defaultWatchStore, callerId as string, cardSummary(pub), null);
         return Response.json({ type: 4, data: { content: favoriteConfirmation(favorited.label, pub.name, favorited.already) } });
+      } catch {
+        return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+      }
+    }
+    afterComponentFollowup(run, appId, token, LOOKUP_FAILED);
+    return Response.json({ type: 6 });
+  }
+  // The Remove button on a wishlist-digest DM (Dec 25, ~03:34am): it
+  // only ever removes the pressing user's own wishlist entry, the
+  // copy named on the button. Anyone else pressing it gets the
+  // not-yours reply and no write happens. The reply is a follow-up,
+  // not an edit, so the digest embed it sits on stays put. Removing
+  // the copy also stops its instant alerts (the favorite is gone).
+  const digestButton = decodeDigestRemoveButtonId(customId);
+  if (digestButton) {
+    if (digestButton.userId !== callerId) {
+      return Response.json({ type: 4, data: { content: "That button is for the person who got the check-in — your own wishlist has its own.", flags: 64 } });
+    }
+    if (callerId && discordLimited(callerId, "digest-remove")) {
+      return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one.", flags: 64 } });
+    }
+    const run = async (send: Deliver) => {
+      try {
+        const entries = await listCollection(callerId as string, "wishlists");
+        const entry = entries.find((current) => current.id === digestButton.entryId);
+        if (!entry) {
+          await send({ content: "That one's already off your wishlist." });
+          return;
+        }
+        const pub = publicCardForSummary(entry.cardId);
+        await removeFromCollection(callerId as string, entry.id, "wishlists");
+        await send({ content: `Done — ${pub?.name ?? "that card"} is off your wishlist. Your instant alerts for it stop too.` });
+      } catch {
+        await send({ content: LOOKUP_FAILED });
+      }
+    };
+    if (!token) {
+      try {
+        const entries = await listCollection(callerId as string, "wishlists");
+        const entry = entries.find((current) => current.id === digestButton.entryId);
+        if (!entry) {
+          return Response.json({ type: 4, data: { content: "That one's already off your wishlist." } });
+        }
+        const pub = publicCardForSummary(entry.cardId);
+        await removeFromCollection(callerId as string, entry.id, "wishlists");
+        return Response.json({ type: 4, data: { content: `Done — ${pub?.name ?? "that card"} is off your wishlist. Your instant alerts for it stop too.` } });
       } catch {
         return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
       }
