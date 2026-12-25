@@ -604,3 +604,68 @@ describe("searchEbayNew affiliate tags", () => {
     assert.equal(url.searchParams.get("mkcid"), "1");
   });
 });
+
+// Skyridge Umbreon Holo (Dec 25): the Holo view queried "Pokemon
+// Umbreon Skyridge #32" and its lane showed the "32/144 PSA 9" listing.
+// 32/144 is the non-holo; the Holo is H30/144 (H9 is Gengar). The lane
+// must query the Holo row's own number and drop any 32/144 title.
+test("the Holo lane queries H30 and drops a 32/144 listing", async () => {
+  const catalog = getCatalog();
+  const holo = toPublic(catalog, catalog.cards.find((card) => card.id === "ecard3-H30")!);
+  assert.equal(holo.number, "H30");
+  assert.equal(searchQuery(holo, {}), "Pokemon Umbreon Skyridge H30");
+  assert.doesNotMatch(searchQuery(holo, {}), /32/);
+  assert.equal(listingMatchesNumber("Pokemon Umbreon Skyridge 32/144 PSA 9 Mint", "H30", 144), false);
+  assert.equal(listingMatchesNumber("2003 POKEMON SKYRIDGE #32 UMBREON PSA 9", "H30", 144), false);
+  assert.equal(listingMatchesNumber("Pokemon Umbreon Skyridge H30 PSA 9 Mint", "H30", 144), true);
+
+  const realFetch = globalThis.fetch;
+  const queries: string[] = [];
+  process.env.EBAY_CLIENT_ID = "test-client-id";
+  process.env.EBAY_CLIENT_SECRET = "test-client-secret";
+  const item = (title: string, price: number): Record<string, unknown> => ({
+    itemId: `v1|${title.length}|0`,
+    title,
+    itemWebUrl: "https://www.ebay.com/itm/123456789012",
+    price: { value: String(price), currency: "USD" },
+    currentBidPrice: { value: String(price), currency: "USD" },
+    bidCount: 9,
+    condition: "Used",
+    thumbnailImages: [{ imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" }],
+    image: { imageUrl: "https://i.ebayimg.com/images/g/x/123/s-l500.jpg" },
+    itemCreationDate: "2026-12-20T00:00:00.000Z",
+    itemEndDate: "2026-12-27T20:22:00.000Z",
+  });
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/identity/v1/oauth2/token")) {
+      return { ok: true, status: 200, json: async () => ({ access_token: "test-token", expires_in: 3600 }) };
+    }
+    queries.push(new URL(url).searchParams.get("q") ?? "");
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        itemSummaries: [
+          item("Pokemon Umbreon Skyridge 32/144 PSA 9 Mint", 71),
+          item("Pokemon Umbreon Skyridge H30 PSA 9 Mint", 3100),
+          item("2003 POKEMON SKYRIDGE #32 UMBREON PSA 9", 1100),
+        ],
+      }),
+    };
+  }) as unknown as typeof fetch;
+  try {
+    const out = await marketFor([{ card: holo }]);
+    assert.equal(queries.length, 2);
+    for (const q of queries) {
+      assert.equal(q, "Pokemon Umbreon Skyridge H30");
+      assert.doesNotMatch(q, /32/);
+    }
+    const titles = [...out.results[0]!.auctions.listings, ...out.results[0]!.buyNow.listings].map((listing) => listing.title);
+    assert.deepEqual(titles, ["Pokemon Umbreon Skyridge H30 PSA 9 Mint", "Pokemon Umbreon Skyridge H30 PSA 9 Mint"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+  }
+});

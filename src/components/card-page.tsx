@@ -17,7 +17,7 @@ import { ChartSkeleton } from "@/components/skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
 import { aliasesForCard } from "@/lib/card-aliases";
-import { mergePrintings, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
+import { mergePrintings, printingOwner, resolveActive, saleAverages, shownPicture, variantFor } from "@/lib/facts";
 import { DEFAULT_FILTERS, type Filters } from "@/lib/feed";
 import { coversEditionStamp, editionOf, finishOf, releaseYear, reverseStamp, quoteDate, variantLabel } from "@/lib/format";
 import { ebaySearchUrl, emptyLane, finishTerm } from "@/lib/links";
@@ -27,11 +27,13 @@ import type { ListingLane, Pin, PriceQuote, PublicCard } from "@/lib/types";
 
 const NO_PIN: Pin = { source: "discord", price: "", note: "" };
 
-function facts(card: PublicCard): [string, string][] {
+function facts(card: PublicCard, owner: PublicCard): [string, string][] {
   const rows: [string, string][] = [
     ["Set", `${card.setName}${card.series ? ` (${card.series})` : ""}`],
-    ["Number", card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number],
-    ["Rarity", card.rarity || "—"],
+    // The number belongs to the selected printing, not the page's base
+    // row — Skyridge Umbreon Holo is H30/144, not 32/144.
+    ["Number", owner.printedTotal ? `${owner.number}/${owner.printedTotal}` : owner.number],
+    ["Rarity", owner.rarity || "—"],
     ["Type", [card.supertype, ...card.subtypes.filter((sub) => sub !== card.supertype)].join(" · ")],
   ];
   // Community nicknames (Dec 25): the official name stays the title —
@@ -63,7 +65,7 @@ export function CardPage({
   const [quote, setQuote] = useState<PriceQuote | null | undefined>(undefined);
   const [siblingQuotes, setSiblingQuotes] = useState<Record<string, PriceQuote | null>>({});
   const [loading, setLoading] = useState(true);
-  const [lanes, setLanes] = useState<{ auctions: ListingLane; buyNow: ListingLane } | null>(null);
+  const [lanes, setLanes] = useState<{ id: string; auctions: ListingLane; buyNow: ListingLane }[] | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [historyCardId, setHistoryCardId] = useState<string | null>(null);
   // History counts as loaded only once the fetch for this card has settled;
@@ -112,8 +114,7 @@ export function CardPage({
     post("/api/market")
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { results?: { id: string; auctions: ListingLane; buyNow: ListingLane }[] } | null) => {
-        const hit = payload?.results?.find((entry) => entry.id === card.id);
-        if (live && hit) setLanes({ auctions: hit.auctions, buyNow: hit.buyNow });
+        if (live && payload?.results) setLanes(payload.results);
       })
       .catch(() => undefined);
 
@@ -140,13 +141,25 @@ export function CardPage({
   const activeKey = active.key;
   const selected = variantFor(variants, activeKey, active.cardId) ?? null;
   const finish = finishOf(activeKey) ?? finishOf(printing);
+  // The catalog row that owns the selected finish — its number is the
+  // one the header shows and the live lanes query. A Holo pick on the
+  // #32 Umbreon page resolves to the H30 row, so the lanes can never
+  // pull a 32/144 listing into the Holo view. No finish picked yet (or
+  // reverse holo, whose number is the base row's) resolves to the page's
+  // own row, exactly as before.
+  const activeOwner = printingOwner(card, [card, ...siblings], finish);
   const picture = shownPicture(variants, activeKey, finish, card.small, card.large, active.cardId);
   const waiting = quote === undefined || (!fromLink && !familyLoaded);
   const asking = !fromLink && (active.needsPick || (waiting && siblings.length > 0));
   const hold = active.needsPick || waiting;
   const dim = hold ? "pointer-events-none opacity-30 transition-opacity select-none" : "transition-opacity";
-  const auctions = lanes?.auctions ?? emptyLane(card, "auction");
-  const buyNow = lanes?.buyNow ?? emptyLane(card, "bin");
+  // The lanes follow the selected printing's owner, not the page's base
+  // row — the market fetch already covers the whole family, so this is
+  // a selection, not a new fetch. No owner hit yet falls back to the
+  // base row's lanes, as before.
+  const marketHit = lanes?.find((entry) => entry.id === activeOwner.id) ?? lanes?.find((entry) => entry.id === card.id) ?? null;
+  const auctions = marketHit?.auctions ?? emptyLane(activeOwner, "auction");
+  const buyNow = marketHit?.buyNow ?? emptyLane(activeOwner, "bin");
 
   const marketPoints: ChartPoint[] = activeKey
     ? snapshots.flatMap((snap) => {
@@ -207,7 +220,7 @@ export function CardPage({
             />
             <WishlistAlertToggles cardId={card.id} />
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 text-sm">
-              {facts(card).map(([label, value]) => (
+              {facts(card, activeOwner).map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-[#b3a694]">{label}</dt>
                   <dd className="text-right text-[#f3ecdf]">{value}</dd>
@@ -223,7 +236,7 @@ export function CardPage({
                 <p className="mt-2 text-sm text-[#b3a694]">
                   {asking
                     ? `${[card.setName, releaseYear(card.releaseDate)].filter(Boolean).join(" · ")} · which printing?`
-                    : `${[card.setName, releaseYear(card.releaseDate), card.printedTotal ? `${card.number}/${card.printedTotal}` : card.number].filter(Boolean).join(" · ")}${variants.length > 1 && selected ? ` · ${variantLabel(selected.key)}` : ""}`}
+                    : `${[card.setName, releaseYear(card.releaseDate), activeOwner.printedTotal ? `${activeOwner.number}/${activeOwner.printedTotal}` : activeOwner.number].filter(Boolean).join(" · ")}${variants.length > 1 && selected ? ` · ${variantLabel(selected.key)}` : ""}`}
                 </p>
               </div>
               <HoldingToggles cardId={card.id} printing={activeKey ? printingSlug(activeKey) : null} condition={filters.condition} grade={filters.grade} wear={filters.wear} labeled />
@@ -301,7 +314,7 @@ export function CardPage({
                 printSlug={activeKey ? printingSlug(activeKey) : null}
                 company={filters.condition}
                 grade={filters.grade}
-                ebayHref={ebaySearchUrl(card, "sold", { company: filters.condition, grade: filters.grade }, finishTerm(activeKey), null, editionOf(activeKey))}
+                ebayHref={ebaySearchUrl(activeOwner, "sold", { company: filters.condition, grade: filters.grade }, finishTerm(activeKey), null, editionOf(activeKey))}
               />
             )}
 

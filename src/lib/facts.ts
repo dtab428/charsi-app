@@ -109,6 +109,68 @@ export function printingFamily<T extends { id: string; setId: string; name: stri
   return [card, ...rest];
 }
 
+function isHoloRarity(rarity?: string): boolean {
+  return /holo/i.test(rarity ?? "") && !/reverse/i.test(rarity ?? "");
+}
+
+function numberValue(num: string | undefined): number | null {
+  const match = /^H?0*(\d+)$/.exec((num ?? "").trim());
+  return match ? Number(match[1]) : null;
+}
+
+function byNumber<T extends { number?: string }>(a: T, b: T): number {
+  const av = numberValue(a.number);
+  const bv = numberValue(b.number);
+  if (av == null || bv == null) return 0;
+  return av - bv;
+}
+
+/**
+ * The catalog row that owns one finish of a card family — the row whose
+ * number IS that finish's number.
+ *
+ * The catalog has one row per number, and a holo and its non-holo twin
+ * are often different numbers (Skyridge Umbreon: #32 non-holo, H30
+ * holo — H9 is Gengar, not Umbreon). A page keyed to the base row was
+ * showing the base number for every finish ("32/144 · Holo") and the
+ * live lanes were querying it, so the Holo view pulled the non-holo
+ * card's listings. Every consumer of the variant's number — the card
+ * page header, the live-lane query, the Desk sheet — reads the owner
+ * instead of the base row.
+ *
+ * Rules: a reverse holo shares the base number (or has two numbered
+ * printings, the Dragonite model, which the picker already shows), so
+ * it keeps the base row. A finish the base row already owns stays on
+ * the base row. Otherwise the unique row of that finish wins. On the
+ * non-holo side the Rare row is the counterpart — a Rare Secret /
+ * Uncommon row with the same name is a different card, not the twin
+ * (Skyridge Crobat: #6 Rare, #147 Secret). Still several: pair in
+ * number order with the other side (Expedition Magcargo 17/18 → H16/
+ * H17) — the H-series follows the plain rares' order in both e-series
+ * sets. Anything ambiguous falls back to the base row: no guess, no
+ * worse than before (Aquapolis Exeggutor's H10 has two plain prints,
+ * #12 and #13, so its non-holo owner stays the base row).
+ */
+export function printingOwner<T extends { id: string; rarity?: string; number?: string }>(card: T, family: T[], finish: Finish | null): T {
+  if (!finish || finish === "reverse") return card;
+  const wantHolo = finish === "holo";
+  const isTarget = (member: T) => isHoloRarity(member.rarity) === wantHolo;
+  if (isTarget(card)) return card;
+  const targets = family.filter(isTarget);
+  if (targets.length === 0) return card;
+  if (targets.length === 1) return targets[0];
+  const pool = wantHolo ? targets : targets.filter((member) => member.rarity === "Rare");
+  if (pool.length === 1) return pool[0];
+  const counterparts = family.filter((member) => !isTarget(member) && (wantHolo ? member.rarity === "Rare" : isHoloRarity(member.rarity)));
+  if (counterparts.length !== pool.length) return card;
+  const orderedTargets = [...pool].sort(byNumber);
+  const orderedOthers = [...counterparts].sort(byNumber);
+  if (orderedTargets.some((member) => numberValue(member.number) == null) || orderedOthers.some((member) => numberValue(member.number) == null)) return card;
+  const at = orderedOthers.findIndex((member) => member.id === card.id);
+  if (at < 0) return card;
+  return orderedTargets[at];
+}
+
 // TCGdex marks a holo-only card as normal:true and files its price under holofoil.
 // That is one printing, not a non-holo plus a holo.
 export function withFinishFlags(

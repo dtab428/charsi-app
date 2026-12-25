@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printScan, printingFamily, resolveActive, saleAverages, shownPicture, withFinishFlags } from "./facts";
+import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printScan, printingFamily, printingOwner, resolveActive, saleAverages, shownPicture, withFinishFlags } from "./facts";
 import { preferPricedVariants } from "./prices";
 import type { PriceQuote, PublicCard } from "./types";
 import { finishOf, reverseStamp, variantLabel, withoutGenericEditions } from "./format";
@@ -237,4 +237,78 @@ test("no Cardmarket quote means no averages", () => {
   const quote = { ...quoteWithCardmarket(), cardmarket: null };
   assert.equal(saleAverages(quote, quote.variants[0] ?? null), null);
   assert.equal(saleAverages(null, null), null);
+});
+
+// Skyridge Umbreon (Dec 25): the card page header read "32/144 · Holo"
+// and the Holo eBay lane pulled "Pokemon Umbreon Skyridge 32/144 PSA 9"
+// listings. 32/144 is the NON-holo; the Holo is H30/144. H9 is Gengar,
+// not Umbreon — the catalog (and the Pokémon TCG API) says so, and the
+// helper must never resolve Umbreon Holo to H9.
+test("printingOwner: a finish resolves to the catalog row that owns its number", () => {
+  const row = (id: string, num: string, rarity: string) => ({ id, setId: "ecard3", name: "Umbreon", rarity, number: num });
+  const flat = row("ecard3-32", "32", "Rare");
+  const holo = row("ecard3-H30", "H30", "Rare Holo");
+  const family = [flat, holo];
+  assert.equal(printingOwner(flat, family, "holo").id, "ecard3-H30");
+  assert.equal(printingOwner(flat, family, "normal").id, "ecard3-32");
+  assert.equal(printingOwner(flat, family, "reverse").id, "ecard3-32");
+  assert.equal(printingOwner(flat, family, null).id, "ecard3-32");
+  // From the holo row's own page, the directions mirror.
+  assert.equal(printingOwner(holo, family, "holo").id, "ecard3-H30");
+  assert.equal(printingOwner(holo, family, "normal").id, "ecard3-32");
+  assert.equal(printingOwner(holo, family, "reverse").id, "ecard3-H30");
+  // No twin at all: the base row owns every finish.
+  const solo = row("base1-4", "4", "Rare Holo");
+  assert.equal(printingOwner(solo, [solo], "holo").id, "base1-4");
+  assert.equal(printingOwner(solo, [solo], "normal").id, "base1-4");
+});
+
+test("printingOwner: H9 is Gengar, and Aquapolis Espeon Holo is H9's twin, not Umbreon's", () => {
+  const gengarFlat = { id: "ecard3-10", setId: "ecard3", name: "Gengar", rarity: "Rare", number: "10" };
+  const gengarHolo = { id: "ecard3-H9", setId: "ecard3", name: "Gengar", rarity: "Rare Holo", number: "H9" };
+  assert.equal(printingOwner(gengarFlat, [gengarFlat, gengarHolo], "holo").id, "ecard3-H9");
+  const espeonFlat = { id: "ecard2-11", setId: "ecard2", name: "Espeon", rarity: "Rare", number: "11" };
+  const espeonHolo = { id: "ecard2-H9", setId: "ecard2", name: "Espeon", rarity: "Rare Holo", number: "H9" };
+  assert.equal(printingOwner(espeonFlat, [espeonFlat, espeonHolo], "holo").id, "ecard2-H9");
+  assert.equal(printingOwner(espeonHolo, [espeonFlat, espeonHolo], "normal").id, "ecard2-11");
+});
+
+test("printingOwner: Dragonite's holo is #9 and its non-holo is #43, reverse keeps the base row", () => {
+  const row = (id: string, num: string, rarity: string) => ({ id, setId: "ecard1", name: "Dragonite", rarity, number: num });
+  const holo = row("ecard1-9", "9", "Rare Holo");
+  const flat = row("ecard1-43", "43", "Rare");
+  assert.equal(printingOwner(flat, [flat, holo], "holo").id, "ecard1-9");
+  assert.equal(printingOwner(holo, [holo, flat], "normal").id, "ecard1-43");
+  assert.equal(printingOwner(flat, [flat, holo], "reverse").id, "ecard1-43");
+  assert.equal(printingOwner(holo, [holo, flat], "reverse").id, "ecard1-9");
+});
+
+test("printingOwner: several twins pair in number order, and an ambiguous twin falls back to the base row", () => {
+  const row = (id: string, num: string, rarity: string, setId = "ecard3", name = "Magcargo") => ({ id, setId, name, rarity, number: num });
+  const flat17 = row("ecard3-17", "17", "Rare");
+  const flat18 = row("ecard3-18", "18", "Rare");
+  const holo16 = row("ecard3-H16", "H16", "Rare Holo");
+  const holo17 = row("ecard3-H17", "H17", "Rare Holo");
+  const family = [flat17, flat18, holo16, holo17];
+  assert.equal(printingOwner(flat17, family, "holo").id, "ecard3-H16");
+  assert.equal(printingOwner(flat18, family, "holo").id, "ecard3-H17");
+  assert.equal(printingOwner(holo16, family, "normal").id, "ecard3-17");
+  assert.equal(printingOwner(holo17, family, "normal").id, "ecard3-18");
+  // Aquapolis Exeggutor's H10 has two plain prints (#12, #13): the
+  // holo side is unique so it resolves, the non-holo side is ambiguous
+  // so it stays on the base row instead of guessing.
+  const ex = (id: string, num: string, rarity: string) => ({ id, setId: "ecard2", name: "Exeggutor", rarity, number: num });
+  const ex12 = ex("ecard2-12", "12", "Rare");
+  const ex13 = ex("ecard2-13", "13", "Rare");
+  const exH10 = ex("ecard2-H10", "H10", "Rare Holo");
+  const exFamily = [ex12, ex13, exH10];
+  assert.equal(printingOwner(ex12, exFamily, "holo").id, "ecard2-H10");
+  assert.equal(printingOwner(exH10, exFamily, "normal").id, "ecard2-H10");
+  // A Rare Secret row with the same name is a different card, not the
+  // non-holo twin: Skyridge Crobat's non-holo is #6, not #147.
+  const cro = (id: string, num: string, rarity: string) => ({ id, setId: "ecard3", name: "Crobat", rarity, number: num });
+  const cro6 = cro("ecard3-6", "6", "Rare");
+  const cro147 = cro("ecard3-147", "147", "Rare Secret");
+  const croH5 = cro("ecard3-H5", "H5", "Rare Holo");
+  assert.equal(printingOwner(croH5, [cro6, cro147, croH5], "normal").id, "ecard3-6");
 });
