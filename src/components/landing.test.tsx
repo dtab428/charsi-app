@@ -109,3 +109,40 @@ test("signed-in Desk fades in once on mount", () => {
   assert.ok(css.includes(".desk-enter"), "missing .desk-enter class");
   assert.ok(css.includes("animation: desk-enter 0.45s ease-out both"), "desk-enter must be a short one-shot");
 });
+
+test("landing mobile menu panel is a distinct surface with a viewport-capped height", () => {
+  // Dan, Dec 25: the open landing menu's bg matched the page behind
+  // it, so the panel had no visible edge and the hero's "See the tour"
+  // pill half-covered under it looked clipped instead of covered.
+  // Same treatment as the site menu: clearly lighter surface, visible
+  // border, rounded bottom, heavy shadow, height capped at the
+  // viewport so nothing can run past the fold.
+  const source = readFileSync(new URL("./landing.tsx", import.meta.url), "utf8");
+  const panelAt = source.indexOf('id="landing-menu"');
+  assert.ok(panelAt > 0, "menu panel missing from landing source");
+  const panelTag = source.slice(panelAt, source.indexOf(">", panelAt));
+  assert.ok(panelTag.includes("bg-[#2e2620]"), "menu panel must use a clearly lighter surface than the page");
+  assert.ok(!panelTag.includes("bg-[#14110e]"), "menu panel must not reuse the page background");
+  assert.ok(panelTag.includes("border border-white/15"), "menu panel must have a visible border");
+  assert.ok(panelTag.includes("rounded-b-2xl"), "menu panel must have a rounded bottom edge");
+  assert.ok(panelTag.includes("shadow-2xl"), "menu panel must lift off the page with a heavy shadow");
+  assert.ok(panelTag.includes("max-h-[calc(100dvh-var(--site-header-height,9rem))]"), "menu height must be capped at the viewport minus the header");
+  assert.ok(panelTag.includes("overflow-y-auto"), "menu must scroll within the viewport when its content is taller");
+});
+
+test("landing hamburger is three bars that animate into an X, not the word Menu", () => {
+  // Dan, Dec 25: same treatment as the site header — the word "Menu"
+  // is gone, the button is a pill with three bars, and the accessible
+  // name carries it. The button renders closed in SSR, so the render
+  // check covers the closed state and the source check the open state.
+  const rendered = html();
+  assert.match(rendered, /aria-label="Menu"/);
+  assert.match(rendered, /aria-controls="landing-menu"/);
+  assert.ok(!rendered.includes(">Menu<"), "landing menu button must not show the word Menu");
+  assert.ok(!rendered.includes(">Close menu<"), "landing menu button must not show the words Close menu");
+  const bars = rendered.match(/h-\[2px\]/g) ?? [];
+  assert.equal(bars.length, 3, "landing hamburger must render three bars");
+  const source = readFileSync(new URL("./landing.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("translate-y-[5px] rotate-45"), "top bar must shift down and rotate into the X");
+  assert.ok(source.includes("-translate-y-[5px] -rotate-45"), "bottom bar must shift up and rotate into the X");
+});

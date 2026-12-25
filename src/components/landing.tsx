@@ -380,17 +380,33 @@ export function LandingPage() {
               </Link>
             )}
           </div>
+          {/* Mobile hamburger pill (Dan, Dec 25): bars that animate into
+              an X when open, not the word "Menu" — same treatment as the
+              site header. Bar centers sit 5px apart (2px bar + 3px gap). */}
           <button
             type="button"
-            className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10 md:hidden"
+            className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 hover:bg-white/10 md:hidden"
+            aria-label={menuOpen ? "Close menu" : "Menu"}
             aria-expanded={menuOpen}
             aria-controls="landing-menu"
             onClick={() => setMenuOpen((open) => !open)}
           >
-            {menuOpen ? "Close menu" : "Menu"}
+            <span className="flex flex-col items-center gap-[3px]" aria-hidden>
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "translate-y-[5px] rotate-45" : ""}`} />
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "opacity-0" : ""}`} />
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "-translate-y-[5px] -rotate-45" : ""}`} />
+            </span>
           </button>
           {menuOpen ? (
-            <div id="landing-menu" className="absolute inset-x-0 top-full z-40 flex flex-col items-start gap-1 border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+            <div id="landing-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-var(--site-header-height,9rem))] flex-col items-start gap-1 overflow-y-auto rounded-b-2xl border border-white/15 bg-[#2e2620] px-4 pt-3 pb-3 shadow-2xl shadow-black/60 md:hidden" onClick={() => setMenuOpen(false)}>
+              {/* Mobile menu panel (Dec 25 contrast fix): a distinct
+                  surface, not the page background — same treatment as the
+                  site menu. The old bg-[#14110e] matched the page, so the
+                  panel had no visible edge and the hero's "See the tour"
+                  pill half-covered under it looked clipped instead of
+                  covered. max-h caps the panel at the viewport (it only
+                  holds two items today, but it must never outgrow the
+                  screen). */}
               <Link
                 href={JOIN_HREF}
                 className="inline-flex h-9 w-full items-center rounded-lg bg-primary px-2 text-sm font-medium text-primary-foreground"

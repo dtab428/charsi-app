@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { ListingThumb } from "@/components/listing-thumb";
+import { useCurrency } from "@/components/currency";
 import { MarketValueNote, marketValueKey, useMarketValues, type MarketValueKey } from "@/components/market-value-note";
-import { finishOf, listingPrice, releaseYear } from "@/lib/format";
+import { finishOf, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
 import { sellerHref } from "@/lib/seller-profile";
 import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
@@ -22,6 +23,7 @@ export function marketValueKeyForListing(listing: PublicListing): MarketValueKey
 }
 
 export function ListingCard({ listing, marketValues }: { listing: PublicListing; marketValues?: Map<string, number | null> | null }) {
+  const { dual } = useCurrency();
   const card = listing.card;
   const finish = finishOf(listing.printSlug);
   // Slice 14 (§16.3): a non-card listing is named by its title and
@@ -84,7 +86,11 @@ export function ListingCard({ listing, marketValues }: { listing: PublicListing;
           ) : null}
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
-        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{listingPrice(displayCents)}</p>
+        {/* Dual display (Dan, Dec 25): USD first, preferred-currency
+            equivalent in parentheses — checkout always charges in USD,
+            so the grid never converts the price away, it annotates it.
+            A priceless listing stays "Best Offer". */}
+        <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{displayCents == null ? "Best Offer" : dual(displayCents / 100, "USD")}</p>
         <MarketValueNote priceCents={displayCents} marketCents={marketCents} />
         {!isAuction && displayCents === null ? <p className="mt-1 text-xs text-[#b3a694]">Awaiting price — ask the seller</p> : null}
         {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}

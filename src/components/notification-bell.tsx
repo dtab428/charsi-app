@@ -11,6 +11,15 @@ import type { NotificationRow } from "@/lib/notifications";
  * created after last_seen_at. Opening the bell marks the list seen
  * and resets the count; the panel lists the latest notifications and
  * the center page holds the full feed.
+ *
+ * Positioning (Dec 25): the button is the CSS anchor
+ * (`notification-bell-anchor`) and the panel hangs below it via
+ * `notification-bell-panel` in globals.css — anchor positioning with
+ * a max() clamp, so the panel can never run off the viewport edge on
+ * a 390px phone (the old `absolute right-0` panel did: the bell sits
+ * mid-header, so a 358px panel ran off the left edge). The fallback
+ * for browsers without anchor support is viewport-right-anchored and
+ * never clips either; see globals.css for the support picture.
  */
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
@@ -94,7 +103,7 @@ export function NotificationBell() {
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 text-[#f3ecdf] hover:bg-white/10"
+        className="notification-bell-anchor relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 text-[#f3ecdf] hover:bg-white/10"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -107,7 +116,7 @@ export function NotificationBell() {
         ) : null}
       </button>
       {open ? (
-        <div className="absolute right-0 z-40 mt-2 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-white/10 bg-[#1c1814] shadow-xl shadow-black/40">
+        <div className="notification-bell-panel z-40 rounded-2xl border border-white/10 bg-[#1c1814] shadow-xl shadow-black/40">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
             <span className="text-sm font-medium text-[#f3ecdf]">Notifications</span>
             <span className="flex items-center gap-3">

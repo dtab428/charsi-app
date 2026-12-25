@@ -68,28 +68,41 @@ export default async function StorefrontPage({
           // eslint-disable-next-line @next/next/no-img-element
           <img src={config.branding.bannerUrl} alt="" className="h-36 w-full rounded-2xl object-cover sm:h-48" />
         ) : null}
-        <div className="flex flex-wrap items-start gap-4">
-          <ServerIcon name={config.name} iconUrl={iconUrl} className="h-16 w-16 rounded-2xl text-2xl" />
-          <div className="min-w-0 flex-1">
-            <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
-            <p className="mt-2 text-sm text-[#b3a694]">
-              A Charsi storefront — cards listed by members of this Discord server. Prices are in USD.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {categories.map((category) => (
-                <span key={category} className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#ecd0ab]">
-                  {categoryLabel(category)}
-                </span>
-              ))}
-              <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">{config.vertical}</span>
-            </div>
+        {/* Storefront hero: a pure vertical stack at every width — the
+            icon, the title, the description, the chips, and the pills
+            each take the full width, nothing shares a line with
+            anything. The old `flex flex-wrap` row put the "All
+            listings" pill on the same line as the icon + title column:
+            the pill's content width (~240px) fit beside the icon, so
+            the flexible text column was starved to ~30px — the
+            description wrapped one word per line and the unbreakable
+            title overflowed under the pill (Dan's Dec 25 screenshots,
+            01:15am on "dan's server 2" and 04:04am on the "Charsi"
+            server). The first stack attempt kept icon + title in one
+            row; this one does not, so no server name, however long,
+            can ever squeeze or collide again. */}
+        <div className="flex flex-col gap-4">
+          <ServerIcon name={config.name} iconUrl={iconUrl} className="h-16 w-16 shrink-0 rounded-2xl text-2xl" />
+          <h1 className="break-words font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
+          <p className="text-sm text-[#b3a694]">
+            A Charsi storefront — cards listed by members of this Discord server. Prices are in USD.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {categories.map((category) => (
+              <span key={category} className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#ecd0ab]">
+                {categoryLabel(category)}
+              </span>
+            ))}
+            <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">{config.vertical}</span>
           </div>
-          <Link href={`/listings?guild=${config.guildId}`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#ecd0ab] hover:underline">
-            All listings in the marketplace →
-          </Link>
-          <Link href={`/servers/digests/${config.guildId}`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#ecd0ab] hover:underline">
-            This server’s digest →
-          </Link>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Link href={`/listings?guild=${config.guildId}`} className="w-full justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] hover:underline sm:w-auto">
+              All listings in the marketplace →
+            </Link>
+            <Link href={`/servers/digests/${config.guildId}`} className="w-full justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] hover:underline sm:w-auto">
+              This server’s digest →
+            </Link>
+          </div>
         </div>
         {unconfigured ? (
           <DatabaseSetupNotice />

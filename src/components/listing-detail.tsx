@@ -7,12 +7,13 @@ import { toast } from "sonner";
 import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
+import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
 import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
-import { finishOf, listingPrice, money, releaseYear } from "@/lib/format";
+import { finishOf, releaseYear } from "@/lib/format";
 import { printLabel } from "@/lib/prints";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
@@ -110,19 +111,20 @@ type BidView = {
 };
 
 function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; startingBidCents: number }) {
+  const { dual } = useCurrency();
   return (
     <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Bids{bids ? ` (${bids.length})` : ""}</h3>
       {bids === null ? (
         <p className="text-sm text-[#b3a694]">Loading…</p>
       ) : bids.length === 0 ? (
-        <p className="text-sm text-[#b3a694]">No bids yet — the starting bid is {money(startingBidCents / 100, "USD")}.</p>
+        <p className="text-sm text-[#b3a694]">No bids yet — the starting bid is {dual(startingBidCents / 100, "USD")}.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {bids.map((bid) => (
             <li key={bid.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
               <span>
-                <span className="font-serif text-lg text-[#f3ecdf]">{money(bid.amountCents / 100, "USD")}</span>{" "}
+                <span className="font-serif text-lg text-[#f3ecdf]">{dual(bid.amountCents / 100, "USD")}</span>{" "}
                 <span className="text-[#b3a694]">from {bid.mine ? "you" : bid.bidderName}</span>
               </span>
               <span className="text-xs text-[#b3a694]">{new Date(bid.createdAt).toLocaleString()}</span>
@@ -213,6 +215,10 @@ export function ListingDetail({
   const lookup = listing.certNumber && listing.company ? certLookupUrl(listing.company, listing.certNumber) : null;
 
   const [market, setMarket] = useState<number | null | undefined>(undefined);
+  // Dual display (Dan, Dec 25): every price on this page shows USD
+  // first with the preferred-currency equivalent in parentheses —
+  // checkout always charges in USD, so this annotates, never converts.
+  const { dual } = useCurrency();
   const [offers, setOffers] = useState<OfferRow[] | null>(null);
   const [inquiries, setInquiries] = useState<InquiryRow[] | null>(null);
   const [offerAmount, setOfferAmount] = useState("");
@@ -951,12 +957,12 @@ export function ListingDetail({
       ? null
       : listing.status === "reserved"
         ? isWinner
-          ? `You won this auction for ${money((currentBidCents ?? 0) / 100, "USD")} — pay now below, or arrange payment with the seller directly.`
-          : `${listing.currentBidderName ?? "The winning bidder"} won this auction for ${money((currentBidCents ?? 0) / 100, "USD")}. ${isMine ? "Mark it sold once they've paid, or release it if they don't follow through." : "The sale is being arranged."}`
+          ? `You won this auction for ${dual((currentBidCents ?? 0) / 100, "USD")} — pay now below, or arrange payment with the seller directly.`
+          : `${listing.currentBidderName ?? "The winning bidder"} won this auction for ${dual((currentBidCents ?? 0) / 100, "USD")}. ${isMine ? "Mark it sold once they've paid, or release it if they don't follow through." : "The sale is being arranged."}`
         : listing.status === "ended"
           ? "This auction ended with no bids."
           : listing.status === "sold"
-            ? `This auction ended — sold for ${money((currentBidCents ?? 0) / 100, "USD")}.`
+            ? `This auction ended — sold for ${dual((currentBidCents ?? 0) / 100, "USD")}.`
             : `This listing is ${listing.status}.`;
 
   return (
@@ -1051,7 +1057,7 @@ export function ListingDetail({
           </div>
 
           <div className="flex flex-wrap items-baseline gap-4">
-            <p className="font-serif text-4xl text-[#f3ecdf]">{listingPrice(displayBidCents)}</p>
+            <p className="font-serif text-4xl text-[#f3ecdf]">{displayBidCents == null ? "Best Offer" : dual(displayBidCents / 100, "USD")}</p>
             {!isAuction && displayBidCents === null ? <p className="text-sm text-[#b3a694]">Awaiting price — ask the seller</p> : null}
             {isAuction ? (
               <p className="text-sm text-[#b3a694]">
@@ -1070,15 +1076,15 @@ export function ListingDetail({
               </p>
             ) : null}
             {isNonCard ? null : market !== undefined ? (
-              <p className="text-sm text-[#b3a694]">{market != null ? `Market ${money(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
+              <p className="text-sm text-[#b3a694]">{market != null ? `Market ${dual(market, "USD")} for this printing` : "No market price for this printing yet."}</p>
             ) : (
               <Skeleton className="h-4 w-56 bg-white/10" aria-label="Loading market price" />
             )}
             {listing.compsSnapshot ? (
               <p className="text-sm text-[#b3a694]">
                 Recent sales ({listing.compsSnapshot.gradeScope === "raw" ? "raw" : listing.compsSnapshot.gradeScope.replace("-", " ")}): median{" "}
-                {money(listing.compsSnapshot.medianCents / 100, "USD")} across {listing.compsSnapshot.saleCount} sale{listing.compsSnapshot.saleCount === 1 ? "" : "s"} —{" "}
-                {money(listing.compsSnapshot.lowCents / 100, "USD")}–{money(listing.compsSnapshot.highCents / 100, "USD")}.
+                {dual(listing.compsSnapshot.medianCents / 100, "USD")} across {listing.compsSnapshot.saleCount} sale{listing.compsSnapshot.saleCount === 1 ? "" : "s"} —{" "}
+                {dual(listing.compsSnapshot.lowCents / 100, "USD")}–{dual(listing.compsSnapshot.highCents / 100, "USD")}.
               </p>
             ) : null}
           </div>
@@ -1154,7 +1160,7 @@ export function ListingDetail({
                     </p>
                   ) : drop.status === "scheduled" ? (
                     <p className="text-sm leading-relaxed text-[#f3ecdf]">
-                      Goes live {new Date(drop.startsAt).toLocaleString()} · {drop.stock} units at {money((listing.priceCents ?? 0) / 100, "USD")} each.
+                      Goes live {new Date(drop.startsAt).toLocaleString()} · {drop.stock} units at {dual((listing.priceCents ?? 0) / 100, "USD")} each.
                     </p>
                   ) : drop.status === "live" ? (
                     <p className="text-sm leading-relaxed text-[#f3ecdf]">
@@ -1497,7 +1503,7 @@ export function ListingDetail({
                     ) : null}
                     {listing.status === "reserved" ? (
                       <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                        {listing.currentBidderName} won at {money((currentBidCents ?? 0) / 100, "USD")} — mark it sold once they’ve paid, or release it if
+                        {listing.currentBidderName} won at {dual((currentBidCents ?? 0) / 100, "USD")} — mark it sold once they’ve paid, or release it if
                         they don’t follow through.
                         {orderUnpaid ? " Payment hasn’t confirmed yet, so Mark as sold is locked until it does." : ""}
                       </p>
@@ -1570,7 +1576,7 @@ export function ListingDetail({
                         }
                       >
                         <span>
-                          <span className="font-serif text-lg text-[#f3ecdf]">{money(offer.amountCents / 100, "USD")}</span>{" "}
+                          <span className="font-serif text-lg text-[#f3ecdf]">{dual(offer.amountCents / 100, "USD")}</span>{" "}
                           <span className="text-[#b3a694]">
                             from {offer.buyerName} · {offer.status}
                           </span>
@@ -1638,7 +1644,7 @@ export function ListingDetail({
                     {listing.status === "active" ? (
                       <form onSubmit={submitBid} className="flex flex-col gap-3">
                         <p className="text-sm text-[#b3a694]">
-                          Minimum bid {money(minimumCents / 100, "USD")} — bids are binding, and the highest bid wins when time runs out.
+                          Minimum bid {dual(minimumCents / 100, "USD")} — bids are binding, and the highest bid wins when time runs out.
                         </p>
                         <label className="flex items-center gap-2 text-sm">
                           <span className="text-[#b3a694]">$</span>
@@ -1665,7 +1671,7 @@ export function ListingDetail({
                     ) : listing.status === "reserved" && isWinner && canPayNow ? (
                       <div className="flex flex-col items-start gap-2">
                         <p className="text-sm text-[#f3ecdf]">
-                          You won this auction for {money((currentBidCents ?? 0) / 100, "USD")} — pay now to complete the purchase.
+                          You won this auction for {dual((currentBidCents ?? 0) / 100, "USD")} — pay now to complete the purchase.
                         </p>
                         {paymentMode === "unconfigured" ? (
                           <p className="text-sm text-[#f3ecdf]">
@@ -1704,7 +1710,7 @@ export function ListingDetail({
                       <h3 className="mb-3 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Live drop</h3>
                       {drop.status === "scheduled" ? (
                         <p className="text-sm leading-relaxed text-[#f3ecdf]">
-                          This drop goes live {new Date(drop.startsAt).toLocaleString()} — {drop.stock} units at {money((listing.priceCents ?? 0) / 100, "USD")}{" "}
+                          This drop goes live {new Date(drop.startsAt).toLocaleString()} — {drop.stock} units at {dual((listing.priceCents ?? 0) / 100, "USD")}{" "}
                           each. Claims open when it goes live.
                         </p>
                       ) : drop.status === "sold-out" ? (
