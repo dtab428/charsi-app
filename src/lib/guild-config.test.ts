@@ -15,7 +15,9 @@ import {
   pilotDaysRemaining,
   pilotEndsAt,
   resolveCategories,
+  resolveStorefrontIconUrl,
   sanitizeBranding,
+  serverInitial,
   storefrontStyle,
   testServerDefault,
   type GuildConfig,
@@ -138,6 +140,62 @@ describe("storefrontStyle", () => {
       "--store-primary": "#d4a574",
     });
     assert.deepEqual(storefrontStyle({ bannerUrl: null, iconUrl: null, primaryColor: null, accentColor: null, theme: null }), {});
+  });
+});
+
+describe("serverInitial", () => {
+  it("takes the first letter or digit, uppercased, or ? when there is none", () => {
+    assert.equal(serverInitial("dan's server 2"), "D");
+    assert.equal(serverInitial("  9lives"), "9");
+    assert.equal(serverInitial("!!!"), "?");
+    assert.equal(serverInitial(""), "?");
+  });
+});
+
+describe("resolveStorefrontIconUrl (fetch mocked, no DB)", () => {
+  const realFetch = globalThis.fetch;
+  let icon: string | null = "abc123";
+  let status = 200;
+  let calls: string[] = [];
+
+  before(() => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    globalThis.fetch = (async (url: string) => {
+      calls.push(String(url));
+      return { ok: status >= 200 && status < 300, status, json: async () => ({ id: "123456789012345678", name: "Test Server", icon, owner_id: "111111111111111111" }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("keeps the custom branding icon and never fetches", async () => {
+    calls = [];
+    const branded = config({ branding: { bannerUrl: null, iconUrl: "https://example.com/custom.png", primaryColor: null, accentColor: null, theme: null } });
+    assert.equal(await resolveStorefrontIconUrl(branded), "https://example.com/custom.png");
+    assert.equal(calls.length, 0);
+  });
+
+  it("falls back to the server's real Discord guild icon", async () => {
+    icon = "abc123";
+    status = 200;
+    calls = [];
+    assert.equal(await resolveStorefrontIconUrl(config()), "https://cdn.discordapp.com/icons/123456789012345678/abc123.png?size=128");
+    assert.equal(calls[0], "https://discord.com/api/v10/guilds/123456789012345678");
+  });
+
+  it("returns null when the guild has no icon and no branding icon was set", async () => {
+    icon = null;
+    status = 200;
+    assert.equal(await resolveStorefrontIconUrl(config()), null);
+  });
+
+  it("returns null when the Discord read fails", async () => {
+    status = 404;
+    assert.equal(await resolveStorefrontIconUrl(config()), null);
+    status = 200;
   });
 });
 

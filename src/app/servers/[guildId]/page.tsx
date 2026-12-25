@@ -3,8 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice, ListingGrid } from "@/components/listings";
+import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { categoryLabel, getGuildConfig, resolveCategories, storefrontStyle } from "@/lib/guild-config";
+import { categoryLabel, getGuildConfig, resolveCategories, resolveStorefrontIconUrl, storefrontStyle } from "@/lib/guild-config";
 import { listListingsPage, type ListingPage } from "@/lib/marketplace-store";
 
 type Params = Promise<{ guildId: string }>;
@@ -54,6 +55,7 @@ export default async function StorefrontPage({
   if (!config || !config.enabled || !config.storefrontEnabled) notFound();
 
   const categories = resolveCategories(config);
+  const iconUrl = await resolveStorefrontIconUrl(config);
   const style = storefrontStyle(config.branding);
   const baseHref = `/servers/${config.guildId}`;
 
@@ -67,10 +69,7 @@ export default async function StorefrontPage({
           <img src={config.branding.bannerUrl} alt="" className="h-36 w-full rounded-2xl object-cover sm:h-48" />
         ) : null}
         <div className="flex flex-wrap items-start gap-4">
-          {config.branding.iconUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={config.branding.iconUrl} alt={`${config.name} server icon`} className="h-16 w-16 rounded-2xl object-cover" />
-          ) : null}
+          <ServerIcon name={config.name} iconUrl={iconUrl} className="h-16 w-16 rounded-2xl text-2xl" />
           <div className="min-w-0 flex-1">
             <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
             <p className="mt-2 text-sm text-[#b3a694]">

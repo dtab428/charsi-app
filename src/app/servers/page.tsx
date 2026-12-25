@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
+import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { categoryLabel, listStorefronts, resolveCategories } from "@/lib/guild-config";
+import { categoryLabel, listStorefronts, resolveCategories, resolveStorefrontIconUrl } from "@/lib/guild-config";
 
 export const metadata: Metadata = { title: "Server storefronts · Charsi" };
 
@@ -20,6 +21,11 @@ export default async function ServersPage() {
     if (error instanceof DatabaseUnavailableError) unconfigured = true;
     else throw error;
   }
+  // Branding icon first, else the server's real Discord guild icon, else a
+  // letter tile — resolved up front so the cards never render a bare name.
+  const serversWithIcons = await Promise.all(
+    servers.map(async (server) => ({ server, iconUrl: await resolveStorefrontIconUrl(server) })),
+  );
 
   return (
     <div className="min-h-screen">
@@ -45,13 +51,10 @@ export default async function ServersPage() {
           </p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {servers.map((server) => (
+            {serversWithIcons.map(({ server, iconUrl }) => (
               <Link key={server.guildId} href={`/servers/${server.guildId}`} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 hover:border-white/25">
                 <div className="flex items-center gap-3">
-                  {server.branding.iconUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={server.branding.iconUrl} alt="" className="h-10 w-10 rounded-xl object-cover" />
-                  ) : null}
+                  <ServerIcon name={server.name} iconUrl={iconUrl} className="h-10 w-10 rounded-xl text-xl" />
                   <span className="font-serif text-xl leading-tight">{server.name}</span>
                 </div>
                 <p className="mt-3 text-sm text-[#b3a694]">{resolveCategories(server).map(categoryLabel).join(" · ")}</p>
