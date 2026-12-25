@@ -79,10 +79,17 @@ test("reads coro coro mew as the Shining Mew", () => {
   assert.equal(item.status, "matched");
 });
 
-test("leaves espeon 16 ambiguous between the two #16 Espeons", () => {
+test("bare 'espeon 16' names the plain Espeon — the Gold Star needs its star", () => {
+  // The ★ is the card's identity now (Dec 25, Dan on his phone: the
+  // pull overwrote his Gold Star pick with the Sandstorm #16 because
+  // normalize() stripped the glyph and both #16s looked identical).
+  // A bare "espeon 16" names the plain Espeon exactly — its display
+  // name is "Espeon", the Gold Star's is "Espeon ★" — so the Sandstorm
+  // #16 wins outright, with the Gold Star still offered as an
+  // alternative. The star itself is pinned in the test below this one.
   const item = one("espeon 16");
   assert.equal(item.card?.id, "ex2-16");
-  assert.equal(item.status, "ambiguous");
+  assert.equal(item.status, "matched");
   assert.ok(item.alternatives.some((alt) => alt.id === "pop5-16"));
 });
 
@@ -327,4 +334,68 @@ test("a Japanese card exposes its English display name and native name", () => {
   const mew = catalog.cards.find((entry) => entry.id === "ja-S12a-052");
   assert.ok(mew);
   assert.equal(toPublic(catalog, mew).small, "https://assets.tcgdex.net/ja/S/S12a/052/low.png");
+});
+
+// December 25, 2026 — Dan on his phone, Desk follow-ups.
+// "charzard base set 4" suggested nothing and the pull was blamed; the
+// pull already fuzzy-matched it to Base Set Charizard #4/102 (base1-4,
+// not Base Set 2), and the suggest path is pinned in searchable.test.ts.
+test("a one-letter misspelling still pulls the right print: 'charzard base set 4'", () => {
+  const item = one("charzard base set 4");
+  assert.equal(item.card?.id, "base1-4");
+  assert.equal(item.card?.name, "Charizard");
+  assert.equal(item.card?.setId, "base1");
+  assert.equal(item.status, "matched");
+});
+
+// The picked Giratina line carries a two-digit promo number: parseList
+// leaves it unclaimed and the resolver promotes it (PROMO_NUMBER +
+// isCatalogNumber) at pull time — the line resolves to the holo DP38.
+test("the picked Giratina line resolves with its promo number", () => {
+  const item = one("Giratina LV.X DP38 · Holo");
+  assert.equal(item.card?.id, "dpp-DP38");
+  assert.equal(item.card?.name, "Giratina LV.X");
+  assert.equal(item.finish, "holo");
+  assert.equal(item.status, "matched");
+});
+
+// December 25, 2026 — Dan on his phone: he picked Gold Star Espeon
+// and "Pull the cards" replaced it with Espeon #16 Sandstorm. The ★
+// is the card's identity: normalize() used to strip it, so the line
+// read as "espeon 16" and the Sandstorm #16 won the tie. The glyph now
+// expands to "gold star" on the query side, the same words the catalog
+// already indexes the card under — the picked line resolves to the
+// Gold Star, POP Series 5 #16, matched.
+test("a picked Gold Star Espeon line keeps the gold star, not the Sandstorm #16", () => {
+  const item = one("Espeon ★ 16 · Non-holo");
+  assert.equal(item.card?.id, "pop5-16");
+  assert.equal(item.card?.name, "Espeon ★");
+  assert.equal(item.card?.setId, "pop5");
+  assert.equal(item.finish, "normal");
+  assert.equal(item.status, "matched");
+});
+
+// A user's explicit picker selection is FINAL: a locked line is never
+// re-resolved, even when the text on its own would resolve to a
+// different card. A lock for an unknown card id, or one shifted by an
+// earlier bulk line, falls back to normal resolution instead of
+// breaking the pull.
+test("a locked pick is final even when the text would resolve elsewhere", () => {
+  const [locked] = resolveText(catalog, "Espeon ★ 16 · Non-holo", undefined, {
+    0: { cardId: "pop5-16", finish: "normal" },
+  });
+  assert.equal(locked?.card?.id, "pop5-16");
+  assert.equal(locked?.status, "matched");
+  // Bare "Espeon 16" resolves to the Sandstorm #16 on its own — the
+  // lock overrules it to the Gold Star the user picked.
+  const [overruled] = resolveText(catalog, "Espeon 16", undefined, {
+    0: { cardId: "pop5-16", finish: "normal" },
+  });
+  assert.equal(overruled?.card?.id, "pop5-16");
+  assert.equal(overruled?.status, "matched");
+  // A lock naming a card that isn't in the catalog resolves normally.
+  const [unknown] = resolveText(catalog, "Espeon 16", undefined, {
+    0: { cardId: "no-such-card", finish: "normal" },
+  });
+  assert.equal(unknown?.card?.id, "ex2-16");
 });

@@ -4,9 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { toast } from "sonner";
 import { Board, typedView, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
-import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, type LinePick } from "@/components/desk-line-gutter";
+import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, lineTextClass, pickStillApplies, type LinePick } from "@/components/desk-line-gutter";
 import { HoldingsProvider } from "@/components/holding-toggles";
-import { SearchSuggest, caretLineTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
+import { SearchSuggest, caretLineTopPx, dropdownAboveTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -263,6 +263,10 @@ export function Desk() {
   // the caret line's measured top. The mirror is invisible and never
   // focusable; it only ever measures.
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  // The overlay's scrolling inner column — the textarea's scroll sets
+  // its transform, exactly like the gutter, so the overlaid line text
+  // stays on its own line.
+  const overlayInnerRef = useRef<HTMLDivElement | null>(null);
   const [lineHeights, setLineHeights] = useState<number[]>([]);
   const [boxScrollTop, setBoxScrollTop] = useState(0);
   useLayoutEffect(() => {
@@ -533,10 +537,21 @@ export function Desk() {
     setPulling(true);
     setError(null);
     try {
+      // A dropdown pick is final: the pull keeps the card the user
+      // chose for a line (see LockedPick in resolve.ts) — it never
+      // re-resolves a picked line to a different card. Only lines that
+      // still name their pick are locked, so an edited line resolves
+      // fresh instead of holding a stale card.
+      const pullLines = list.split("\n");
+      const locked: Record<number, { cardId: string; finish: LinePick["finish"] }> = {};
+      for (const [slot, pick] of Object.entries(linePicks)) {
+        const line = pullLines[Number(slot)] ?? "";
+        if (pickStillApplies(line, pick)) locked[Number(slot)] = { cardId: pick.cardId, finish: pick.finish };
+      }
       const response = await fetch("/api/resolve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: list, game: "pokemon" }),
+        body: JSON.stringify({ text: list, game: "pokemon", locked }),
       });
       const payload = await readJson<{ items?: ResolveItem[]; error?: string }>(response);
       if (!response.ok || !payload.items) {
@@ -754,6 +769,17 @@ export function Desk() {
                   scrollTop: boxScrollTop,
                 });
               })()}
+              anchorAboveTopPx={(() => {
+                // The flip target when there is no room below the
+                // caret line (Dec 25, Dan on phone: iOS autofill bar
+                // + keyboard): the dropdown's bottom edge sits just
+                // above the caret line and it grows upward.
+                const lineIndex = text.slice(0, caretLine.start).split("\n").length - 1;
+                return dropdownAboveTopPx({
+                  lineTop: caretLineTopPx(lineHeights, lineIndex),
+                  scrollTop: boxScrollTop,
+                });
+              })()}
             >
               <Textarea
                 ref={textRef}
@@ -797,6 +823,8 @@ export function Desk() {
                   // which sits just below the caret line.
                   const gutter = gutterInnerRef.current;
                   if (gutter) gutter.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+                  const overlay = overlayInnerRef.current;
+                  if (overlay) overlay.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
                   const next = event.currentTarget.scrollTop;
                   setBoxScrollTop((current) => (current === next ? current : next));
                 }}
@@ -808,7 +836,7 @@ export function Desk() {
                 }}
                 aria-label="Card list"
                 placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
-                className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed whitespace-pre-wrap break-words text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
+                className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed whitespace-pre-wrap break-words text-transparent caret-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
               />
               {/* Hidden mirror of the textarea: same width, same text
                   classes, one div per logical line — measured so the
@@ -824,6 +852,28 @@ export function Desk() {
                     {line || "\u00a0"}
                   </div>
                 ))}
+              </div>
+              {/* The line text itself, overlaid on the textarea (Dec 25,
+                  Dan on his phone: a matched line has to LOOK resolved
+                  at a glance). The textarea's own text is transparent —
+                  the caret and selection still show through — and this
+                  layer renders each line in its match treatment (green
+                  + slightly bolder when matched, faded while unmatched),
+                  so at a glance it is obvious what got matched and what
+                  didn't. Same text classes and widths as the textarea
+                  and the mirror, one div per logical line, so the text
+                  wraps on exactly the same rows; the inner column
+                  translates with the textarea's scroll, like the
+                  gutter. aria-hidden, pointer-events-none, never
+                  focusable — the textarea stays the real control. */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                <div ref={overlayInnerRef} className="will-change-transform">
+                  {deskLines.map((line, index) => (
+                    <div key={index} className="min-h-[26px] text-base leading-relaxed whitespace-pre-wrap break-words">
+                      <span className={lineTextClass(deskMatches[index]?.state ?? "unmatched")}>{line || "\u00a0"}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </SearchSuggest>
           </div>

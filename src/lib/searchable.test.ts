@@ -112,6 +112,27 @@ describe("suggestItems — Desk autocomplete (Dec 25)", () => {
     assert.deepEqual(suggestItems(catalog, "   "), []);
   });
 
+  // December 25, 2026 — Dan on his phone: the messy-sample line
+  // "charzard base set 4" suggested nothing at all. The typo fallback
+  // only ran for a one-word query, and a one-edit token scored zero
+  // even when it was collected — so a misspelling inside a longer line
+  // never surfaced. The fallback now runs per token, a one-edit token
+  // counts as a match, and the leftover words spelling the set's own
+  // alias phrase ("base set" IS Base) outrank a longer set name that
+  // merely contains both words.
+  test("a one-letter typo inside a longer line still suggests the card: 'charzard base set 4'", () => {
+    const results = suggestItems(catalog, "charzard base set 4");
+    assert.ok(results.length > 0);
+    assert.equal(results[0]?.id, "base1-4");
+    assert.equal(results[0]?.name, "Charizard");
+    assert.equal(results[0]?.setName, "Base");
+  });
+
+  test("a one-letter typo on its own still suggests the card: 'charzard'", () => {
+    const results = suggestItems(catalog, "charzard");
+    assert.ok(results.some((result) => result.name === "Charizard"));
+  });
+
   test("sealed seam: a sealed item ranks in the same list when one is passed in", () => {
     const results = suggestItems(catalog, "evolving skies booster box", undefined, [
       { id: "sealed-1", name: "Evolving Skies Booster Box", setName: "Evolving Skies" },

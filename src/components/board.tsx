@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/tooltip";
 import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
@@ -240,7 +241,27 @@ function CardDesk({
             ) : null}
             {coversEditionStamp(activeKey) ? <p className="mt-1 text-xs leading-snug text-[#b3a694]">{editionOf(activeKey) === "shadowless" ? "Shadowless" : "Unlimited"} has no Edition 1 stamp, so it’s covered on this photo.</p> : null}
           </div>
-          <p className="mt-1 text-xs text-[#d4a574]/90">Heard “{item.raw}”</p>
+          {/* How the line was read, tucked one tap away (Dec 25, Dan on
+              his phone: the "Heard …" line plus the read-as explanation
+              took a whole block under every matched card). The Heard
+              line stays — one short line — and the explanation notes
+              live in the tooltip next to it. Rows with no card keep
+              their notes inline: there the notes explain why nothing
+              matched, and there is no matched line to tuck them behind. */}
+          {shown && item.notes.length > 0 ? (
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-[#d4a574]/90">
+              <span>Heard “{item.raw}”</span>
+              <Tooltip label="How this line was read">
+                {item.notes.map((note) => (
+                  <span key={note} className="block">
+                    {note}
+                  </span>
+                ))}
+              </Tooltip>
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-[#d4a574]/90">Heard “{item.raw}”</p>
+          )}
           {!item.grading && (item.condition || item.rawCondition) ? (
             <p className="mt-1 flex flex-wrap gap-1.5">
               {item.rawCondition ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-[#f3ecdf]">Raw</span> : null}
@@ -250,9 +271,12 @@ function CardDesk({
           {item.corrections.map((correction) => (
             <p key={correction} className="text-xs text-[#f3ecdf]/80">{correction}</p>
           ))}
-          {item.notes.map((note) => (
-            <p key={note} className="mt-1 text-xs leading-snug text-[#b3a694]">{note}</p>
-          ))}
+          {!shown &&
+            item.notes.map((note) => (
+              <p key={note} className="mt-1 text-xs leading-snug text-[#b3a694]">
+                {note}
+              </p>
+            ))}
           {item.status === "ambiguous" && outside.length > 0 ? (
             <p className="mt-2 text-xs leading-relaxed text-[#f3ecdf]">
               <span className="mr-1.5 rounded-full bg-[#f0d7a4] px-2 py-0.5 text-[10px] font-semibold text-[#1c1814]">Selected</span>

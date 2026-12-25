@@ -262,12 +262,17 @@ function scoreCard(card: CatalogCard, nameTokens: string[], setIds: string[], nu
       hit += best;
     }
     const recall = hit / effectiveTokens.length;
-    const joined = effectiveTokens.join(" ");
     // Similarity is judged against the display name only — search tokens
     // (romaji, species fallbacks) earn recall but must not drag the ratio
-    // or the extra-token penalty down.
+    // or the extra-token penalty down. Word order is not a signal — the
+    // user types the name words in any order — so both sides are sorted
+    // before comparing: without this, the ★ expansion put "gold star"
+    // in every gold star's display name and the raw string distance let
+    // the wrong gold star crowd the right one ("gold star flareon"
+    // scored nearer "espeon gold star" than "flareon gold star").
     const display = cardDisplayTokens(card);
-    const printed = display.join(" ");
+    const printed = [...display].sort().join(" ");
+    const joined = [...effectiveTokens].sort().join(" ");
     const distance = levenshtein(joined, printed, 12);
     const ratio = 1 - distance / Math.max(joined.length, printed.length, 1);
     const exact = joined === printed ? 0.12 : 0;
@@ -646,13 +651,50 @@ export function resolveText(
   catalog: IndexedCatalog,
   text: string,
   aliases: CardAlias[] = SEEDED_ALIASES,
+  locked: Record<number, LockedPick> = {},
 ): ResolveItem[] {
   const lines = parseList(text);
   if (lines.length > MAX_LINES) {
     throw new RangeError(`Keep a pull to ${MAX_LINES} cards.`);
   }
   const items: ResolveItem[] = [];
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex] as ParsedLine;
+    // A user's explicit picker selection is FINAL (Dec 25, Dan on his
+    // phone: he picked Gold Star Espeon and "Pull the cards" replaced
+    // it with Espeon #16 Sandstorm). A locked line is never re-resolved
+    // to a different card: the picked card is the item, with the
+    // finish the line asks for, or the pick's finish when the line
+    // carries none. A lock only applies when the item it produces
+    // lands on the same slot the Desk recorded the pick for — an
+    // earlier bulk line shifts every later item by one, and a
+    // mis-slotted lock would pin the wrong line to a card. When
+    // shifted, or when the locked card isn't in the catalog, the line
+    // resolves normally instead — a stale lock never breaks a pull.
+    const lock = locked[lineIndex];
+    if (lock && items.length === lineIndex) {
+      const card = cardById(catalog, lock.cardId);
+      if (card) {
+        const finish = line.finish ?? lock.finish ?? null;
+        items.push({
+          raw: line.raw,
+          quantity: line.quantity,
+          modifiers: line.modifiers,
+          grading: line.grading,
+          finish,
+          stampRead: line.stampRead,
+          condition: line.condition,
+          rawCondition: line.rawCondition,
+          status: finish ? "matched" : "ambiguous",
+          confidence: 1,
+          notes: [...notesFor(line), "Picked from the list — the pull keeps your pick."],
+          corrections: [],
+          card: toPublic(catalog, card),
+          alternatives: [],
+        });
+        continue;
+      }
+    }
     const bulk = expandBulk(catalog, line);
     if (bulk) {
       const room = MAX_LINES - items.length;
@@ -669,3 +711,14 @@ export function resolveText(
   }
   return items;
 }
+
+/**
+ * A dropdown pick the Desk hands to the pull so the line keeps the
+ * card the user chose: the catalog id, plus the finish the pick
+ * carried (null when the pick was bare — the Board then asks for the
+ * printing after the pull, exactly like a finish-less pick).
+ */
+export type LockedPick = {
+  cardId: string;
+  finish?: LineFinish | null;
+};

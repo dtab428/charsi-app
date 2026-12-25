@@ -135,6 +135,27 @@ describe("canonicalQueryLine — what a tapped suggestion writes back", () => {
     assert.equal(canonicalQueryLine(nonHolo, "Dragonite", "43"), "Dragonite 43 · Non-holo");
   });
 
+  test("a holo pick writes name first — 'holo Giratina LV.X DP38' (Dec 25, Dan on phone)", () => {
+    // Typed with the finish word.
+    const typed = parseNaturalQuery("holo giratina");
+    assert.equal(canonicalQueryLine(typed, "Giratina LV.X", "DP38"), "Giratina LV.X DP38 · Holo");
+    // The feed-resolved path: no finish typed, the single printing
+    // ("holo") arrives after the pick and is written back the same way.
+    const bare = parseNaturalQuery("giratina lv");
+    assert.equal(canonicalQueryLine({ ...bare, finish: "holo" }, "Giratina LV.X", "DP38"), "Giratina LV.X DP38 · Holo");
+    // Either way the line resolves to the holo printing, not the default.
+    const [resolved] = parseList("Giratina LV.X DP38 · Holo");
+    assert.ok(resolved);
+    assert.equal(resolved.finish, "holo");
+    // parseList alone leaves a two-digit promo number unclaimed — the
+    // trailing-number rule needs 3–4 digits, and promo numbers are
+    // catalog-gated in the resolver (PROMO_NUMBER + isCatalogNumber),
+    // which promotes "dp38" at pull time. The full path is pinned in
+    // resolve.test.ts ("the picked Giratina line resolves with its
+    // promo number"); asserting the number here would pin the wrong layer.
+    assert.deepEqual(resolved.tokens, ["giratina", "lv", "x", "dp38"]);
+  });
+
   test("the picked line resolves to the asked printing, not the default", () => {
     const parsed = parseNaturalQuery("Deoxys Rayquaza 22 reverse");
     const line = canonicalQueryLine(parsed, "Rayquaza", "22");
@@ -153,6 +174,10 @@ describe("canonicalQueryLine — what a tapped suggestion writes back", () => {
       { query: "raw umbreon vmax", name: "Umbreon VMAX", number: "215", finish: null, grade: null, condition: null, raw: true },
       { query: "non-holo dragonite", name: "Dragonite", number: "43", finish: "normal", grade: null, condition: null, raw: false },
       { query: "PSA 8 reverse holo near mint rayquaza", name: "Rayquaza", number: "22", finish: "reverse", grade: "8", condition: "NM", raw: false },
+      // No "holo giratina / DP38" row here: a two-digit promo number is
+      // unclaimed at parseList level and promoted by the resolver (see
+      // the holo-pick test above and resolve.test.ts) — this table
+      // asserts the parseList number, which would be null for DP38.
     ];
     for (const expected of cases) {
       const line = canonicalQueryLine(parseNaturalQuery(expected.query), expected.name, expected.number);

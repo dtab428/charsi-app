@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { oneCardPerLine, parseList } from "./parse";
+import { normalize, oneCardPerLine, parseList } from "./parse";
+
+describe("normalize — the ★ glyph is the card's identity (Dec 25)", () => {
+  test("a gold-star glyph expands to the words the catalog indexes it under", () => {
+    assert.equal(normalize("Espeon ★ 16"), "espeon gold star 16");
+    assert.equal(normalize("Rayquaza ☆"), "rayquaza star");
+    // And the plain words still normalize the same way — the glyph and
+    // the words are the same query now, on both sides of the match.
+    assert.equal(normalize("Gold Star Espeon"), "gold star espeon");
+  });
+});
 
 describe("oneCardPerLine — a restored or pasted list is one card per line (Dec 25)", () => {
   test("a comma-separated single line becomes one line per card", () => {

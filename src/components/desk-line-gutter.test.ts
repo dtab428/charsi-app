@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lineMatchStates, type LinePick } from "./desk-line-gutter";
+import { lineMatchStates, lineTextClass, pickStillApplies, type LinePick } from "./desk-line-gutter";
 import type { DeskItem } from "./board";
 import type { PriceQuote, PublicCard, VariantQuote } from "@/lib/types";
 
@@ -149,4 +149,69 @@ test("gutter slots take the measured line heights, so a wrapped line keeps its t
   ) as string;
   const heights = [...html.matchAll(/height:(\d+)px/g)].map((match) => Number(match[1]));
   assert.deepEqual(heights, [26, 52, 26]);
+});
+
+// December 25, 2026 — Dan on his phone: pressing Enter on the top line
+// unmatched every line below. Picks and pulled items are recorded by
+// line INDEX, so a newline above shifted every slot below by one and
+// the old slot lookup aligned each pick with the wrong line. The match
+// is by content now — an exact slot hit wins, but a pick whose line
+// moved still attaches to the line that still reads as it did.
+test("Enter on the top line keeps every line below matched, with its photo", () => {
+  const picks: Record<number, LinePick> = {
+    0: { cardId: "dpp-DP38", image: "https://images.example/dp38.jpg", name: "Giratina LV.X", number: "DP38", finish: "holo" },
+    1: { cardId: "ex7-15", image: "https://images.example/ex7-15.jpg", name: "Dark Dragonite", number: "15", finish: "reverse" },
+    2: { cardId: "np-39", image: "https://images.example/np-39.jpg", name: "Rayquaza ex", number: "39", finish: "holo" },
+  };
+  const before = ["Giratina LV.X DP38 · Holo", "Dark Dragonite 15 · Reverse holo", "Rayquaza ex 39 · Holo"];
+  assert.deepEqual(
+    lineMatchStates(before, picks, [], {}).map((s) => s.state),
+    ["matched", "matched", "matched"],
+  );
+  // A newline on the top line: every matched line shifts down one slot.
+  const after = ["Giratina lv x", ...before];
+  const states = lineMatchStates(after, picks, [], {});
+  assert.deepEqual(
+    states.map((s) => s.state),
+    ["unmatched", "matched", "matched", "matched"],
+  );
+  assert.equal(states[1]?.image, "https://images.example/dp38.jpg");
+  assert.equal(states[2]?.image, "https://images.example/ex7-15.jpg");
+  assert.equal(states[3]?.image, "https://images.example/np-39.jpg");
+});
+
+test("a pulled item follows its line down after a newline above it", () => {
+  const ray = card("ex8-22", "22");
+  const items = [item({ raw: "reverse holo Rayquaza 22", slot: 0, card: ray })];
+  const states = lineMatchStates(["", "reverse holo Rayquaza 22"], {}, items, quotes);
+  assert.deepEqual(
+    states.map((s) => s.state),
+    ["unmatched", "matched"],
+  );
+});
+
+test("two identical lines share one pick: the first takes it, the second stays unmatched", () => {
+  const picks: Record<number, LinePick> = {
+    0: { cardId: "ex8-22", image: null, name: "Rayquaza", number: "22", finish: "reverse" },
+  };
+  const states = lineMatchStates(["Rayquaza 22 · Reverse holo", "Rayquaza 22 · Reverse holo"], picks, [], {});
+  assert.deepEqual(
+    states.map((s) => s.state),
+    ["matched", "unmatched"],
+  );
+});
+
+test("a bare number never attaches a pick to the wrong card", () => {
+  const pick: LinePick = { cardId: "ex7-15", image: null, name: "Dark Dragonite", number: "15", finish: "reverse" };
+  // "15" sits inside "151" — the number alone would attach the
+  // Dark Dragonite pick to Mew ex 151. The name has to be there too.
+  assert.equal(pickStillApplies("Mew ex 151 · Holo", pick), false);
+  assert.equal(pickStillApplies("Dark Dragonite 15 · Reverse holo", pick), true);
+  assert.equal(lineMatchStates(["Mew ex 151 · Holo"], { 0: pick }, [], {})[0]?.state, "unmatched");
+});
+
+test("lineTextClass: matched reads resolved, the rest stay visibly distinct", () => {
+  assert.equal(lineTextClass("matched"), "desk-line-matched");
+  assert.equal(lineTextClass("needs-variant"), "desk-line-needs-variant");
+  assert.equal(lineTextClass("unmatched"), "desk-line-unmatched");
 });
