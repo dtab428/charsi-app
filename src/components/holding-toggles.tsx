@@ -103,6 +103,22 @@ function same(entry: Saved, spec: Spec): boolean {
   return entry.cardId === spec.cardId && entry.kind === spec.kind && (entry.company ?? null) === spec.company && (entry.grade ?? null) === spec.grade && (entry.printing ?? null) === spec.printing && (entry.kind !== "raw" || wear);
 }
 
+/**
+ * Classes for a wishlist/collection toggle button. The active state is a
+ * cream pill with dark text — but the Button's outline variant also carries
+ * `dark:bg-input/30`, `dark:hover:bg-input/50` and `dark:border-input`, and
+ * this site is always dark (`<html class="dark">`). Those `dark:` classes
+ * survive tailwind-merge (the active classes above have no `dark:` twin to
+ * conflict with) and win the cascade over the unprefixed cream background,
+ * leaving dark text on a dark pill. So the active state must override them
+ * in the `dark:` variant too — otherwise the pill is unreadable.
+ */
+export function toggleButtonClass(active: boolean): string {
+  return active
+    ? "border-transparent bg-[#efe6d4] text-[#241c14] hover:bg-[#efe6d4] dark:border-transparent dark:bg-[#efe6d4] dark:hover:bg-[#efe6d4]"
+    : "border-white/20";
+}
+
 export function HoldingToggles({
   cardId,
   printing,
@@ -141,7 +157,7 @@ export function HoldingToggles({
         aria-label={wished ? "Remove from wishlist" : "Add to wishlist"}
         disabled={!lists.ready}
         onClick={() => void holdings?.toggle("wishlist", spec)}
-        className={`rounded-full ${wished ? "border-transparent bg-[#efe6d4] text-[#241c14] hover:bg-[#efe6d4]" : "border-white/20"}`}
+        className={`rounded-full ${toggleButtonClass(wished)}`}
       >
         <Heart className={wished ? "fill-[#c23b3b] text-[#c23b3b]" : ""} />
         {labeled ? (wished ? "On wishlist" : "Wishlist") : null}
@@ -154,7 +170,7 @@ export function HoldingToggles({
         aria-label={owned ? "Remove from collection" : "Add to collection"}
         disabled={!lists.ready}
         onClick={() => void holdings?.toggle("collection", spec)}
-        className={`rounded-full ${owned ? "border-transparent bg-[#efe6d4] text-[#241c14] hover:bg-[#efe6d4]" : "border-white/20"}`}
+        className={`rounded-full ${toggleButtonClass(owned)}`}
       >
         {owned ? <Check /> : <Plus />}
         {labeled ? (owned ? "In collection" : "Collection") : null}
