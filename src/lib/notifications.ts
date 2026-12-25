@@ -31,18 +31,26 @@ import { parseDigestCadence, type DigestCadence } from "./wishlist-digest";
  * exception is a genuinely unavailable database
  * (DatabaseUnavailableError), which propagates so the caller can
  * answer 503. Until migration 035 is applied every function skips
- * quietly (isDbNotSetupError).
+ * quietly (isDbNotSetupError) — and production's tables drifted
+ * further than that (Dec 25, 2026, Neon column-list check bf67bd15:
+ * notifications is id bigint / user_id UUID with NO link, ref_type,
+ * or ref_id and no dedupe index; notification_preferences is user_id
+ * UUID with NO discord_dm / muted_types). Migration 049 in this PR
+ * is the corrective that aligns them with the code; until it is
+ * applied, emit returns notSetup and logs it — never silent.
  *
  * One event → one notification record → fan out to enabled channels;
  * never one notification per channel in the bell. The unique key
  * (user, type, ref) dedupes redelivered webhooks and double emits.
  */
 
-/** Event kinds the feed carries. No counter-offer kind yet — the app has no counter-offer flow; add it with the flow, not before. "ticket_created" is the admin's ping when a ticket opens (bug reports, Dec 25) — the reporter is never notified of their own ticket. */
+/** Event kinds the feed carries. "offer_countered" and "message_received" arrive with the Dec 25 messaging build (counter-offers + on-site DM threads) — the counter notification rides on the offer_event row id, never the offer id, so two counters on one offer never dedupe each other away. "ticket_created" is the admin's ping when a ticket opens (bug reports, Dec 25) — the reporter is never notified of their own ticket. */
 export type NotificationType =
   | "offer_received"
   | "offer_accepted"
   | "offer_declined"
+  | "offer_countered"
+  | "message_received"
   | "inquiry_received"
   | "outbid"
   | "bid_received"
@@ -370,6 +378,15 @@ export type EmitResult = {
   created: boolean;
   duplicate?: boolean;
   notSetup?: boolean;
+  /**
+   * True when the row was written by the degraded fallback (no ref
+   * columns — the production table predates them, see migration 049).
+   * Delivery still happened; the row just cannot dedupe. The route
+   * logs it, and the fix is applying migration 049, not retrying.
+   */
+  degraded?: boolean;
+  /** The Discord DM failure in plain words, when the DM was attempted and failed — never swallowed. */
+  dmError?: string;
   delivered: { discordDm: boolean; email: boolean };
 };
 
@@ -396,6 +413,14 @@ export function buildNotificationDMEmbed(input: { title: string; body: string; l
  * channels. Best-effort — never throws for a missing table, a missing
  * email, or a failed send. A duplicate event key (same user, type,
  * ref) creates nothing and sends nothing.
+ *
+ * Failures are observable now (Dec 25, 2026 — before this, a failed
+ * DM was swallowed and the buyer was told Discord failed when the
+ * real failure was upstream): the DM error string rides on the
+ * result, notSetup is logged with the event, and a degraded write
+ * (production table missing the ref columns, migration 049) is
+ * logged too. Callers must use these fields for honest copy — never
+ * claim a DM went out when it did not.
  */
 export async function emitNotification(input: EmitInput, origin = "https://charsi-app.vercel.app"): Promise<EmitResult> {
   const delivered = { discordDm: false, email: false };
@@ -403,11 +428,28 @@ export async function emitNotification(input: EmitInput, origin = "https://chars
   const link = input.link ?? "";
   const thumbnailUrl = input.thumbnailUrl?.trim() && /^https?:\/\//.test(input.thumbnailUrl.trim()) ? input.thumbnailUrl.trim() : null;
   let created = false;
+  let degraded = false;
   try {
-    const row = await insertNotificationRow(input, body, link, thumbnailUrl);
-    created = row !== null;
+    const inserted = await insertNotificationRow(input, body, link, thumbnailUrl);
+    created = inserted.created;
+    degraded = inserted.degraded;
   } catch (error) {
-    if (isDbNotSetupError(error)) return { created: false, notSetup: true, delivered };
+    if (isDbNotSetupError(error)) {
+      // The bell row is the source of truth — without it nothing is
+      // attempted, so log the miss instead of swallowing it. The
+      // caller tells the user plainly (setup issue, not a Discord
+      // failure) instead of blaming the DM.
+      console.error("[notifications] not set up — no bell row, DM, or email attempted", { userId: input.userId, type: input.type, refType: input.refType ?? null, refId: input.refId ?? null });
+      return { created: false, notSetup: true, delivered };
+    }
+    if (isInvalidUuidError(error)) {
+      // 22P02: the production notifications.user_id is still a uuid
+      // column (migration 049 not applied) — a TEXT snowflake cannot
+      // be stored in it. Same outcome as notSetup, logged distinctly
+      // so the fix (apply 049) is obvious, not a Discord mystery.
+      console.error("[notifications] schema mismatch — notifications.user_id is uuid, apply migration 049", { userId: input.userId, type: input.type });
+      return { created: false, notSetup: true, delivered };
+    }
     throw error;
   }
   if (!created) {
@@ -416,10 +458,14 @@ export async function emitNotification(input: EmitInput, origin = "https://chars
     // duplicate — nothing more to send.
     return { created: false, duplicate: true, delivered };
   }
+  if (degraded) {
+    console.error("[notifications] degraded write — ref columns missing, apply migration 049", { userId: input.userId, type: input.type });
+  }
   const prefs = await getNotificationPreferences(input.userId).catch((): NotificationPreferences => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, mutedTypes: [] }));
-  if (prefs.mutedTypes.includes(input.type)) return { created: true, delivered };
+  if (prefs.mutedTypes.includes(input.type)) return { created: true, degraded: degraded || undefined, delivered };
   const skip = new Set(input.skipChannels ?? []);
   const absoluteLink = link.startsWith("http") ? link : `${origin}${link}`;
+  let dmError: string | undefined;
   if (prefs.discordDm && !skip.has("discord") && discordConfigured()) {
     // Big tappable target (Dec 25, ~01:30am): a "View on Charsi" link
     // button rides with the embed, not just an inline text link.
@@ -427,8 +473,14 @@ export async function emitNotification(input: EmitInput, origin = "https://chars
       input.userId,
       [buildNotificationDMEmbed({ title: input.title, body, link: absoluteLink, thumbnailUrl })],
       link ? buildNotificationDMComponents(absoluteLink) : undefined,
-    ).catch(() => ({ configured: false, ok: false }));
+    ).catch(() => ({ configured: false, ok: false, error: "The Discord send failed." }));
     delivered.discordDm = dm.ok;
+    if (!dm.ok) {
+      dmError = dm.error ?? "Discord did not accept the DM.";
+      console.error("[notifications] Discord DM failed", { userId: input.userId, type: input.type, error: dmError });
+    }
+  } else if (prefs.discordDm && !skip.has("discord") && !discordConfigured()) {
+    dmError = "The Charsi bot is not configured to send DMs.";
   }
   if (!skip.has("email") && emailConfigured()) {
     const address = await notificationEmailFor(input.userId);
@@ -445,12 +497,15 @@ export async function emitNotification(input: EmitInput, origin = "https://chars
       };
       const result = await sendEmail({ to: address, ...email }).catch(() => ({ configured: true, ok: false }));
       delivered.email = result.ok === true;
+      if (!delivered.email) {
+        console.error("[notifications] email failed", { userId: input.userId, type: input.type });
+      }
     }
   }
   // Browser push fans out here in slice 22 part 2 (web-push); the push
   // preference column already exists, but no subscription can exist
   // yet, so nothing is silently skipped.
-  return { created: true, delivered };
+  return { created: true, degraded: degraded || undefined, dmError, delivered };
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -461,34 +516,84 @@ function escapeHtmlText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** 22P02 (invalid_text_representation): a TEXT snowflake was sent to a uuid column — production drift, migration 049 is the fix. */
+function isInvalidUuidError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "22P02";
+}
+
 /**
  * Insert the notification row. The image_url column arrives with
  * migration 042 — until it is applied, the first insert fails with
  * 42703 (undefined column) and the row is retried without it, so
  * delivery never silently stops for a missing column. A missing
  * table (42P01) still reports notSetup, as before.
+ *
+ * The Dec 25 production check found a worse drift: the production
+ * table has NO ref_type / ref_id columns AND no link column at all,
+ * so the full insert (and its ON CONFLICT on those columns) throws
+ * 42703 and the old code reported notSetup — no bell, no DM, no
+ * email, ever. The fallback below keeps delivery alive until
+ * migration 049 adds the columns: without ref columns there is no
+ * dedupe key, so the row is written plainly and the result reports
+ * degraded. A duplicate event may then notify twice — visibly wrong,
+ * but far better than silently never notifying; applying migration
+ * 049 ends it.
  */
-async function insertNotificationRow(input: EmitInput, body: string, link: string, thumbnailUrl: string | null): Promise<{ id: string } | null> {
+async function insertNotificationRow(
+  input: EmitInput,
+  body: string,
+  link: string,
+  thumbnailUrl: string | null,
+): Promise<{ created: boolean; degraded: boolean }> {
   const params = [input.userId, input.type, input.title, body, link, input.refType ?? null, input.refId ?? null];
+  const isUndefinedColumn = (error: unknown): boolean =>
+    typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42703";
+  // Bare ON CONFLICT DO NOTHING (no target): it dedupes on whatever
+  // unique index exists — the partial event key when migration 035/049
+  // applied it — and never fails with 42P01 when the index itself is
+  // the missing piece. The only other unique index is the fresh-uuid
+  // primary key, which can never conflict.
   try {
-    return await dbOne<{ id: string }>(
+    const row = await dbOne<{ id: string }>(
       `INSERT INTO notifications (user_id, type, title, body, link, ref_type, ref_id, image_url)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (user_id, type, ref_type, ref_id) WHERE ref_type IS NOT NULL AND ref_id IS NOT NULL DO NOTHING
+       ON CONFLICT DO NOTHING
        RETURNING id`,
       [...params, thumbnailUrl],
     );
+    return { created: row !== null, degraded: false };
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42703") {
-      return await dbOne<{ id: string }>(
-        `INSERT INTO notifications (user_id, type, title, body, link, ref_type, ref_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (user_id, type, ref_type, ref_id) WHERE ref_type IS NOT NULL AND ref_id IS NOT NULL DO NOTHING
-         RETURNING id`,
-        params,
-      );
-    }
-    throw error;
+    if (!isUndefinedColumn(error)) throw error;
+  }
+  // A column is missing — narrow down which one, cheapest first.
+  // No image_url (pre-042): same insert without it, dedupe intact.
+  try {
+    const row = await dbOne<{ id: string }>(
+      `INSERT INTO notifications (user_id, type, title, body, link, ref_type, ref_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT DO NOTHING
+       RETURNING id`,
+      params,
+    );
+    return { created: row !== null, degraded: false };
+  } catch (error) {
+    if (!isUndefinedColumn(error)) throw error;
+  }
+  // No ref_type / ref_id (production drift, pre-049): plain insert,
+  // no dedupe possible. Try with the thumbnail first, then without.
+  try {
+    const row = await dbOne<{ id: string }>(
+      `INSERT INTO notifications (user_id, type, title, body, link, image_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [input.userId, input.type, input.title, body, link, thumbnailUrl],
+    );
+    return { created: row !== null, degraded: true };
+  } catch (error) {
+    if (!isUndefinedColumn(error)) throw error;
+    const row = await dbOne<{ id: string }>(
+      `INSERT INTO notifications (user_id, type, title, body, link) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [input.userId, input.type, input.title, body, link],
+    );
+    return { created: row !== null, degraded: true };
   }
 }
 

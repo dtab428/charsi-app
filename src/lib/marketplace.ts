@@ -232,6 +232,34 @@ export type InquiryRow = {
   createdAt: string;
 };
 
+/**
+ * One step in an offer's history (Dec 25, 2026 — counter-offers):
+ * the original offer, every counter, and the final decision, each
+ * with its amount, its author, and its timestamp. The offers row
+ * keeps only the CURRENT amount (updated on each counter, status
+ * stays 'open'); this table is the audit trail, and the counter
+ * notification dedupes on the event row id, never the offer id.
+ */
+export type OfferEventKind = "offer" | "counter" | "accepted" | "declined" | "withdrawn";
+
+export type OfferEventRow = {
+  id: string;
+  offerId: string;
+  actorId: string;
+  actorRole: "buyer" | "seller";
+  kind: OfferEventKind;
+  amountCents: number;
+  message: string;
+  createdAt: string;
+};
+
+/** An offer with its latest history step, so the UI knows whose turn it is. */
+export type OfferWithTurn = OfferRow & {
+  lastEventRole: "buyer" | "seller" | null;
+  lastEventAt: string | null;
+  lastEventAmountCents: number | null;
+};
+
 export const LISTING_STATUSES: ListingStatus[] = ["active", "reserved", "sold", "cancelled", "draft", "ended"];
 export const MIN_PRICE_CENTS = 50; // $0.50 — below that, fees eat the sale.
 export const MAX_PRICE_CENTS = 10_000_000; // $100,000.

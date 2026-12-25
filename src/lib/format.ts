@@ -189,6 +189,34 @@ export function sheetDate(): string {
 }
 
 /**
+ * A plain relative timestamp for an ISO timestamp ("2h ago", "5m
+ * ago"), for offer history, messages, and the bell (Dec 25, 2026 —
+ * Dan: every offer row and message must show when it was made).
+ * Older than ~30 days falls back to the short date. Pure — `now` is
+ * injectable for tests. Invalid input falls back to the raw value.
+ */
+export function relativeTimeLabel(value: string, now = new Date()): string {
+  const then = new Date(value).getTime();
+  if (Number.isNaN(then)) return value;
+  const seconds = Math.max(0, Math.round((now.getTime() - then) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(then));
+}
+
+/** Exact local date + time for a title/tooltip next to a relative label. */
+export function exactDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+/**
  * Order-history polish (§32): a plain relative date for an ISO date
  * ("2026-11-14" → "3 weeks ago"), falling back to the short date when the
  * input is not a plain date. Pure — `now` is injectable for tests.

@@ -12,7 +12,7 @@ test("listing detail renders every price through the dual display", () => {
   assert.ok(source.includes("const { dual } = useCurrency()"), "detail page must use dual()");
   assert.ok(!source.includes("money("), "no price may render through the USD-only money() formatter");
   const sites = source.match(/dual\(/g) ?? [];
-  assert.equal(sites.length, 16, "all 16 price renders must use dual(): main price, starting bid, bid rows, won/ended banners, market line, comps median/low/high, drop prices, offer rows, minimum bid");
+  assert.equal(sites.length, 21, "all 21 price renders must use dual(): main price, starting bid, bid rows, won/ended banners, market line, comps median/low/high, drop prices, offer rows, minimum bid, offer-history steps");
 });
 
 test("listing detail main price keeps Best Offer for a priceless listing", () => {

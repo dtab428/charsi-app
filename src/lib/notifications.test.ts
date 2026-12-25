@@ -257,3 +257,21 @@ test("notification defaults are Discord DM on, everything else off", () => {
     digestLastSentAt: null,
   });
 });
+
+test("buildNotificationDMEmbed: a counter / thread DM carries the message start and a thread link", () => {
+  const embed = buildNotificationDMEmbed({
+    title: "New message from Vexius",
+    body: "Vexius on Espeon Gold Star · POP Series 5: “Is this still available?”",
+    link: "https://charsi-app.vercel.app/messages/abc-123",
+    thumbnailUrl: "https://example.com/photo.jpg",
+  });
+  assert.equal(embed.title, "New message from Vexius");
+  assert.match(embed.description ?? "", /Is this still available\?/);
+  assert.match(embed.description ?? "", /\[View on Charsi\]\(https:\/\/charsi-app\.vercel\.app\/messages\/abc-123\)/);
+  assert.equal(embed.thumbnail?.url, "https://example.com/photo.jpg");
+});
+
+test("buildNotificationDMEmbed: a non-http thumbnail is dropped, never rendered broken", () => {
+  const embed = buildNotificationDMEmbed({ title: "T", body: "B", link: "https://charsi-app.vercel.app/messages/abc", thumbnailUrl: "not-a-url" });
+  assert.equal(embed.thumbnail, undefined);
+});

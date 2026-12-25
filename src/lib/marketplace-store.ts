@@ -12,7 +12,7 @@ import { printLabel } from "./prints";
 import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
 import { findSealedProduct, SEALED_PRINT_SLUG } from "./sealed";
 import { isWear } from "./wear";
-import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, LotItem, OfferRow, PublicListing } from "./marketplace";
+import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, LotItem, OfferEventRow, OfferRow, OfferWithTurn, PublicListing } from "./marketplace";
 
 /**
  * Server-only data access for listings, offers and inquiries. Routes and
@@ -72,6 +72,33 @@ const INQUIRY_COLS = [
   "message",
   `to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`,
 ].join(", ");
+
+const OFFER_EVENT_COLS = [
+  "id",
+  'offer_id AS "offerId"',
+  'actor_id AS "actorId"',
+  'actor_role AS "actorRole"',
+  "kind",
+  'amount_cents AS "amountCents"',
+  "message",
+  `to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`,
+].join(", ");
+
+/** The latest history step per offer, for the turn display. Best-effort: a pre-049 database has no offer_events table, so offers read as having no history instead of failing the list. */
+async function latestOfferEvents(offerIds: string[]): Promise<Map<string, OfferEventRow>> {
+  const out = new Map<string, OfferEventRow>();
+  if (offerIds.length === 0) return out;
+  try {
+    const rows = await dbQuery<OfferEventRow>(
+      `SELECT DISTINCT ON (offer_id) ${OFFER_EVENT_COLS} FROM offer_events WHERE offer_id = ANY($1) ORDER BY offer_id, created_at DESC`,
+      [offerIds],
+    );
+    for (const row of rows) out.set(row.offerId, row);
+  } catch {
+    // No offer_events table yet (migration 049 not applied).
+  }
+  return out;
+}
 
 function toPublicListing(row: ListingRow): PublicListing {
   const catalog = getCatalog();
@@ -940,8 +967,18 @@ export async function updateListing(
   return listing;
 }
 
-export async function listOffers(listingId: string): Promise<OfferRow[]> {
-  return dbQuery<OfferRow>(`SELECT ${OFFER_COLS} FROM offers WHERE listing_id = $1 ORDER BY created_at DESC`, [listingId]);
+export async function listOffers(listingId: string): Promise<OfferWithTurn[]> {
+  const offers = await dbQuery<OfferRow>(`SELECT ${OFFER_COLS} FROM offers WHERE listing_id = $1 ORDER BY created_at DESC`, [listingId]);
+  const latest = await latestOfferEvents(offers.map((offer) => offer.id));
+  return offers.map((offer) => {
+    const event = latest.get(offer.id);
+    return {
+      ...offer,
+      lastEventRole: event ? event.actorRole : null,
+      lastEventAt: event ? event.createdAt : null,
+      lastEventAmountCents: event ? event.amountCents : null,
+    };
+  });
 }
 
 export async function listBuyerOffers(buyerId: string): Promise<OfferRow[]> {
@@ -955,13 +992,24 @@ export async function createOffer(input: {
   amountCents: number;
   message: string;
 }): Promise<OfferRow> {
-  const row = await dbOne<OfferRow>(
-    `INSERT INTO offers (listing_id, buyer_id, buyer_name, amount_cents, currency, message, status)
-     VALUES ($1, $2, $3, $4, 'USD', $5, 'open') RETURNING ${OFFER_COLS}`,
-    [input.listingId, input.buyerId, input.buyerName, input.amountCents, input.message],
-  );
-  if (!row) throw new Error("Offer was not created.");
-  return row;
+  return dbTx(async (query) => {
+    const rows = await query<OfferRow>(
+      `INSERT INTO offers (listing_id, buyer_id, buyer_name, amount_cents, currency, message, status)
+       VALUES ($1, $2, $3, $4, 'USD', $5, 'open') RETURNING ${OFFER_COLS}`,
+      [input.listingId, input.buyerId, input.buyerName, input.amountCents, input.message],
+    );
+    const row = rows[0];
+    if (!row) throw new Error("Offer was not created.");
+    // The original offer is the first step of its history (Dec 25,
+    // 2026 — counter-offers). Best-effort: a pre-049 database has no
+    // offer_events table, so the offer still lands without history.
+    await query(
+      `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message, created_at)
+       VALUES ($1, $2, 'buyer', 'offer', $3, $4, $5)`,
+      [row.id, input.buyerId, input.amountCents, input.message, row.createdAt],
+    ).catch(() => undefined);
+    return row;
+  });
 }
 
 /**
@@ -970,43 +1018,144 @@ export async function createOffer(input: {
  * Declining only touches the one offer. All of it happens in one
  * transaction, and only when the listing belongs to the seller.
  */
+/**
+ * Decide an open offer. The listing's seller accepts or declines
+ * (any open offer). The offer's buyer can also accept or decline —
+ * but only as the ANSWER to a seller counter: the latest history
+ * step must be the seller's, so a buyer can never "accept" their
+ * own unanswered offer. The decision is recorded in offer_events
+ * with the decider's role.
+ */
 export async function decideOffer(
   listingId: string,
   offerId: string,
-  sellerId: string,
+  actorId: string,
   decision: "accepted" | "declined",
 ): Promise<OfferRow | null> {
   return dbTx(async (query) => {
-    const mine = await query<ListingRow>("SELECT id, seller_id AS \"sellerId\" FROM listings WHERE id = $1 AND seller_id = $2 AND status = 'active'", [
-      listingId,
-      sellerId,
-    ]);
-    if (mine.length === 0) return null;
+    const listings = await query<ListingRow>("SELECT id, seller_id AS \"sellerId\" FROM listings WHERE id = $1 AND status = 'active'", [listingId]);
+    if (listings.length === 0) return null;
+    const sellerId = listings[0]?.sellerId;
+    const offers = await query<OfferRow>(
+      `SELECT ${OFFER_COLS} FROM offers WHERE id = $1 AND listing_id = $2 AND status = 'open'`,
+      [offerId, listingId],
+    );
+    const offer = offers[0];
+    if (!offer) return null;
+    const role = actorId === sellerId ? "seller" : actorId === offer.buyerId ? "buyer" : null;
+    if (!role) return null;
+    if (role === "buyer") {
+      // A buyer only ever decides a counter the seller sent — the
+      // latest step must be the seller's, or this is the buyer
+      // answering their own offer, which is not a decision.
+      const latest = await query<{ actorRole: string }>(
+        `SELECT actor_role AS "actorRole" FROM offer_events WHERE offer_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [offerId],
+      ).catch(() => [] as { actorRole: string }[]);
+      if (latest[0]?.actorRole !== "seller") return null;
+    }
     const updated = await query<OfferRow>(
       `UPDATE offers SET status = $1, updated_at = now() WHERE id = $2 AND listing_id = $3 AND status = 'open' RETURNING ${OFFER_COLS}`,
       [decision, offerId, listingId],
     );
     if (updated.length === 0) return null;
+    const decided = updated[0] as OfferRow;
+    // The decision is the last step of the history (Dec 25, 2026).
+    await query(
+      `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, $3, $4, $5, '')`,
+      [offerId, actorId, role, decision, decided.amountCents],
+    ).catch(() => undefined);
     if (decision === "accepted") {
-      await query("UPDATE offers SET status = 'declined', updated_at = now() WHERE listing_id = $1 AND status = 'open' AND id <> $2", [listingId, offerId]);
+      // The other open offers are declined too — each one gets its
+      // own history step, so their buyers see why, not just "declined".
+      const declined = await query<{ id: string; buyerId: string; amountCents: number }>(
+        `UPDATE offers SET status = 'declined', updated_at = now() WHERE listing_id = $1 AND status = 'open' AND id <> $2 RETURNING id, buyer_id AS "buyerId", amount_cents AS "amountCents"`,
+        [listingId, offerId],
+      );
+      for (const other of declined) {
+        await query(
+          `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, 'seller', 'declined', $3, '')`,
+          [other.id, sellerId, other.amountCents],
+        ).catch(() => undefined);
+      }
       // The listing reserves for the accepted offer's buyer — reserved_by
       // is what checkout checks before letting them pay. No expiry here:
       // the reservation only gains a window once they start checkout.
-      const acceptedOffer = updated[0] as OfferRow | undefined;
-      if (acceptedOffer) {
-        await query("UPDATE listings SET status = 'reserved', reserved_by = $2, updated_at = now() WHERE id = $1", [listingId, acceptedOffer.buyerId]);
-      }
+      await query("UPDATE listings SET status = 'reserved', reserved_by = $2, updated_at = now() WHERE id = $1", [listingId, decided.buyerId]);
     }
     return updated[0] as OfferRow;
   });
 }
 
 export async function withdrawOffer(listingId: string, offerId: string, buyerId: string): Promise<OfferRow | null> {
-  const rows = await dbQuery<OfferRow>(
-    `UPDATE offers SET status = 'withdrawn', updated_at = now() WHERE id = $1 AND listing_id = $2 AND buyer_id = $3 AND status = 'open' RETURNING ${OFFER_COLS}`,
-    [offerId, listingId, buyerId],
-  );
-  return rows[0] ?? null;
+  return dbTx(async (query) => {
+    const rows = await query<OfferRow>(
+      `UPDATE offers SET status = 'withdrawn', updated_at = now() WHERE id = $1 AND listing_id = $2 AND buyer_id = $3 AND status = 'open' RETURNING ${OFFER_COLS}`,
+      [offerId, listingId, buyerId],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    await query(
+      `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, 'buyer', 'withdrawn', $3, '')`,
+      [offerId, buyerId, row.amountCents],
+    ).catch(() => undefined);
+    return row;
+  });
+}
+
+/**
+ * Counter an open offer (Dec 25, 2026 — Dan). The seller counters
+ * the buyer's offer, or the buyer counters the seller's counter back:
+ * the amount on the offer becomes the new amount (status stays
+ * 'open'), the step is recorded in offer_events, and the caller
+ * notifies the other side (offer_countered, deduped on the event
+ * row). Returns null when the offer is not open, or the actor is
+ * neither the listing's seller nor the offer's buyer — a buyer can
+ * never counter someone else's offer, and a seller can never counter
+ * on a listing that is not theirs.
+ */
+export async function counterOffer(
+  listingId: string,
+  offerId: string,
+  actorId: string,
+  amountCents: number,
+  message: string,
+): Promise<{ offer: OfferRow; event: OfferEventRow } | null> {
+  return dbTx(async (query) => {
+    const listings = await query<{ sellerId: string }>(`SELECT seller_id AS "sellerId" FROM listings WHERE id = $1 AND status = 'active'`, [listingId]);
+    if (listings.length === 0) return null;
+    const sellerId = listings[0]?.sellerId;
+    const offers = await query<OfferRow>(
+      `SELECT ${OFFER_COLS} FROM offers WHERE id = $1 AND listing_id = $2 AND status = 'open'`,
+      [offerId, listingId],
+    );
+    const offer = offers[0];
+    if (!offer) return null;
+    const role = actorId === sellerId ? "seller" : actorId === offer.buyerId ? "buyer" : null;
+    if (!role) return null;
+    const updated = await query<OfferRow>(
+      `UPDATE offers SET amount_cents = $1, updated_at = now() WHERE id = $2 AND listing_id = $3 AND status = 'open' RETURNING ${OFFER_COLS}`,
+      [amountCents, offerId, listingId],
+    );
+    const next = updated[0];
+    if (!next) return null;
+    const events = await query<OfferEventRow>(
+      `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, $3, 'counter', $4, $5) RETURNING ${OFFER_EVENT_COLS}`,
+      [offerId, actorId, role, amountCents, message],
+    );
+    const event = events[0];
+    if (!event) throw new Error("Counter was not recorded.");
+    return { offer: next, event };
+  });
+}
+
+/** Every step of one offer's history, oldest first. Empty before migration 049. */
+export async function listOfferEvents(offerId: string): Promise<OfferEventRow[]> {
+  try {
+    return await dbQuery<OfferEventRow>(`SELECT ${OFFER_EVENT_COLS} FROM offer_events WHERE offer_id = $1 ORDER BY created_at ASC`, [offerId]);
+  } catch {
+    return [];
+  }
 }
 
 export async function listInquiries(listingId: string): Promise<InquiryRow[]> {
