@@ -195,6 +195,25 @@ export function splitList(text: string): string[] {
   return parts;
 }
 
+/**
+ * One card per line: split a pasted or restored list on its separators
+ * (new lines, commas, semicolons) so each card is its own line. The
+ * Desk's whole line model — gutter slots, the caret line, the pull's
+ * slots — assumes one card per line, and a pasted "a, b, c" single line
+ * otherwise renders as one long unwrapped string running off the
+ * phone's edge. Item text is kept exactly (no bullet or number
+ * stripping — that is splitList's job at pull time); only the
+ * separators become new lines, so the pull resolves exactly the same
+ * items either way.
+ */
+export function oneCardPerLine(text: string): string {
+  return text
+    .split(/[\n,;]+/)
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 function pullModifiers(phrase: string): { phrase: string; modifiers: string[] } {
   const modifiers: string[] = [];
   let working = phrase;

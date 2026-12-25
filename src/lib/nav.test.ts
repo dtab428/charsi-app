@@ -60,6 +60,22 @@ test("all-servers feed is the marketplace, not a second feed", () => {
   assert.equal(feed.label, "Marketplace");
 });
 
+// The Desk lives at "/" once signed in (lib/home.ts) — there is
+// deliberately no /desk route, so /desk 404s. The site-map link
+// points at "/" and its blurb says so outright, so a signed-out
+// visitor who taps it and lands back on the landing page knows
+// signing in opens the Desk, instead of wondering if the link is
+// broken.
+
+test("the Desk link points at home and says the Desk lives there", () => {
+  const desk = NAV_LINKS.find((link) => link.label === "Desk");
+  assert.ok(desk, "site map has a Desk link");
+  assert.equal(desk.href, "/", "the Desk lives at /, not at a /desk route");
+  assert.ok(desk.blurb?.includes("home page"), "the blurb says the Desk lives on the home page");
+  assert.ok(desk.blurb?.includes("sign in"), "the blurb says signing in opens it");
+  assert.ok(!NAV_LINKS.some((link) => link.href === "/desk" || link.href.startsWith("/desk/")), "no nav link points at a /desk route that does not exist");
+});
+
 // Nav grouping (Dan, Dec 24): fifteen links in one flat list is hard on
 // the eyes, so every link belongs to exactly one of three groups and
 // carries a small SVG icon — the menu and the footer share the grouping,

@@ -424,9 +424,14 @@ test("the desk thumbnail strip sticks below the header at every width", () => {
 
 test("the desk thumbnail strip highlights the card currently in view", () => {
   // Scroll-spy (Dec 25): on a long desk the strip marks the card under
-  // it with a gold ring, so Dan can see which section he is in. Only
-  // one thumbnail is ever active, and the highlight is the same ring
-  // on mobile and desktop (the strip is the same element at both).
+  // it, so Dan can see which section he is in. Only one thumbnail is
+  // ever active, and the highlight is the same on mobile and desktop
+  // (the strip is the same element at both). Dec 25 follow-up (Dan on
+  // phone): the gold ring was barely visible and clashed with the
+  // yellow borders of the card art itself — the active card now sits
+  // on a solid sky-blue tile (a color that never appears on a card
+  // border) with a dark separator and a lift, and the nav buttons
+  // have no border radius.
   const rayquaza: PublicCard = { ...card, id: "dpp-DP47", name: "Rayquaza C LV.X", number: "DP47" };
   const plain = renderToStaticMarkup(<DeskNav items={[{ key: "a", card }, { key: "b", card: rayquaza }]} />);
   assert.ok(!plain.includes("aria-current"), "no thumbnail is active without an active key");
@@ -434,10 +439,13 @@ test("the desk thumbnail strip highlights the card currently in view", () => {
   const activeAt = html.indexOf('aria-current="true"');
   assert.ok(activeAt > -1, "the active thumbnail is marked aria-current");
   assert.equal((html.match(/aria-current="true"/g) ?? []).length, 1, "only one thumbnail is active at a time");
+  assert.equal((html.match(/bg-\[#5ec8f2\]/g) ?? []).length, 1, "exactly one tile marks the active card");
   const buttonAt = html.lastIndexOf("<button", activeAt);
   const buttonTag = html.slice(buttonAt, html.indexOf(">", buttonAt));
-  assert.ok(buttonTag.includes("ring-2"), "the active thumbnail has a visible ring");
-  assert.ok(buttonTag.includes("ring-[#f0d7a4]"), "the ring is the gold accent");
+  assert.ok(buttonTag.includes("scale-110"), "the active thumbnail lifts");
+  assert.ok(buttonTag.includes("border-[#14110e]"), "the active thumbnail has a dark separator");
+  assert.ok(!buttonTag.includes("rounded-lg"), "the nav buttons have no border radius");
+  assert.ok(!html.includes("ring-[#f0d7a4]"), "the gold ring is gone — it clashed with the card art");
   assert.ok(buttonTag.includes('data-nav-key="b"'), "the active button is the one for the active card");
   assert.ok(html.indexOf("Jump to Rayquaza C LV.X") > activeAt - 200, "the jump target is unchanged by the highlight");
 });

@@ -32,8 +32,14 @@ import type { PriceQuote } from "@/lib/types";
  */
 
 // The textarea is text-base leading-relaxed: 16px * 1.625 = 26px per
-// line. One logical line is one visual row (the textarea is
-// whitespace-nowrap), so slot N sits exactly on line N.
+// visual row. A logical line used to be exactly one visual row (the
+// textarea was whitespace-nowrap), so slot N sat exactly on line N.
+// The textarea wraps now (Dec 25, Dan on phone: a long line ran off
+// the edge as one unwrapped string), so a logical line can span
+// several visual rows — the Desk measures each line's real height
+// (a hidden mirror of the textarea) and passes it in as lineHeights,
+// and each slot takes its line's measured height instead of a fixed
+// 26px. Without a measurement yet, 26px is the one-row fallback.
 export const GUTTER_LINE_HEIGHT_PX = 26;
 
 export type LineMatchState = "matched" | "needs-variant" | "unmatched";
@@ -139,17 +145,25 @@ export function DeskLineGutter({
   lines,
   matches,
   innerRef,
+  lineHeights,
 }: {
   lines: string[];
   matches: LineMatch[];
   /** Ref to the scrolling inner column; the Desk sets its transform from the textarea's scroll. */
   innerRef: RefObject<HTMLDivElement | null>;
+  /** Measured visual height of each line (px); one row (26px) each when unmeasured. */
+  lineHeights?: number[];
 }) {
   return (
     <div className="w-8 shrink-0 overflow-hidden" role="list" aria-label="Line matches">
       <div ref={innerRef} className="flex flex-col will-change-transform">
         {lines.map((line, index) => (
-          <div key={index} role="listitem" className="flex h-[26px] items-center justify-center">
+          <div
+            key={index}
+            role="listitem"
+            className="flex items-center justify-center"
+            style={{ height: lineHeights?.[index] ?? GUTTER_LINE_HEIGHT_PX }}
+          >
             <GutterThumb match={matches[index] ?? { state: "unmatched", image: null, name: line.trim(), finish: null }} />
           </div>
         ))}
