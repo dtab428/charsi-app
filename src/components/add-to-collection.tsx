@@ -12,9 +12,19 @@ import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
 
-function Choice({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function Choice({
+  active,
+  onClick,
+  children,
+  className,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <Button type="button" size="sm" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className="rounded-full">
+    <Button type="button" size="sm" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick} className={`rounded-full ${className ?? ""}`}>
       {children}
     </Button>
   );
@@ -161,10 +171,14 @@ export function AddToCollection({
               <>
                 <div>
                   <p className="mb-1.5 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Company</p>
-                  <div className="flex flex-wrap gap-1.5">
+                  {/* One row, no wrap: the five company pills share the
+                      dialog width equally, so the bigger logo marks
+                      (GraderLogo, inline-sized) never push one onto a
+                      second line on a phone. */}
+                  <div className="flex flex-nowrap gap-1.5">
                     {COMPANIES.map((entry) => (
-                      <Choice key={entry} active={company === entry} onClick={() => pickCompany(entry)}>
-                        <GraderLogo company={entry} className="h-5 w-auto" />
+                      <Choice key={entry} active={company === entry} onClick={() => pickCompany(entry)} className="min-w-0 flex-1 justify-center px-1">
+                        <GraderLogo company={entry} />
                       </Choice>
                     ))}
                   </div>

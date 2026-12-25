@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrencyProvider } from "./currency";
 import { DeskThumb, DeskNav } from "./desk";
-import { CardMarket, MarketFilters, MarketStrip, RowView } from "./market";
+import { CardMarket, ConditionControls, MarketFilters, MarketStrip, RowView } from "./market";
 import { PrintingPicker } from "./printing-picker";
 import { DEFAULT_FILTERS, type FeedSummary } from "../lib/feed";
 import type { ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "../lib/types";
@@ -600,4 +600,28 @@ test("Ended recently is hidden in the graded view and kept in raw/all views", ()
     );
   assert.equal(render({ source: "cardmarket", condition: "PSA", grade: "8", wear: "any" }).indexOf("Ended recently"), -1, "graded view: no link-out sales section");
   assert.ok(render({ source: "cardmarket", condition: "all", grade: "10", wear: "any" }).includes("Ended recently"), "raw/all view: section stays");
+});
+
+test("condition row is one nowrap row of seven pills, SGC never orphaned (Dan, Dec 25)", () => {
+  // At 390px the label sat inline and the flex-wrap row ran out of
+  // room, leaving SGC alone on a second line. The label now sits above
+  // the pills on a phone and the seven pills share the row equally
+  // (flex-1, no wrap). Width budget: 7 pills x (logo 36 + px-1 8) +
+  // 6 gaps x 4 = 332px, inside the ~334px the card page gives at 390px.
+  const html = renderToStaticMarkup(<ConditionControls condition="PSA" grade="8" onChange={() => undefined} />);
+  assert.ok(html.includes("This card") || html.includes("Condition"), "label renders");
+  assert.match(html, /flex flex-nowrap items-center gap-1/, "pills sit in one nowrap row");
+  assert.equal((html.match(/max-sm:flex-1/g) ?? []).length, 7, "all seven pills share the row on mobile");
+  assert.equal((html.match(/aria-pressed/g) ?? []).length, 7, "All, Raw, and the five graders");
+  for (const company of ["PSA", "BGS", "CGC", "TAG", "SGC"]) {
+    assert.ok(html.includes(`aria-label="${company} logo"`), `${company} logo renders in the row`);
+  }
+});
+
+test("condition row keeps grade 10 as 10 for BGS, never Pristine by default", () => {
+  // A BGS slab with no usable grade falls back to "10" in the pickers,
+  // never to "10 Pristine" — Pristine is only ever chosen explicitly.
+  const html = renderToStaticMarkup(<ConditionControls condition="BGS" grade="10" onChange={() => undefined} />);
+  const selected = html.match(/aria-selected="true"[^>]*>([^<]*)</)?.[1];
+  assert.equal(selected, "10");
 });
