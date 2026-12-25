@@ -420,3 +420,45 @@ describe("buildListingFeedEmbed", () => {
     assert.match(embed.description ?? "", /Best Offer/);
   });
 });
+
+// fetchDiscordHandle rides its own import line, right above its tests
+// (Dec 25): the shared discord import at the top of this file is
+// touched by nearly every Discord PR, so adding the name inline there
+// conflict-merges with main. Imports hoist, so this still binds.
+import { fetchDiscordHandle } from "./discord";
+
+describe("fetchDiscordHandle", () => {
+  const realFetch = globalThis.fetch;
+  let userPayload: unknown = { username: "dtab428", global_name: "Vexius" };
+
+  before(() => {
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).endsWith("/users/148966559056920577")) {
+        return { ok: true, status: 200, json: async () => userPayload } as unknown as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("returns the raw username, not the display name", async () => {
+    process.env.DISCORD_BOT_TOKEN = "Bot test-token";
+    userPayload = { username: "dtab428", global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), "dtab428");
+  });
+
+  it("returns null without a token, for a bad id, and for a bad username", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
+    process.env.DISCORD_BOT_TOKEN = "Bot test-token";
+    assert.equal(await fetchDiscordHandle("not-an-id"), null);
+    userPayload = { username: "has space", global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
+    userPayload = { global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
+  });
+});

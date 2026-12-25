@@ -43,6 +43,7 @@ export type NotificationType =
   | "offer_received"
   | "offer_accepted"
   | "offer_declined"
+  | "inquiry_received"
   | "outbid"
   | "bid_received"
   | "sale_completed"

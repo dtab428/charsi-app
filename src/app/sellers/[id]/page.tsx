@@ -145,6 +145,7 @@ export default async function SellerProfilePage({ params, searchParams }: { para
           )}
           <div className="min-w-0">
             <h1 className="truncate font-serif text-4xl leading-none tracking-tight sm:text-5xl">{identity.name}</h1>
+            {identity.username ? <p className="mt-1 text-sm text-[#b3a694]">@{identity.username} on Discord</p> : null}
             <p className="mt-2 text-sm text-[#b3a694]">
               {since ? `${since} · ` : ""}
               {total} active listing{total === 1 ? "" : "s"}

@@ -81,3 +81,21 @@ describe("listingSourceGroup", () => {
     assert.equal(isListingOrigin("charsi"), false);
   });
 });
+
+describe("asMessage", () => {
+  it("an empty note is fine — the offer note is optional (Dec 25: a $5 offer with no note was rejected and blamed on the amount)", async () => {
+    const { asMessage } = await import("./marketplace");
+    assert.equal(asMessage(""), "");
+    assert.equal(asMessage("   "), "");
+    assert.equal(asMessage("hello"), "hello");
+    assert.equal(asMessage("  hello  "), "hello");
+  });
+
+  it("still rejects a note over 1,000 characters and a non-string", async () => {
+    const { asMessage } = await import("./marketplace");
+    assert.equal(asMessage("x".repeat(1000)), "x".repeat(1000));
+    assert.equal(asMessage("x".repeat(1001)), null);
+    assert.equal(asMessage(5), null);
+    assert.equal(asMessage(null), null);
+  });
+});

@@ -142,6 +142,7 @@ export function ListingDetail({
   verification,
   paymentMode = "unconfigured",
   sellerBadge = null,
+  sellerDiscordUsername = null,
   roleBadges = [],
   feeFraming = null,
   canPayNow = false,
@@ -163,6 +164,8 @@ export function ListingDetail({
   paymentMode?: "test" | "live" | "unconfigured";
   /** Slice 12: the seller's live Seller badge (label + line), computed on the server so this client component never imports a server-only module. */
   sellerBadge?: { label: string; line: string } | null;
+  /** Dec 25: the seller's Discord username (dtab428), shown next to the display name so buyers can find the seller on Discord. Null when unknown — never a raw user id. */
+  sellerDiscordUsername?: string | null;
   /**
    * Role badges (§30 Half 3): the seller's Discord server seller
    * roles, one chip per server, each labeled by its source server.
@@ -455,7 +458,7 @@ export function ListingDetail({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: inquiryMessage }),
     });
-    const payload = (await response.json()) as { error?: string; note?: string };
+    const payload = (await response.json()) as { error?: string; note?: string; sellerUsername?: string | null; sellerNotified?: boolean };
     if (!response.ok) {
       setInquiryError(payload.error ?? "That didn’t send.");
       return;
@@ -952,11 +955,11 @@ export function ListingDetail({
               photos={listing.photos}
               alt={displayTitle}
               fallback={
-                card ? <CardPicture src={catalogImage} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
+                card ? <CardPicture src={catalogImage} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
               }
             />
           ) : card ? (
-            <CardPicture src={catalogImage} alt={card.name} finish={finish} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
+            <CardPicture src={catalogImage} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
           ) : (
             <div className="aspect-[480/670] rounded-xl bg-white/10" />
           )}
@@ -1064,6 +1067,7 @@ export function ListingDetail({
             <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
               {listing.sellerName}
             </Link>
+            {sellerDiscordUsername ? <span className="text-[#b3a694]"> (@{sellerDiscordUsername})</span> : null}
             {listing.productType === "card" || listing.productType === "physical_item"
               ? listing.quantity > 1
                 ? ` · ${listing.quantity} copies`
@@ -1574,14 +1578,22 @@ export function ListingDetail({
                         <p className="text-sm text-[#f3ecdf]">
                           You won this auction for {money((currentBidCents ?? 0) / 100, "USD")} — pay now to complete the purchase.
                         </p>
-                        <Button type="button" disabled={checkoutBusy} onClick={() => void startCheckout()}>
-                          {checkoutBusy ? "Starting checkout…" : "Pay now"}
-                        </Button>
-                        <p className="text-xs leading-relaxed text-[#b3a694]">
-                          {paymentMode === "live"
-                            ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
-                            : "Test mode only: Stripe opens a test Checkout page and no real money moves."}
-                        </p>
+                        {paymentMode === "unconfigured" ? (
+                          <p className="text-sm text-[#f3ecdf]">
+                            Card checkout opens when live payments launch. Message the seller if you need to arrange payment another way.
+                          </p>
+                        ) : (
+                          <>
+                            <Button type="button" disabled={checkoutBusy} onClick={() => void startCheckout()}>
+                              {checkoutBusy ? "Starting checkout…" : "Pay now"}
+                            </Button>
+                            <p className="text-xs leading-relaxed text-[#b3a694]">
+                              {paymentMode === "live"
+                                ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                                : "Test mode only: Stripe opens a test Checkout page and no real money moves."}
+                            </p>
+                          </>
+                        )}
                         {checkoutError ? <p className="text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
                       </div>
                     ) : (
@@ -1613,14 +1625,22 @@ export function ListingDetail({
                           <p className="mb-2 text-sm leading-relaxed text-[#f3ecdf]">
                             You claimed one unit — pay before {new Date(activeClaim.expiresAt).toLocaleString()} or the hold releases.
                           </p>
-                          <Button type="button" disabled={checkoutBusy || paymentMode === "unconfigured"} onClick={() => void payClaim()}>
-                            {checkoutBusy ? "Starting checkout…" : "Pay now"}
-                          </Button>
-                          <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                            {paymentMode === "unconfigured"
-                              ? "Checkout isn’t set up yet."
-                              : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
-                          </p>
+                          {paymentMode === "unconfigured" ? (
+                            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
+                              Card checkout isn’t live yet — it opens when live payments launch. Your claim holds the unit meanwhile; message the seller if you need to arrange payment.
+                            </p>
+                          ) : (
+                            <>
+                              <Button type="button" disabled={checkoutBusy} onClick={() => void payClaim()}>
+                                {checkoutBusy ? "Starting checkout…" : "Pay now"}
+                              </Button>
+                              <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                                {paymentMode === "live"
+                                  ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
+                                  : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
+                              </p>
+                            </>
+                          )}
                           {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
                         </>
                       ) : (
@@ -1651,19 +1671,27 @@ export function ListingDetail({
                         </span>
                       </p>
                     ) : null}
-                    <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || paymentMode === "unconfigured" || (!isAuction && listing.priceCents === null)} onClick={() => void startCheckout()}>
-                      {checkoutBusy
-                        ? "Starting checkout…"
-                        : canPayNow
-                          ? "Pay now"
-                          : paymentMode === "live"
-                            ? "Buy"
-                            : "Buy — test checkout"}
-                    </Button>
+                    {paymentMode === "unconfigured" ? (
+                      <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                        {canPayNow
+                          ? "This listing is reserved for you — card checkout opens when live payments launch. Message the seller below if you need to arrange payment another way."
+                          : "Card checkout isn’t live yet — it opens when live payments launch. Make an offer or message the seller below to arrange this sale."}
+                      </p>
+                    ) : (
+                      <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || (!isAuction && listing.priceCents === null)} onClick={() => void startCheckout()}>
+                        {checkoutBusy
+                          ? "Starting checkout…"
+                          : canPayNow
+                            ? "Pay now"
+                            : paymentMode === "live"
+                              ? "Buy"
+                              : "Buy — test checkout"}
+                      </Button>
+                    )}
                     {!isAuction && forSale && listing.priceCents === null ? (
                       <p className="mt-2 text-sm text-[#b3a694]">No price yet — this is a Best Offer listing. Make an offer below and ask the seller.</p>
                     ) : null}
-                    {forSale && !canPayNow ? (
+                    {forSale && !canPayNow && paymentMode !== "unconfigured" ? (
                       <label className="mt-3 flex max-w-xs flex-col gap-1 text-sm text-[#f3ecdf]">
                         Coupon code (optional)
                         <input
@@ -1674,15 +1702,15 @@ export function ListingDetail({
                         />
                       </label>
                     ) : null}
-                    <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
-                      {paymentMode === "unconfigured"
-                        ? "Checkout isn’t set up yet."
-                        : canPayNow
+                    {paymentMode === "unconfigured" ? null : (
+                      <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">
+                        {canPayNow
                           ? "This listing is reserved for you — pay now to complete the purchase. The order is recorded once payment confirms."
                           : paymentMode === "live"
                             ? "You’ll pay on Stripe’s secure checkout page. The order is recorded once payment confirms."
                             : "Test mode only: Stripe opens a test Checkout page and no real money moves. The order is recorded once payment confirms."}
-                    </p>
+                      </p>
+                    )}
                     {checkoutError ? <p className="mt-2 text-sm text-[#e8a0a0]">{checkoutError}</p> : null}
                   </div>
                   )}

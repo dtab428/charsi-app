@@ -81,6 +81,10 @@ export async function GET(request: Request) {
       id: user.id,
       name: user.global_name || user.username || "Discord user",
       avatar: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64` : null,
+      // The raw Discord handle (dtab428) — stored on the users row so
+      // listings and seller profiles can show it next to the display
+      // name. The name above is the display name, not the handle.
+      username: user.username ?? null,
       provider: "discord" as const,
     };
     // Slice 15 (redesigned, spec §16.3): attribution at sign-up.
