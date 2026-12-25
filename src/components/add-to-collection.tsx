@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { COMPANIES, GRADES, type Company } from "@/lib/feed";
+import { GradeWheel, GraderLogo } from "@/components/grade-picker";
 import { preparePhotoFile } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, type Wear } from "@/lib/wear";
@@ -49,7 +50,7 @@ export function AddToCollection({
 
   function pickCompany(next: Company) {
     setCompany(next);
-    if (!GRADES[next].includes(grade)) setGrade(GRADES[next][0]);
+    if (!GRADES[next].includes(grade)) setGrade("10");
     setCert("");
     setOcrState("idle");
   }
@@ -163,20 +164,16 @@ export function AddToCollection({
                   <div className="flex flex-wrap gap-1.5">
                     {COMPANIES.map((entry) => (
                       <Choice key={entry} active={company === entry} onClick={() => pickCompany(entry)}>
-                        {entry}
+                        <GraderLogo company={entry} className="h-5 w-auto" />
                       </Choice>
                     ))}
                   </div>
                 </div>
                 <div>
                   <p className="mb-1.5 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Grade</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {GRADES[company].map((entry) => (
-                      <Choice key={entry} active={grade === entry} onClick={() => setGrade(entry)}>
-                        {entry}
-                      </Choice>
-                    ))}
-                  </div>
+                  {/* A thumb-drag wheel, not fifteen chips: the chip row
+                      wrapped to two lines on a phone and ate the dialog. */}
+                  <GradeWheel options={GRADES[company]} value={grade} onChange={setGrade} />
                 </div>
                 <div>
                   <p className="mb-1.5 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Cert number (optional)</p>

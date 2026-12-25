@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { GradeWheel, GraderLogo } from "@/components/grade-picker";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/ripple";
@@ -93,7 +94,7 @@ export function ConditionControls({
         </Chip>
         {COMPANIES.map((company) => (
           <Chip key={company} active={condition === company} onClick={() => pick(company)}>
-            {company}
+            <GraderLogo company={company} className="h-5 w-auto" />
           </Chip>
         ))}
       </Group>
@@ -111,11 +112,9 @@ export function ConditionControls({
       ) : null}
       {grades.length > 0 ? (
         <Group label="Grade">
-          {grades.map((entry) => (
-            <Chip key={entry} active={grade === entry} onClick={() => onChange(condition, entry)}>
-              {entry}
-            </Chip>
-          ))}
+          {/* Thumb-drag wheel: the old fifteen-chip row wrapped to two
+              lines on a phone. Raw hides the wheel entirely. */}
+          <GradeWheel options={grades} value={grade} onChange={(next) => onChange(condition, next)} />
         </Group>
       ) : null}
     </>

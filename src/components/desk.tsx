@@ -65,7 +65,7 @@ function viewFromShare(line: LineShare): View | null {
   if (line.condition.toLowerCase() === "all") return { condition: "all", grade: DEFAULT_FILTERS.grade, wear: "any" };
   const company = COMPANIES.find((entry) => entry === line.condition?.toUpperCase());
   if (!company) return null;
-  const grade = line.grade && GRADES[company].includes(line.grade) ? line.grade : GRADES[company][0];
+  const grade = line.grade && GRADES[company].includes(line.grade) ? line.grade : "10";
   return { condition: company, grade, wear: "NM" };
 }
 
