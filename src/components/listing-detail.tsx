@@ -147,7 +147,6 @@ export function ListingDetail({
   sellerBadge = null,
   sellerDiscordUsername = null,
   roleBadges = [],
-  feeFraming = null,
   canPayNow = false,
   orderUnpaid = false,
   drop = null,
@@ -177,8 +176,6 @@ export function ListingDetail({
    * merged into one chip. Computed on the server; [] when none.
    */
   roleBadges?: { label: string; line: string }[];
-  /** Slice 12: the fee framing line, only for the seller themself. */
-  feeFraming?: string | null;
   /** The viewer is the buyer of an unpaid order on this listing — show Pay now. */
   canPayNow?: boolean;
   /** An unpaid order exists on this listing — the seller's Mark as sold waits for payment. */
@@ -1103,7 +1100,6 @@ export function ListingDetail({
               </ul>
             </div>
           ) : null}
-          {feeFraming ? <p className="text-sm leading-relaxed text-[#b3a694]">{feeFraming}</p> : null}
           <p className="text-sm text-[#b3a694]">
             Sold by{" "}
             <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">

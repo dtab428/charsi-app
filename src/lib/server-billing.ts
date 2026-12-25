@@ -134,8 +134,8 @@ export function billingStatusLabel(status: BillingStatus, daysLeft: number | nul
 }
 
 /**
- * Pure: the fee framing for sellers (§19.3). Stripe processing ~3% +
- * Charsi 1% = ~4% total, vs eBay ~13%+. The $19/month server
+ * Pure: the fee framing for sellers (§19.3). Stripe processing ~2.9% +
+ * 30¢ + Charsi 2% = ~5% total, vs eBay ~13%+. The $19/month server
  * subscription is separate — the server admin pays it, members never
  * pay.
  */

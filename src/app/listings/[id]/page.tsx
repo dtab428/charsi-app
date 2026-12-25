@@ -18,7 +18,6 @@ import { dropView, getDropInfo } from "@/lib/drops";
 type Params = Promise<{ id: string }>;
 import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
 import { getSellerUsername } from "@/lib/seller-username";
-import { feeFramingLine } from "@/lib/server-billing";
 import { refreshRoleBadgesIfStale, roleBadgeDisplay } from "@/lib/role-badges";
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
@@ -134,7 +133,6 @@ export default async function ListingPage({
           sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
           sellerDiscordUsername={sellerDiscordUsername}
           roleBadges={roleBadges.map(roleBadgeDisplay)}
-          feeFraming={user?.id === listing.sellerId ? feeFramingLine() : null}
         />
         {isCardListing ? (
           <Suspense fallback={<SoldsSkeleton />}>
