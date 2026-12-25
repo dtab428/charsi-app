@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   memoryTicketStore,
+  normalizeTicketOrderId,
   parseTicketListingRef,
   parseTicketMessage,
   ticketCanAssign,
@@ -218,5 +219,54 @@ describe("memoryTicketStore", () => {
       category: "refund",
     });
     assert.equal(created.category, null);
+  });
+
+  it("stores a demo (non-UUID) order unlinked, snapshot kept — the ticket still opens", async () => {
+    // Regression: Dan opened a ticket from demo-1001 and the page
+    // died — tickets.order_id is a UUID column, so the INSERT threw
+    // 22P02. A demo order id is stored as no link; the snapshot
+    // still carries the order facts.
+    const store = memoryTicketStore([ADMIN]);
+    const created = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "Order not received",
+      message: "It never arrived.",
+      orderId: "demo-1001",
+      source: "web",
+      category: "not_received",
+      orderSnapshot: {
+        orderId: "demo-1001",
+        cardName: "Charizard ex",
+        printLabel: null,
+        condition: "PSA 9",
+        priceCents: 120000,
+        orderDate: "2026-12-20",
+        status: "shipped",
+        buyerName: "Dan",
+        sellerName: "ash",
+        carrier: null,
+        trackingNumber: null,
+        trackingStatus: "unknown",
+        trackingStatusSource: "none",
+        estimatedDelivery: null,
+        trackingUrl: null,
+        deliveryStatus: "Shipped — not delivered yet",
+      },
+    });
+    assert.equal(created.orderId, null);
+    assert.equal(created.orderSnapshot?.orderId, "demo-1001");
+    assert.equal(created.orderSnapshot?.cardName, "Charizard ex");
+  });
+});
+
+describe("normalizeTicketOrderId", () => {
+  it("keeps UUID order ids, drops demo ids and anything else", () => {
+    assert.equal(normalizeTicketOrderId("00000000-0000-4000-8000-000000000001"), "00000000-0000-4000-8000-000000000001");
+    assert.equal(normalizeTicketOrderId("Demo-1001"), null);
+    assert.equal(normalizeTicketOrderId("demo-1001"), null);
+    assert.equal(normalizeTicketOrderId(""), null);
+    assert.equal(normalizeTicketOrderId(null), null);
+    assert.equal(normalizeTicketOrderId(undefined), null);
   });
 });

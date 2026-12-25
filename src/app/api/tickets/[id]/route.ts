@@ -60,12 +60,42 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
       const assigneeName = typeof input.assigneeName === "string" ? input.assigneeName : null;
       const updated = await defaultTicketStore.assign(id, assigneeId, assigneeName);
       if (!updated) return Response.json({ error: "That ticket is closed." }, { status: 409 });
+      // A status change is an update for the reporter, same as a
+      // reply — the bot DMs it with a link to the ticket.
+      if (checked.user.id !== updated.reporterId) {
+        await emitNotification(
+          {
+            userId: updated.reporterId,
+            type: "ticket_assigned",
+            title: `Update on your ticket: ${updated.subject}`,
+            body: assigneeId ? `${assigneeName ?? "Support"} is looking into it.` : "Your ticket is back in the open queue.",
+            link: `/support/tickets?id=${id}`,
+            refType: "ticket",
+            refId: `${id}::assigned::${updated.updatedAt}`,
+          },
+          appOrigin(request),
+        ).catch(() => undefined);
+      }
       return Response.json({ ticket: updated }, { headers: noStore });
     }
     if (action === "close") {
       if (!ticketCanClose(ticket, checked.user.id, admin)) return Response.json({ error: "Only a support admin closes tickets." }, { status: 403 });
       const updated = await defaultTicketStore.close(id);
       if (!updated) return Response.json({ error: "That ticket is already closed." }, { status: 409 });
+      if (checked.user.id !== updated.reporterId) {
+        await emitNotification(
+          {
+            userId: updated.reporterId,
+            type: "ticket_closed",
+            title: `Update on your ticket: ${updated.subject}`,
+            body: "Your ticket was closed.",
+            link: `/support/tickets?id=${id}`,
+            refType: "ticket",
+            refId: `${id}::closed::${updated.updatedAt}`,
+          },
+          appOrigin(request),
+        ).catch(() => undefined);
+      }
       return Response.json({ ticket: updated }, { headers: noStore });
     }
     if (!ticketCanReply(ticket, checked.user.id, admin)) {
@@ -77,6 +107,8 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     if (!reply) return Response.json({ error: "That ticket is closed." }, { status: 409 });
     // Slice 22: a reply from someone else pings the reporter — the
     // reporter replying to their own ticket notifies nobody. Best-effort.
+    // The dedup key is the reply, not the ticket — every reply is its
+    // own update and its own DM, not just the first one.
     if (checked.user.id !== ticket.reporterId) {
       await emitNotification(
         {
@@ -84,9 +116,9 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
           type: "ticket_reply",
           title: `Reply on your ticket: ${ticket.subject}`,
           body: `${checked.user.name} replied: “${message.slice(0, 200)}${message.length > 200 ? "…" : ""}”`,
-          link: `/support/tickets/${id}`,
+          link: `/support/tickets?id=${id}`,
           refType: "ticket",
-          refId: id,
+          refId: reply.id,
         },
         appOrigin(request),
       ).catch(() => undefined);
