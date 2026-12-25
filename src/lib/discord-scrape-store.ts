@@ -70,10 +70,16 @@ export async function listDiscordServers(): Promise<DiscordServer[]> {
   }
 }
 
-/** Message ids already pulled for one channel — the dedupe set for a run. */
+/** Message ids already pulled for one channel — the dedupe set for a run.
+ * 'failed' rows are NOT in the set: a failed import is retryable, so
+ * the next run (or a backfill) re-processes the message instead of
+ * treating it as handled. Only draft / published / skipped mark a
+ * message done. (Dec 25: failed candidates used to leave no row at
+ * all, so this exclusion had nothing to exclude — now that the runner
+ * records 'failed' rows, the exclusion is what keeps them retryable.) */
 export async function listImportedMessageIds(channelId: string): Promise<Set<string>> {
   try {
-    const rows = await dbQuery<{ message_id: string }>(`SELECT message_id FROM discord_imports WHERE channel_id = $1`, [channelId]);
+    const rows = await dbQuery<{ message_id: string }>(`SELECT message_id FROM discord_imports WHERE channel_id = $1 AND status <> 'failed'`, [channelId]);
     return new Set(rows.map((row) => row.message_id));
   } catch (error) {
     if (isDbNotSetupError(error)) return new Set();
@@ -85,11 +91,13 @@ export async function listImportedMessageIds(channelId: string): Promise<Set<str
  * One-message dedupe check for the gateway (Dec 24): the pull loads
  * the whole channel's seen set once per run, but a gateway event is
  * one message — a single-row lookup is cheaper and always fresh, so
- * a message the pull just drafted is never drafted twice.
+ * a message the pull just drafted is never drafted twice. A 'failed'
+ * row does NOT count as imported: the message stays retryable, like
+ * listImportedMessageIds above.
  */
 export async function isMessageImported(messageId: string): Promise<boolean> {
   try {
-    const row = await dbOne<{ one: number }>(`SELECT 1 AS one FROM discord_imports WHERE message_id = $1 LIMIT 1`, [messageId]);
+    const row = await dbOne<{ one: number }>(`SELECT 1 AS one FROM discord_imports WHERE message_id = $1 AND status <> 'failed' LIMIT 1`, [messageId]);
     return row !== null;
   } catch (error) {
     if (isDbNotSetupError(error)) return false;
@@ -244,6 +252,14 @@ export type PullRunChannel = {
   /** Set when the channel fetch failed; `timeout` says it was a timeout rather than a Discord error reply. */
   error?: string;
   timeout?: boolean;
+  /**
+   * First per-message draft failure in this channel (the runner's
+   * error string). Recorded as an `errors` entry by buildPullRunStats
+   * so the run row itself says WHY messages failed — before Dec 25
+   * the errors array only ever held channel-fetch failures, which is
+   * how a run could show failed=29 with errors=[].
+   */
+  failedError?: string;
 };
 
 /** One problem channel, as stored in the `errors` JSONB column. */
@@ -267,8 +283,11 @@ export type PullRunStats = {
   errors: PullRunError[];
 };
 
-/** Fold per-channel summaries into one run's stats. Pure — no DB, no Discord. */
-export function buildPullRunStats(channels: PullRunChannel[], durationMs: number): PullRunStats {
+/** Fold per-channel summaries into one run's stats. Pure — no DB, no Discord.
+ * `runNote` is a run-level problem (e.g. the time budget stopped the
+ * run early); it lands as a channel-less errors entry so the row says
+ * the run was partial instead of looking complete. */
+export function buildPullRunStats(channels: PullRunChannel[], durationMs: number, runNote?: string): PullRunStats {
   const guilds = new Set<string>();
   const errors: PullRunError[] = [];
   let messagesFetched = 0;
@@ -284,6 +303,16 @@ export function buildPullRunStats(channels: PullRunChannel[], durationMs: number
     if (channel.error) {
       errors.push({ guild_id: channel.guildId, channel_id: channel.channelId, error: channel.error, timeout: channel.timeout ?? false });
     }
+    // A channel whose messages failed to draft records its first
+    // failure reason here — the run row is the queryable trail, and
+    // a failed count with no reason is what hid the Dec 25 outage.
+    // (No entry when nothing failed: a clean channel stays silent.)
+    if (channel.failedError) {
+      errors.push({ guild_id: channel.guildId, channel_id: channel.channelId, error: channel.failedError, timeout: false });
+    }
+  }
+  if (runNote) {
+    errors.push({ guild_id: "", channel_id: "", error: runNote, timeout: false });
   }
   return {
     serversPulled: guilds.size,

@@ -207,4 +207,38 @@ describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", 
     assert.equal(result.drafted, 1);
     assert.equal(created[0]?.cardId, "pop5-16");
   });
+
+  test("a failed candidate leaves a failed import row and surfaces its error (Dec 25: silent failures)", async () => {
+    const { deps, created, recorded } = harness({
+      createListingFn: async () => {
+        throw new Error('null value in column "price_cents" of relation "listings" violates not-null constraint');
+      },
+    });
+    const result = await importDiscordPost({ catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" }, deps);
+    assert.equal(result.outcome, "failed");
+    assert.equal(result.drafted, 0);
+    assert.equal(result.failed, 1);
+    assert.equal(created.length, 0);
+    // The failure is visible: a 'failed' row (no listing) and the
+    // real error on the result — the pull's run row carries it.
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0]?.status, "failed");
+    assert.equal(recorded[0]?.listingId, null);
+    assert.match(result.error ?? "", /price_cents/);
+  });
+
+  test("a draft whose import row fails to record still counts as drafted, not failed", async () => {
+    const { deps, created, recorded } = harness({
+      recordImportFn: async (input) => {
+        if (input.status === "draft") throw new Error("db down");
+        recorded.push(input);
+        return true;
+      },
+    });
+    const result = await importDiscordPost({ catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" }, deps);
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(created.length, 1);
+  });
 });

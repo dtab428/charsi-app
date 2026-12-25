@@ -32,12 +32,18 @@ import type { ImportMatch } from "./reddit-import";
  * never auto-publish.
  *
  * Dedupe: a message is imported once (discord_imports). A failed
- * candidate leaves NO import row for itself, but its landed siblings
- * do — so a later run sees the message as imported and the failed
- * candidate is lost, not retried. That is deliberate: retrying the
- * whole message would re-draft the landed candidates. A failed
- * candidate is counted in `failed` and the seller can still list the
- * card from the site.
+ * candidate leaves a 'failed' import row for itself (Dec 25: before
+ * this, a failed candidate left NO row at all — no trace in Neon, no
+ * log, just a `failed` count — so a whole pull could fail every
+ * candidate and look like nothing happened). The 'failed' row is
+ * visible in Neon and is NOT part of the seen set, so the next run
+ * (or a backfill) retries the message instead of losing it. A failed
+ * candidate's landed siblings still mark the message seen, so
+ * retrying the whole message would re-draft the landed candidates —
+ * that is why only the failed candidate, not the message, retries.
+ * A draft whose import row itself fails to record is still counted
+ * as drafted (the listing exists) and logged loudly — the next run
+ * may re-draft it until the row lands.
  */
 
 export type DiscordImportSource = "pull" | "gateway";
@@ -221,41 +227,91 @@ export async function importDiscordPost(
       if (collectionEntryId) noteParts.push("Matched to your collection — grade, cert, and slab photos came from your collection entry.");
       if (attributes?.shippingNotes) noteParts.push(`Shipping: ${attributes.shippingNotes}`);
       if (attributes?.openToOffers) noteParts.push("Open to offers.");
-      const listing = await deps.createListingFn({
-        sellerId: normalized.authorId,
-        sellerName: normalized.authorName,
-        sellerAvatar: normalized.authorAvatar,
-        cardId: candidate.cardId,
-        printSlug,
-        kind,
-        company,
-        grade,
-        wear,
-        quantity: candidate.quantity,
-        priceCents: candidate.priceCents,
-        notes: noteParts.join(" ").slice(0, 500),
-        photos,
-        certNumber,
-        status: "draft",
-        source: "discord",
-        originRef: normalized.messageUrl,
-        sourceGuildId: input.guildId,
-        sourceMessageId: input.message.id,
-        origin: "auto",
-        compsSnapshot,
-        lotItems: candidate.lotItems,
-      });
-      await deps.recordImportFn({
-        messageId: input.message.id,
-        guildId: input.guildId,
-        channelId: input.channelId,
-        authorId: normalized.authorId,
-        authorName: normalized.authorName,
-        listingId: listing.id,
-        status: "draft",
-        messageText: rawText,
-        collectionEntryId,
-      });
+      // The create is its own step: a throw here is the draft
+      // failing, and it must leave a trace — a 'failed' import row
+      // (retryable, never in the seen set), a log line with the real
+      // error, and the error on the result so the pull's run row can
+      // carry it. Before Dec 25 this catch was bare: the error
+      // vanished, the message left no row, and the pull reported
+      // failed=29 with errors=[] while drafting nothing.
+      let listing: Awaited<ReturnType<typeof createListing>>;
+      try {
+        listing = await deps.createListingFn({
+          sellerId: normalized.authorId,
+          sellerName: normalized.authorName,
+          sellerAvatar: normalized.authorAvatar,
+          cardId: candidate.cardId,
+          printSlug,
+          kind,
+          company,
+          grade,
+          wear,
+          quantity: candidate.quantity,
+          priceCents: candidate.priceCents,
+          notes: noteParts.join(" ").slice(0, 500),
+          photos,
+          certNumber,
+          status: "draft",
+          source: "discord",
+          originRef: normalized.messageUrl,
+          sourceGuildId: input.guildId,
+          sourceMessageId: input.message.id,
+          origin: "auto",
+          compsSnapshot,
+          lotItems: candidate.lotItems,
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        failures += 1;
+        result.failed += 1;
+        if (!result.error) result.error = detail;
+        console.error("[discord-import] draft failed", {
+          messageId: input.message.id,
+          guildId: input.guildId,
+          channelId: input.channelId,
+          cardId: candidate.cardId,
+          kind: candidate.kind,
+          error: detail,
+        });
+        await deps
+          .recordImportFn({
+            messageId: input.message.id,
+            guildId: input.guildId,
+            channelId: input.channelId,
+            authorId: normalized.authorId,
+            authorName: normalized.authorName,
+            listingId: null,
+            status: "failed",
+            messageText: rawText,
+          })
+          .catch(() => undefined);
+        continue;
+      }
+      try {
+        await deps.recordImportFn({
+          messageId: input.message.id,
+          guildId: input.guildId,
+          channelId: input.channelId,
+          authorId: normalized.authorId,
+          authorName: normalized.authorName,
+          listingId: listing.id,
+          status: "draft",
+          messageText: rawText,
+          collectionEntryId,
+        });
+      } catch (error) {
+        // The draft exists; only its dedupe row is missing. Count it
+        // as drafted (it is) and say so loudly — the next run may
+        // re-draft this message until the row lands.
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error("[discord-import] draft created but import row failed", {
+          messageId: input.message.id,
+          guildId: input.guildId,
+          channelId: input.channelId,
+          listingId: listing.id,
+          error: detail,
+        });
+      }
       if (input.seenIds) input.seenIds.add(input.message.id);
       result.drafted += 1;
       // Wishlist DMs need a card: unmatched drafts (no card yet) are
@@ -277,10 +333,33 @@ export async function importDiscordPost(
         });
       }
     } catch {
-      // No import row for this candidate (see the module note): its
-      // landed siblings still mark the message seen.
+      // Defensive: anything else that threw while building the
+      // candidate (the build steps are individually caught, so this
+      // should not happen). Count it and leave a failed row like a
+      // create failure, so the message stays visible and retryable
+      // instead of vanishing.
       failures += 1;
       result.failed += 1;
+      if (!result.error) result.error = "Draft failed while building the candidate.";
+      console.error("[discord-import] draft failed while building the candidate", {
+        messageId: input.message.id,
+        guildId: input.guildId,
+        channelId: input.channelId,
+        cardId: candidate.cardId,
+        kind: candidate.kind,
+      });
+      await deps
+        .recordImportFn({
+          messageId: input.message.id,
+          guildId: input.guildId,
+          channelId: input.channelId,
+          authorId: normalized.authorId,
+          authorName: normalized.authorName,
+          listingId: null,
+          status: "failed",
+          messageText: rawText,
+        })
+        .catch(() => undefined);
     }
   }
   if (result.drafted === 0 && failures > 0) result.outcome = "failed";

@@ -26,7 +26,7 @@ process.env.CRON_SECRET = "test-cron-secret";
 type FetchBehavior = "messages" | "throw" | "not-ok";
 let fetchBehavior: FetchBehavior = "messages";
 
-type ImportBehavior = "priced" | "no-price" | "no-match";
+type ImportBehavior = "priced" | "no-price" | "no-match" | "failed";
 let importBehavior: ImportBehavior = "priced";
 
 /** Stats objects the route handed to finishPullRun, in call order. */
@@ -91,6 +91,18 @@ before(async () => {
     importDiscordPost: async () => {
       if (importBehavior === "no-match") {
         return { outcome: "skipped", drafted: 0, skipped: 1, skippedNoPrice: 0, failed: 0, collectionMatched: 0, draftedListings: [] };
+      }
+      if (importBehavior === "failed") {
+        return {
+          outcome: "failed",
+          drafted: 0,
+          skipped: 0,
+          skippedNoPrice: 0,
+          failed: 1,
+          collectionMatched: 0,
+          draftedListings: [],
+          error: 'null value in column "price_cents" of relation "listings" violates not-null constraint',
+        };
       }
       const priced = importBehavior === "priced";
       return {
@@ -243,5 +255,67 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     const run = recordedRuns[0] as { skipped: number; draftsCreated: number };
     assert.equal(run.skipped, 1);
     assert.equal(run.draftsCreated, 0);
+  });
+
+  it("a failed draft carries its reason in the run row — never failed>0 with errors=[] (Dec 25)", async () => {
+    reset();
+    importBehavior = "failed";
+    const response = await GET(request());
+    const body = (await response.json()) as { ok: boolean; drafted: number; failed: number };
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.drafted, 0);
+    assert.equal(body.failed, 1);
+
+    assert.equal(recordedRuns.length, 1);
+    const run = recordedRuns[0] as { failed: number; errors: unknown[] };
+    assert.equal(run.failed, 1);
+    assert.deepEqual(run.errors, [
+      {
+        guild_id: GUILD,
+        channel_id: CHANNEL,
+        error: 'null value in column "price_cents" of relation "listings" violates not-null constraint',
+        timeout: false,
+      },
+    ]);
+  });
+
+  it("a budget-stopped run finishes its row as partial instead of vanishing (Dec 25 04:11 pull)", async () => {
+    reset();
+    // Date.now returns the base time for the route's startedAt, then
+    // jumps past the budget — the run must stop before the first
+    // message and still finish its row.
+    const realNow = Date.now;
+    const base = realNow();
+    let calls = 0;
+    Date.now = () => {
+      calls += 1;
+      return calls === 1 ? base : base + 241_000;
+    };
+    try {
+      const response = await GET(request());
+      const body = (await response.json()) as { ok: boolean; budgetHit: boolean; fetched: number };
+      assert.equal(response.status, 200);
+      assert.equal(body.ok, true);
+      assert.equal(body.budgetHit, true);
+      assert.equal(body.fetched, 0);
+
+      assert.equal(recordedRuns.length, 1);
+      const run = recordedRuns[0] as { errors: unknown[] };
+      assert.deepEqual(run.errors, [
+        { guild_id: "", channel_id: "", error: "Time budget reached — stopped early; unprocessed messages retry on the next run.", timeout: false },
+      ]);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});
+
+describe("pullBudgetExceeded", () => {
+  it("is false inside the budget and true past it", async () => {
+    const { pullBudgetExceeded } = await import("./route");
+    assert.equal(pullBudgetExceeded(1000, 1000), false);
+    assert.equal(pullBudgetExceeded(1000, 1000 + 239_999), false);
+    assert.equal(pullBudgetExceeded(1000, 1000 + 240_001), true);
   });
 });
