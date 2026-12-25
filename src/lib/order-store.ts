@@ -127,6 +127,58 @@ function toOrder(row: OrderDbRow, viewerId: string): Order {
   };
 }
 
+/**
+ * Sample (test) orders, flagged by migration 045 (`orders.is_sample`).
+ * Read best-effort, the way lot items and product info are: a pre-045
+ * database has no such column, and the read returns an empty set
+ * instead of failing the whole order list. The order-history page maps
+ * flagged rows to isDemo, so they render with a SAMPLE badge.
+ */
+export async function getSampleOrderIds(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  try {
+    const rows = await dbQuery<{ id: string }>(`SELECT id FROM orders WHERE id = ANY($1) AND is_sample`, [ids]);
+    return new Set(rows.map((row) => row.id));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Pure: mark the orders whose ids are flagged sample. Tested in order-store.test.ts. */
+export function markSampleOrders(orders: Order[], sampleIds: Set<string>): Order[] {
+  if (sampleIds.size === 0) return orders;
+  return orders.map((order) => (sampleIds.has(order.id) ? { ...order, isDemo: true } : order));
+}
+
+/**
+ * Delete the user's sample (test) orders — the rows migration 045 flags
+ * is_sample — plus the sample listings behind them, so clearing sample
+ * data leaves nothing behind. Returns how many orders were removed.
+ * Best-effort: a pre-045 database has no flag and nothing is deleted.
+ * The listings delete only touches rows flagged is_sample, never a real
+ * listing a sample order happened to reference (orders are deleted
+ * first — the listing FK has no cascade).
+ */
+export async function deleteSampleOrdersForUser(userId: string): Promise<number> {
+  try {
+    const listingRows = await dbQuery<{ listing_id: string }>(
+      `SELECT listing_id FROM orders WHERE is_sample AND (buyer_id = $1 OR seller_id = $1)`,
+      [userId],
+    );
+    if (listingRows.length === 0) return 0;
+    const deleted = await dbQuery<{ id: string }>(
+      `DELETE FROM orders WHERE is_sample AND (buyer_id = $1 OR seller_id = $1) RETURNING id`,
+      [userId],
+    );
+    const listingIds = [...new Set(listingRows.map((row) => row.listing_id))];
+    await dbQuery(`DELETE FROM listings WHERE id = ANY($1) AND is_sample`, [listingIds]);
+    return deleted.length;
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return 0;
+    throw error;
+  }
+}
+
 /** Create an order. Idempotent on the Checkout Session id: a retry returns the existing row's id. */
 export async function createOrder(input: {
   listingId: string;
@@ -235,6 +287,7 @@ export async function getDbOrder(id: string, viewerId: string): Promise<Order | 
     const row = await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.id = $1 AND (o.buyer_id = $2 OR o.seller_id = $2)`, [id, viewerId]);
     if (!row) return null;
     const order = toOrder(row, viewerId);
+    if ((await getSampleOrderIds([order.id])).has(order.id)) order.isDemo = true;
     // Slice 14 (§16.3): product type + title + delivery, best-effort —
     // a pre-022 database answers null and the order renders as a card.
     // A non-card order is named by its title, and a paid download/key
@@ -269,14 +322,15 @@ export async function getOrderForListing(listingId: string): Promise<OrderDbRow 
   }
 }
 
-/** The user's real orders (bought and sold), newest first. Empty when 009 is not applied. */
+/** The user's real orders (bought and sold), newest first. Empty when 009 is not applied. Sample rows (migration 045) are flagged isDemo. */
 export async function listOrdersForUser(userId: string): Promise<Order[]> {
   try {
     const rows = await dbQuery<OrderDbRow>(
       `SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.buyer_id = $1 OR o.seller_id = $1 ORDER BY o.created_at DESC LIMIT 50`,
       [userId],
     );
-    return rows.map((row) => toOrder(row, userId));
+    const orders = rows.map((row) => toOrder(row, userId));
+    return markSampleOrders(orders, await getSampleOrderIds(rows.map((row) => row.id)));
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return [];
     throw error;

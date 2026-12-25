@@ -36,14 +36,14 @@ function PriceRow({ label, cents, strong }: { label: string; cents: number | nul
 export function OrderDetails({ order }: { order: Order }) {
   const timeline = orderTimeline(order);
   const demo = order.isDemo;
-  const notRecorded = demo ? "Not recorded — demo order." : "Not recorded.";
+  const notRecorded = demo ? "Not recorded — sample order." : "Not recorded.";
   const isNonCard = order.productType !== undefined && order.productType !== "card";
   const isPaid = order.status === "paid" || order.status === "shipped" || order.status === "delivered";
   return (
     <div className="flex flex-col gap-6">
       {demo ? (
         <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#ecd0ab]">
-          Demo order — placeholder values, not a real purchase.
+          Sample order — test data, not a real purchase.
         </p>
       ) : null}
 
@@ -99,7 +99,7 @@ export function OrderDetails({ order }: { order: Order }) {
         <PriceRow label="Fees" cents={order.breakdown.feesCents} />
         <PriceRow label="Tax" cents={order.breakdown.taxCents} />
         <PriceRow label="Total" cents={order.breakdown.totalCents} strong />
-        {demo ? <p className="mt-2 text-xs text-[#b3a694]">“—” means not recorded. Demo orders have no shipping, fee, tax or payment data.</p> : null}
+        {demo ? <p className="mt-2 text-xs text-[#b3a694]">“—” means not recorded. Sample orders have no shipping, fee, tax or payment data.</p> : null}
       </section>
 
       <section className={SECTION}>
