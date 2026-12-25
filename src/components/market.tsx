@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ExternalLink, Pin as PinIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GradeWheel, GraderLogo } from "@/components/grade-picker";
 import { EmberIcon } from "@/components/charsi-icons";
@@ -468,7 +468,8 @@ function PinEditor({ pin, onPin }: { pin: Pin; onPin: (pin: Pin) => void }) {
   const [open, setOpen] = useState(false);
   if (!open) {
     return (
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)}>
+      <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen(true)}>
+        <PinIcon className="size-4 shrink-0" aria-hidden />
         {pin.price.trim() ? "Edit your pin" : "Pin a price you saw"}
       </Button>
     );
@@ -488,7 +489,8 @@ function PinEditor({ pin, onPin }: { pin: Pin; onPin: (pin: Pin) => void }) {
       </div>
       <div className="mt-2 flex items-center justify-between gap-2">
         <p className="text-[11px] text-[#b3a694]">Typed by hand and cleared on reload. Public trade posts are on the Trades page.</p>
-        <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(false)}>
+        <Button type="button" size="sm" variant="secondary" className="gap-1.5" onClick={() => setOpen(false)}>
+          <Check className="size-4 shrink-0" aria-hidden />
           Done
         </Button>
       </div>
@@ -655,7 +657,8 @@ export function CardMarket({
       {feed.empty ? <p className="rounded-xl bg-white/[0.06] px-3 py-3 text-sm text-[#b3a694]">{feed.empty}</p> : null}
       {feed.more.length > 0 ? (
         <div>
-          <Button type="button" size="sm" variant="ghost" aria-expanded={showMore} onClick={() => setShowMore((value) => !value)}>
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" aria-expanded={showMore} onClick={() => setShowMore((value) => !value)}>
+            {showMore ? <ChevronUp className="size-4 shrink-0" aria-hidden /> : <ChevronDown className="size-4 shrink-0" aria-hidden />}
             {showMore ? "Hide extra detail" : `Extra detail (${feed.more.length})`}
           </Button>
           {showMore ? (

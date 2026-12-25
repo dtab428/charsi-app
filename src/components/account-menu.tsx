@@ -7,6 +7,7 @@ import { CurrencySelect } from "@/components/currency";
 import { MessagesNav } from "@/components/messages-nav";
 import { NotificationBell } from "@/components/notification-bell";
 import { Button } from "@/components/ui/button";
+import { LogOut } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
@@ -134,7 +135,8 @@ export function AccountMenu() {
             ) : null}
             <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
           </Link>
-          <Button type="button" size="sm" variant="ghost" onClick={signOut}>
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={signOut}>
+            <LogOut className="size-4 shrink-0" aria-hidden />
             Sign out
           </Button>
         </div>

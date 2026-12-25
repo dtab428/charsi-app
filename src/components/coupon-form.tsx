@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Tag } from "lucide-react";
 
 /**
  * Create a coupon (slice 15). Percent takes a whole percent; fixed
@@ -114,7 +115,8 @@ export function CouponForm() {
       </div>
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div>
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" className="gap-1.5" disabled={busy}>
+          <Tag className="size-4 shrink-0" aria-hidden />
           {busy ? "Creating…" : "Create coupon"}
         </Button>
       </div>

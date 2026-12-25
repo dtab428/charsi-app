@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowRight, Plus } from "lucide-react";
 import { SiteHeader } from "@/components/account-menu";
 import { PaymentMethodPicker } from "@/components/payment-method-picker";
 import { BillingModeBadge } from "@/components/billing-mode-badge";
@@ -292,7 +293,8 @@ export default async function JoinServerPage({
                   placeholder="e.g. 1169678288780804176"
                   className={FIELD}
                 />
-                <button type="submit" className="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                <button type="submit" className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                  <ArrowRight className="size-4 shrink-0" aria-hidden />
                   Continue
                 </button>
               </div>
@@ -391,7 +393,8 @@ export default async function JoinServerPage({
                   </label>
                 </div>
               </fieldset>
-              <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+              <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                <Plus className="size-4 shrink-0" aria-hidden />
                 Enlist my server — start the free 30-day pilot
               </button>
             </form>

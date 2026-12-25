@@ -4,6 +4,7 @@ import { Tooltip } from "@/components/tooltip";
 import { CardPicture } from "@/components/card-picture";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
+import { Check, Copy, Save, Trash2, X } from "lucide-react";
 import { AddToCollection } from "@/components/add-to-collection";
 import { HoldingToggles } from "@/components/holding-toggles";
 import { CardMarket, ConditionControls } from "@/components/market";
@@ -112,22 +113,26 @@ function Actions({
   return (
     <div className="mt-4 flex flex-wrap gap-2">
       {item.card ? (
-        <Button type="button" size="sm" variant={item.included ? "default" : "outline"} onClick={() => onInclude(item.key, !item.included)}>
+        <Button type="button" size="sm" variant={item.included ? "default" : "outline"} className="gap-1.5" onClick={() => onInclude(item.key, !item.included)}>
+          {item.included ? <Check className="size-4 shrink-0" aria-hidden /> : <X className="size-4 shrink-0" aria-hidden />}
           {item.included ? "On the sheet" : "Off the sheet"}
         </Button>
       ) : null}
       {item.card ? (
-        <Button type="button" size="sm" variant="secondary" onClick={() => item.card && onCopy(item.card)}>
+        <Button type="button" size="sm" variant="secondary" className="gap-1.5" onClick={() => item.card && onCopy(item.card)}>
+          <Copy className="size-4 shrink-0" aria-hidden />
           Copy
         </Button>
       ) : null}
       {item.card ? (
-        <Button type="button" size="sm" variant="secondary" onClick={() => item.card && onSave(item.card)}>
+        <Button type="button" size="sm" variant="secondary" className="gap-1.5" onClick={() => item.card && onSave(item.card)}>
+          <Save className="size-4 shrink-0" aria-hidden />
           Save
         </Button>
       ) : null}
       {item.card ? <AddToCollection key={`${filters.condition}-${filters.grade}-${filters.wear}-${printing ?? ""}`} card={item.card} printing={printing} initialCondition={filters.condition} initialGrade={filters.grade} initialWear={filters.wear} /> : null}
-      <Button type="button" size="sm" variant="ghost" onClick={() => onRemove(item.key)}>
+      <Button type="button" size="sm" variant="destructive" className="gap-1.5" onClick={() => onRemove(item.key)}>
+        <Trash2 className="size-4 shrink-0" aria-hidden />
         Remove
       </Button>
     </div>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Check, Truck, Undo2, X } from "lucide-react";
 import type { Order } from "@/lib/orders";
 
 /**
@@ -84,7 +85,8 @@ export function OrderActions({ order }: { order: Order }) {
                 className="h-10 w-64 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
               />
             </label>
-            <Button type="submit" size="sm" disabled={busy}>
+            <Button type="submit" size="sm" className="gap-1.5" disabled={busy}>
+              <Truck className="size-4 shrink-0" aria-hidden />
               {busy ? "Saving…" : "Mark shipped"}
             </Button>
           </form>
@@ -107,7 +109,8 @@ export function OrderActions({ order }: { order: Order }) {
                 className="h-10 w-64 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
               />
             </label>
-            <Button type="submit" size="sm" variant="outline" disabled={busy}>
+            <Button type="submit" size="sm" variant="outline" className="gap-1.5" disabled={busy}>
+              <Undo2 className="size-4 shrink-0" aria-hidden />
               {busy ? "Sending…" : "Request a refund"}
             </Button>
           </form>
@@ -117,10 +120,12 @@ export function OrderActions({ order }: { order: Order }) {
             <p className="text-sm text-[#f3ecdf]">A refund was requested for this order.</p>
             {isSeller ? (
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" disabled={busy} onClick={() => void act("approve-refund")}>
+                <Button type="button" size="sm" className="gap-1.5" disabled={busy} onClick={() => void act("approve-refund")}>
+                  <Check className="size-4 shrink-0" aria-hidden />
                   {busy ? "Refunding…" : "Approve refund"}
                 </Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void act("decline-refund")}>
+                <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void act("decline-refund")}>
+                  <X className="size-4 shrink-0" aria-hidden />
                   Decline
                 </Button>
               </div>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Trash2 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
@@ -137,7 +138,8 @@ async function OrderHistoryBody({ userId, samplesParam }: { userId: string; samp
             Clearing removes the sample orders and the sample listings behind them. Your real orders are never touched.
           </p>
           <form action={clearSampleOrders} className="mt-3">
-            <button type="submit" className="rounded-full border border-white/15 px-4 py-2 text-sm text-[#f3ecdf] hover:bg-white/5">
+            <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-sm text-[#f3ecdf] hover:bg-white/5">
+              <Trash2 className="size-4 shrink-0" aria-hidden />
               Clear sample orders
             </button>
           </form>

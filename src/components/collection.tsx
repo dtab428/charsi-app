@@ -7,6 +7,7 @@ import { CardPicture } from "@/components/card-picture";
 import { PokeballIcon, SwordIcon } from "@/components/charsi-icons";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
+import { Trash2 } from "lucide-react";
 import { Pressable } from "@/components/ui/ripple";
 import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
@@ -332,7 +333,8 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
               <SwordIcon className="size-4 shrink-0" /> List this copy
             </Pressable>
           ) : null}
-          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onRemove(entry)}>
+          <Button type="button" size="sm" variant="destructive" className="gap-1.5 shrink-0" onClick={() => onRemove(entry)}>
+            <Trash2 className="size-4 shrink-0" aria-hidden />
             Remove
           </Button>
         </div>

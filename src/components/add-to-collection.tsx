@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Copy, Heart, Plus } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { COMPANIES, GRADES, type Company } from "@/lib/feed";
 import { GradeWheel, GraderLogo } from "@/components/grade-picker";
@@ -136,6 +137,7 @@ export function AddToCollection({
   return (
     <>
       <Button type="button" size={size} variant={variant} onClick={() => setOpen(true)}>
+        <Copy className="size-4 shrink-0" aria-hidden />
         Save a copy
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -240,9 +242,11 @@ export function AddToCollection({
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button type="button" className="flex-1" onClick={() => void save("collection")} disabled={saving != null}>
+                <Plus className="size-4 shrink-0" aria-hidden />
                 {saving === "collection" ? "Adding…" : kind === "graded" ? `Collection · ${company} ${grade}` : `Collection · ${WEAR_LABEL[wear]}`}
               </Button>
               <Button type="button" variant="secondary" className="flex-1" onClick={() => void save("wishlist")} disabled={saving != null}>
+                <Heart className="size-4 shrink-0" aria-hidden />
                 {saving === "wishlist" ? "Adding…" : kind === "graded" ? `Wishlist · ${company} ${grade}` : `Wishlist · ${WEAR_LABEL[wear]}`}
               </Button>
             </div>

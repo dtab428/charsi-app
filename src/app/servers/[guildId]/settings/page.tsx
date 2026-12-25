@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Check, Download, Plus, Save, Trash2, X } from "lucide-react";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { PaymentMethodPicker } from "@/components/payment-method-picker";
@@ -138,11 +139,13 @@ export default async function StorefrontSettingsPage({
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <form method="post" action={`/api/servers/${config.guildId}/subscription/cancel`}>
-                        <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                        <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                          <X className="size-4 shrink-0" aria-hidden />
                           Yes, cancel my plan
                         </button>
                       </form>
-                      <Link href={`/servers/${config.guildId}/settings`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#f3ecdf] hover:underline">
+                      <Link href={`/servers/${config.guildId}/settings`} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-sm text-[#f3ecdf] hover:underline">
+                        <Check className="size-4 shrink-0" aria-hidden />
                         Keep my plan
                       </Link>
                     </div>
@@ -229,7 +232,8 @@ export default async function StorefrontSettingsPage({
                 </select>
               </div>
               <p className="text-xs text-[#b3a694]">Leave a field blank to clear it. Only https image URLs and #rrggbb colors are kept.</p>
-              <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+              <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                <Save className="size-4 shrink-0" aria-hidden />
                 Save branding
               </button>
             </form>
@@ -250,7 +254,8 @@ export default async function StorefrontSettingsPage({
                         <span className="text-[#b3a694]">{channel.kind}</span>
                         <form method="post" action={`/api/servers/${config.guildId}/settings`}>
                           <input type="hidden" name="removeChannels" value={channel.channelId} />
-                          <button type="submit" className="rounded-lg border border-white/15 px-2 py-1 text-xs hover:underline">
+                          <button type="submit" className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-xs hover:underline">
+                            <Trash2 className="size-3.5 shrink-0" aria-hidden />
                             Remove
                           </button>
                         </form>
@@ -260,7 +265,8 @@ export default async function StorefrontSettingsPage({
               )}
               <form method="post" action={`/api/servers/${config.guildId}/settings`} className="flex gap-2">
                 <input name="addChannel" inputMode="numeric" pattern="[0-9]{17,20}" required placeholder="Channel id to add" aria-label="Channel id to add" className={FIELD} />
-                <button type="submit" className="shrink-0 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                <button type="submit" className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                  <Plus className="size-4 shrink-0" aria-hidden />
                   Add channel
                 </button>
               </form>
@@ -303,7 +309,8 @@ export default async function StorefrontSettingsPage({
                       </label>
                     </div>
                   </fieldset>
-                  <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                  <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                    <Download className="size-4 shrink-0" aria-hidden />
                     Import past posts
                   </button>
                 </form>

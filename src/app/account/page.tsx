@@ -7,6 +7,7 @@ import { CurrencySelect } from "@/components/currency";
 import { PayoutsSection } from "@/components/payouts-section";
 import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
+import { BadgeCheck, LogOut, Plus, Save, Trash2, Unlink } from "lucide-react";
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, resolveStorefrontIconUrl, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getBankLast4, getConnectAccount, refreshConnectAccount } from "@/lib/connect";
@@ -502,7 +503,8 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                     <div className="mt-2">
                       <form action={removeServer}>
                         <input type="hidden" name="guild_id" value={server.guildId} />
-                        <Button type="submit" size="sm" variant="ghost">
+                        <Button type="submit" size="sm" variant="destructive" className="gap-1.5">
+                          <Trash2 className="size-4 shrink-0" aria-hidden />
                           Remove server
                         </Button>
                       </form>
@@ -514,7 +516,8 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                   ) : (
                     <form action={leaveServer} className="mt-2">
                       <input type="hidden" name="guild_id" value={server.guildId} />
-                      <Button type="submit" size="sm" variant="ghost">
+                      <Button type="submit" size="sm" variant="destructive" className="gap-1.5">
+                        <LogOut className="size-4 shrink-0" aria-hidden />
                         Leave this server on Charsi
                       </Button>
                     </form>
@@ -553,7 +556,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
             <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
               <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
             </label>
-            <Button type="submit">Verify me as a seller</Button>
+            <Button type="submit"><BadgeCheck className="size-4 shrink-0" aria-hidden />Verify me as a seller</Button>
           </form>
         )}
       </section>
@@ -584,12 +587,12 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                       <form action={verifySocialAccount}>
                         <input type="hidden" name="provider" value={account.provider} />
                         <input type="hidden" name="handle" value={account.handle} />
-                        <Button type="submit">Verify</Button>
+                        <Button type="submit"><BadgeCheck className="size-4 shrink-0" aria-hidden />Verify</Button>
                       </form>
                       <form action={unlinkSocialAccount}>
                         <input type="hidden" name="provider" value={account.provider} />
                         <input type="hidden" name="handle" value={account.handle} />
-                        <Button type="submit" variant="secondary">Unlink</Button>
+                        <Button type="submit" variant="secondary"><Unlink className="size-4 shrink-0" aria-hidden />Unlink</Button>
                       </form>
                     </div>
                   </>
@@ -597,7 +600,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                   <form action={unlinkSocialAccount}>
                     <input type="hidden" name="provider" value={account.provider} />
                     <input type="hidden" name="handle" value={account.handle} />
-                    <Button type="submit" variant="secondary">Unlink</Button>
+                    <Button type="submit" variant="secondary"><Unlink className="size-4 shrink-0" aria-hidden />Unlink</Button>
                   </form>
                 )}
               </li>
@@ -629,7 +632,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
               />
             </label>
           </div>
-          <Button type="submit">Connect account</Button>
+          <Button type="submit"><Plus className="size-4 shrink-0" aria-hidden />Connect account</Button>
           <p className="text-xs text-[#b3a694]">No passwords, no OAuth tokens — Charsi never asks for your login. Verification is a code you post publicly on that account.</p>
         </form>
       </section>
@@ -675,7 +678,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
               Send me alerts about new listings
             </label>
             {alertsNotice ? <p className="text-sm text-[#ecd0ab]">{alertsNotice}</p> : null}
-            <Button type="submit">Save alerts</Button>
+            <Button type="submit"><Save className="size-4 shrink-0" aria-hidden />Save alerts</Button>
           </form>
         )}
       </section>
@@ -751,7 +754,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
               </span>
             </fieldset>
             {notificationsNotice ? <p className="text-sm text-[#ecd0ab]">{notificationsNotice}</p> : null}
-            <Button type="submit">Save notifications</Button>
+            <Button type="submit"><Save className="size-4 shrink-0" aria-hidden />Save notifications</Button>
           </form>
         )}
       </section>

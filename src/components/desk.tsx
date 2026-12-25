@@ -8,6 +8,7 @@ import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, lineTextClass, 
 import { HoldingsProvider } from "@/components/holding-toggles";
 import { SearchSuggest, caretLineTopPx, dropdownAboveTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
+import { Copy, Download, ImagePlus } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DeskRowSkeleton } from "@/components/skeletons";
@@ -884,9 +885,11 @@ export function Desk() {
               onClick={() => void pull()}
               className="h-10 rounded-full bg-[#241c14] px-5 text-[#efe6d4] hover:bg-[#241c14]/90"
             >
+              <Download className="size-4 shrink-0" aria-hidden />
               {pulling ? "Pulling…" : "Pull the cards"}
             </Button>
             <Button type="button" variant="outline" disabled={reading > 0} onClick={() => photosRef.current?.click()}>
+              <ImagePlus className="size-4 shrink-0" aria-hidden />
               {reading > 0 ? `Reading ${reading}…` : "Add photos"}
             </Button>
             <VoiceButton
@@ -950,10 +953,12 @@ export function Desk() {
                   aria-label="Sheet title"
                   className="h-8 w-40"
                 />
-                <Button type="button" size="sm" variant="secondary" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(false)}>
+                <Button type="button" size="sm" variant="secondary" className="gap-1.5" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(false)}>
+                  <Download className="size-4 shrink-0" aria-hidden />
                   {sheeting ? "Drawing…" : `Download sheet (${onSheet})`}
                 </Button>
-                <Button type="button" size="sm" variant="outline" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(true)}>
+                <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(true)}>
+                  <Copy className="size-4 shrink-0" aria-hidden />
                   Copy sheet
                 </Button>
               </div>

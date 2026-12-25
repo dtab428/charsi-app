@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { Send } from "lucide-react";
 import { BugReportForm } from "@/components/bug-report-form";
 import { TicketOrderForm } from "@/components/ticket-order-form";
 import { TicketPhotoForm } from "@/components/ticket-photo-form";
@@ -685,7 +686,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
               Reply
               <textarea name="message" maxLength={1000} required rows={3} className="rounded-xl border border-white/15 bg-[#14110e] px-3 py-2 text-sm text-[#f3ecdf]" />
             </label>
-            <Button type="submit">Send reply</Button>
+            <Button type="submit"><Send className="size-4 shrink-0" aria-hidden />Send reply</Button>
           </form>
         ) : null}
       </section>

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ImagePlus, ScanText, Tag } from "lucide-react";
 import { CardPicture } from "@/components/card-picture";
 import { finishOf, releaseYear } from "@/lib/format";
 import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions";
@@ -254,6 +255,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
             onChange={(event) => void addPhotos(event.target.files)}
           />
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={photoCount >= MAX_LISTING_PHOTOS}>
+            <ImagePlus className="size-4 shrink-0" aria-hidden />
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
           <p className="mt-1.5 text-xs text-[#b3a694]">
@@ -280,7 +282,8 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
               className="h-10 w-48 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
             />
             {files.length > 0 && cert.trim() === "" ? (
-              <Button type="button" size="sm" variant="outline" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(files[0] as File)}>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(files[0] as File)}>
+                <ScanText className="size-4 shrink-0" aria-hidden />
                 {ocrState === "reading" ? "Reading…" : "Read cert from photo"}
               </Button>
             ) : null}
@@ -378,6 +381,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div>
         <Button type="submit" disabled={busy}>
+          <Tag className="size-4 shrink-0" aria-hidden />
           {busy ? "Listing…" : listingType === "auction" ? "Start auction" : "List this copy"}
         </Button>
       </div>

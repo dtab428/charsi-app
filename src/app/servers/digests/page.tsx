@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowRight, Store } from "lucide-react";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { ServerIcon } from "@/components/server-icon";
@@ -92,12 +93,20 @@ export default async function ServerDigestsPage() {
                     </p>
                   )}
                   <p className="mt-2 text-sm">
-                    <Link href={`/servers/digests/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
-                      {digest ? "Read the digest →" : "See this server’s digest page →"}
+                    <Link
+                      href={`/servers/digests/${server.guildId}`}
+                      className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                    >
+                      {digest ? "Read the digest" : "See this server’s digest page"}
+                      <ArrowRight className="size-4 shrink-0" aria-hidden />
                     </Link>{" "}
                     <span className="text-[#b3a694]">·</span>{" "}
-                    <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
-                      See this server’s listings →
+                    <Link
+                      href={`/servers/${server.guildId}`}
+                      className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                    >
+                      <Store className="size-4 shrink-0" aria-hidden />
+                      See this server’s listings
                     </Link>
                   </p>
                 </li>

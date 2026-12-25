@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { X } from "lucide-react";
 
 export function CancelListingButton({ listingId }: { listingId: string }) {
   const [busy, setBusy] = useState(false);
@@ -22,7 +23,8 @@ export function CancelListingButton({ listingId }: { listingId: string }) {
   }
 
   return (
-    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={cancel}>
+    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={busy} onClick={cancel}>
+      <X className="size-4 shrink-0" aria-hidden />
       Cancel
     </Button>
   );
