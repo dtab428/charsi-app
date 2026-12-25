@@ -62,6 +62,20 @@ import { appOrigin } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Vercel kills the function at 300s; a run that dies mid-flight
+ * leaves its row on "run started" with no completion (Dec 25, the
+ * 04:11:55 pull). Stop starting new work at 240s so the run always
+ * finishes its row: unprocessed messages retry on the next run, and
+ * the row says the run was partial instead of vanishing.
+ */
+export const PULL_TIME_BUDGET_MS = 240_000;
+
+/** Pure: has this run spent its time budget? The route checks it between messages, channels, and backfills. */
+export function pullBudgetExceeded(startedAt: number, now: number, budgetMs: number = PULL_TIME_BUDGET_MS): boolean {
+  return now - startedAt > budgetMs;
+}
+
 type ChannelSummary = {
   channelId: string;
   guildId: string;
@@ -74,6 +88,8 @@ type ChannelSummary = {
   error?: string;
   /** The channel fetch threw (Discord did not answer in time) rather than replying with an error. */
   timeout?: boolean;
+  /** First per-message draft failure in this channel (the runner's error string) — carried into the run row's errors. */
+  failedError?: string;
 };
 
 export async function GET(request: Request) {
@@ -92,6 +108,10 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   const summary: ChannelSummary[] = [];
   const runId = await startPullRun();
+  // Set when the time budget stops the run early: remaining channels
+  // and backfills wait for the next run, and the row records the
+  // partial run instead of looking complete.
+  let budgetHit = false;
   try {
     const catalog = getCatalog();
     const origin = appOrigin(request);
@@ -110,6 +130,12 @@ export async function GET(request: Request) {
         collectionMatched: 0,
       };
       summary.push(channelSummary);
+      // Time budget: don't start a channel we can't finish — its
+      // messages wait for the next run, and its mark stays put.
+      if (pullBudgetExceeded(startedAt, Date.now())) {
+        budgetHit = true;
+        continue;
+      }
       let fetched;
       try {
         fetched = await fetchChannelMessages(channel.channelId, { after: channel.lastMessageId ?? undefined });
@@ -130,7 +156,16 @@ export async function GET(request: Request) {
       // land in post order.
       const ordered = [...fetched.messages].reverse();
       let failures = 0;
+      let channelComplete = true;
       for (const message of ordered) {
+        // Time budget, per message: enrichment (vision) can take
+        // tens of seconds a post, so check between messages — never
+        // start one we can't finish inside the budget.
+        if (pullBudgetExceeded(startedAt, Date.now())) {
+          budgetHit = true;
+          channelComplete = false;
+          break;
+        }
         const result = await importDiscordPost(
           {
             catalog,
@@ -147,13 +182,16 @@ export async function GET(request: Request) {
         channelSummary.skippedNoPrice += result.skippedNoPrice;
         channelSummary.failed += result.failed;
         channelSummary.collectionMatched += result.collectionMatched;
+        if (result.error && !channelSummary.failedError) channelSummary.failedError = result.error;
         failures += result.failed;
         draftedListings.push(...result.draftedListings);
       }
-      // Advance the high-water mark only when nothing failed: a failed
-      // message is retried on the next run instead of being skipped
-      // forever behind the mark.
-      if (failures === 0) {
+      // Advance the high-water mark only when nothing failed AND the
+      // whole channel was processed: a failed message is retried on
+      // the next run instead of being skipped forever behind the
+      // mark, and a budget-stopped channel must not advance past the
+      // messages it never looked at.
+      if (failures === 0 && channelComplete) {
         const newest = newestMessageId(fetched.messages.map((message) => message.id));
         if (newest) await markChannelSeen(channel.channelId, newest);
       }
@@ -177,12 +215,17 @@ export async function GET(request: Request) {
     // Onboarding backfills (Dan Dec 25): one bounded chunk per
     // pending run, at most 2 runs per pull. A backfill never fails
     // the pull — its own failures are results on its row — and it
-    // never sends wishlist DMs (old posts, not new listings).
-    const backfills = await processPendingBackfills({ catalog, origin });
+    // never sends wishlist DMs (old posts, not new listings). Skipped
+    // when the time budget is already spent: backfill chunks are the
+    // slowest step and they retry on the next run.
+    const backfills = budgetHit ? [] : await processPendingBackfills({ catalog, origin });
     // Per-run stats (spec §15.1): finish the row opened at the start
     // with the run's final counts. Best-effort — finishPullRun never
-    // throws, so the stats write can never fail the pull itself.
-    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt));
+    // throws, so the stats write can never fail the pull itself. A
+    // budget-stopped run records its note so the row reads partial,
+    // not complete.
+    const runNote = budgetHit ? "Time budget reached — stopped early; unprocessed messages retry on the next run." : undefined;
+    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt, runNote));
     return Response.json(
       {
         ok: true,
@@ -191,6 +234,7 @@ export async function GET(request: Request) {
         wishlistDmSent,
         wishlistDmFailed,
         backfills,
+        budgetHit,
         contentEmpty,
         contentEmptyHint: contentEmpty
           ? "Messages came back with empty content. Turn on the Message Content intent for the Charsi app in the Discord Developer Portal (Bot page) and the next pull will read them."
@@ -201,7 +245,8 @@ export async function GET(request: Request) {
   } catch (error) {
     // A run that fails partway still leaves a finished row (partial
     // counts + errors) before the error response goes out.
-    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt));
+    const runNote = budgetHit ? "Time budget reached — stopped early; unprocessed messages retry on the next run." : undefined;
+    await finishPullRun(runId, buildPullRunStats(summary, Date.now() - startedAt, runNote));
     return dbErrorResponse(error);
   }
 }

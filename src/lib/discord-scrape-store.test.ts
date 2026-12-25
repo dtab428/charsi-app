@@ -88,6 +88,29 @@ describe("buildPullRunStats", () => {
     ]);
   });
 
+  it("records a channel's first draft failure in errors, so failed>0 never reads errors=[] (Dec 25)", () => {
+    const row = buildPullRunStats(
+      [channel({ fetched: 3, failed: 2, failedError: 'null value in column "price_cents" violates not-null constraint' })],
+      10,
+    );
+    assert.equal(row.failed, 2);
+    assert.deepEqual(row.errors, [
+      {
+        guild_id: "1169678288780804176",
+        channel_id: "1584680973507891260",
+        error: 'null value in column "price_cents" violates not-null constraint',
+        timeout: false,
+      },
+    ]);
+  });
+
+  it("appends a run note as a channel-less errors entry", () => {
+    const row = buildPullRunStats([channel({ fetched: 1 })], 10, "Time budget reached — stopped early; unprocessed messages retry on the next run.");
+    assert.deepEqual(row.errors, [
+      { guild_id: "", channel_id: "", error: "Time budget reached — stopped early; unprocessed messages retry on the next run.", timeout: false },
+    ]);
+  });
+
   it("an empty run is all zeros", () => {
     assert.deepEqual(buildPullRunStats([], 42), {
       serversPulled: 0,
