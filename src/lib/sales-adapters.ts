@@ -92,7 +92,7 @@ export type CanonicalSale = {
    * Slice 18B (§34.3): true only when the cert check passed for this
    * sale — the grader's record showed this cert at this grade. Absent
    * or false means unverified, never auto-verified; the store defaults
-   * it to false and migration 031 carries it as `verified`.
+   * it to false and migration 033 carries it as `verified`.
    */
   verified?: boolean;
 };

@@ -37,7 +37,7 @@ import type { PublicCard } from "./types";
  *   new columns, stores what it can (legacy 012 columns) and returns
  *   0 instead of failing the caller.
  * - Slice 18B (§34.2–§34.3): rows carry `verified` (officiated) and
- *   `source_item_id` (migration 031). The insert is bare ON CONFLICT
+ *   `source_item_id` (migration 033). The insert is bare ON CONFLICT
  *   DO NOTHING, so either the item_id primary key or the
  *   (source, source_item_id) unique index dedupes silently — the same
  *   sale arriving from two different APIs/collectors lands as ONE row.
@@ -62,7 +62,7 @@ import type { PublicCard } from "./types";
 
 export type StoredSaleCounts = { stored: number; dropped: number; perSource: Record<string, number> };
 
-/** Pure: the marketplace-native id for a canonical sale — the item id with the `<source>:` prefix stripped (house ids are source-prefixed; eBay ids are already bare). This is the source_item_id migration 031 dedupes on. */
+/** Pure: the marketplace-native id for a canonical sale — the item id with the `<source>:` prefix stripped (house ids are source-prefixed; eBay ids are already bare). This is the source_item_id migration 033 dedupes on. */
 export function sourceItemIdForCanonical(sale: CanonicalSale): string {
   const prefix = `${sale.source}:`;
   return sale.itemId.startsWith(prefix) ? sale.itemId.slice(prefix.length) : sale.itemId;
@@ -164,7 +164,7 @@ export function priceSaleRowForCanonical(
 
 type InsertableSaleRow = NonNullable<ReturnType<typeof priceSaleRowForCanonical>>;
 
-const EXTENDED_COLS_031 = [
+const EXTENDED_COLS_033 = [
   "item_id",
   "print_key",
   "grade_scope",
@@ -265,7 +265,7 @@ function insertRows(rows: InsertableSaleRow[], cols: readonly string[]): { place
  * unusable; per-source counts cover the stored rows only. The insert
  * is bare ON CONFLICT DO NOTHING, so either the item_id primary key
  * or the (source, source_item_id) unique index dedupes silently. A
- * missing table or pre-031 columns fall back down the chain (031 →
+ * missing table or pre-033 columns fall back down the chain (033 →
  * 025 → legacy 012) and return 0 instead of failing the caller.
  */
 export async function storeCanonicalSales(
@@ -294,7 +294,7 @@ export async function storeCanonicalSales(
   // source; `stored` is the newly inserted total (a re-run that
   // hits ON CONFLICT reports stored 0 with the same perSource).
   for (const row of rows) perSource[row.source] = (perSource[row.source] ?? 0) + 1;
-  for (const cols of [EXTENDED_COLS_031, EXTENDED_COLS, LEGACY_COLS] as const) {
+  for (const cols of [EXTENDED_COLS_033, EXTENDED_COLS, LEGACY_COLS] as const) {
     try {
       const stored = await attempt(cols);
       return { stored, dropped, perSource };
@@ -496,7 +496,7 @@ const MAX_INGEST_PRINTS = 200;
 
 /**
  * Heat signals for a set of favorited series: latest stored median +
- * day from price_history, release date from the catalog. A missing
+ * day from price_history, set id from the catalog. A missing
  * row is not an error — the series is simply unvalued and unrefreshed.
  */
 async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCatalog): Promise<Map<string, HeatSignal>> {
@@ -507,7 +507,7 @@ async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCat
     signals.set(`${print.key}::${print.gradeScope}`, {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
-      releaseDate: card ? toPublic(catalog, card).releaseDate || null : null,
+      setId: card ? card.set : null,
     });
   }
   return signals;
@@ -535,7 +535,7 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
   const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
   if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const signals = await heatSignalsForPrints(prints, catalog);
-  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, releaseDate: null } })));
+  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })));
   const target = sorted[0];
   if (!target) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
@@ -547,13 +547,14 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
 export type EbayRefreshSummary = { refreshed: number; skipped: number; counts: EbayIngestCounts };
 
 /**
- * The daily eBay-sales import (slice 18B, spec §34.1): the scheduled
- * SoldComps collector writing eBay solds into price_sales through the
- * normalizer/dedupe path. At most SOLD_COMPS_SALES_IMPORT_SHARE
- * series per run (one — the other daily search belongs to the 09:00
- * chart refresh), heat-ordered, skipping series the chart refresh
- * already covered today. A walled run stores nothing and reports
- * walled:true; the next run resumes, never hammering eBay.
+ * The eBay-sales import, driven by the 15-minute sales-poll (slice
+ * 18B, spec §34.1): the scheduled SoldComps collector writing eBay
+ * solds into price_sales through the normalizer/dedupe path. At most
+ * SOLD_COMPS_SALES_POLL_SHARE series per run (one — the other daily
+ * search belongs to the 09:00 chart refresh), heat-ordered, skipping
+ * series the chart refresh already covered today. A walled run stores
+ * nothing and reports walled:true; the next run resumes, never
+ * hammering eBay.
  */
 export async function refreshEbaySalesForFavorites(
   deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
@@ -569,7 +570,7 @@ export async function refreshEbaySalesForFavorites(
   const due = orderSeriesByHeat(
     prints
       .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
-      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, releaseDate: null } })),
+      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
   ).slice(0, EBAY_COLLECTOR_PER_RUN);
   const target = due[0];
   if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };

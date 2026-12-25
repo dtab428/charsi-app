@@ -196,12 +196,12 @@ export type PriceSaleRow = {
   /** Raw condition label (NM/LP/MP/HP/DMG) on ungraded rows, or null. */
   conditionRaw?: string | null;
   /**
-   * Slice 18B (§34.3, migration 031): explicit officiated status —
-   * true only when the cert check passed. Null on pre-031 rows, which
+   * Slice 18B (§34.3, migration 033): explicit officiated status —
+   * true only when the cert check passed. Null on pre-033 rows, which
    * readers treat as unverified.
    */
   verified?: boolean | null;
-  /** Slice 18B (migration 031): marketplace-native id (eBay item id). Null on pre-031 rows. */
+  /** Slice 18B (migration 033): marketplace-native id (eBay item id). Null on pre-033 rows. */
   sourceItemId?: string | null;
 };
 
@@ -278,7 +278,7 @@ export function saleRowFromSold(
     source,
     url: item.url,
     title: item.title,
-    // Slice 18B (migration 031): an eBay sale carries no cert through
+    // Slice 18B (migration 033): an eBay sale carries no cert through
     // SoldComps, so it lands unverified with its native item id as the
     // dedupe key — never auto-verified, never inventing a cert.
     verified: false,
@@ -293,8 +293,8 @@ export function saleRowFromSold(
  * were newly inserted. A missing price_sales table (migration 012 not
  * applied yet) stores nothing and returns 0 instead of failing the
  * caller; the fetch that produced the rows already succeeded. Slice
- * 18B: rows also carry verified + source_item_id (migration 031);
- * on a pre-031 database the insert falls back to the 012 columns.
+ * 18B: rows also carry verified + source_item_id (migration 033);
+ * on a pre-033 database the insert falls back to the 012 columns.
  */
 export async function storeSales(
   printKeyValue: string,
@@ -563,17 +563,18 @@ const MAX_REFRESH_PRINTS = 200;
  *
  * Slice 18B budget split (spec §34.1): the two daily searches are
  * shared — ONE belongs to this 09:00 chart refresh, the other to the
- * 13:00 sales-import eBay leg. Both work the same heat-ordered queue
- * and skip series already refreshed today, so the hottest unrefreshed
- * series gets the morning slot and the next-hottest the afternoon one.
+ * sales-poll's daily 12:00 UTC SoldComps slot. Both work the same
+ * heat-ordered queue and skip series already refreshed today, so the
+ * hottest unrefreshed series gets the morning slot and the
+ * next-hottest the noon one.
  */
 export const MAX_REFRESH_PER_RUN = SOLD_COMPS_REFRESH_PRICES_SHARE;
 
 /**
  * Pure: which series this run should refresh. Series already refreshed
  * today are never picked; the rest are ordered by the heat queue
- * (hottest first — vintage PSA 8s and 9s and the most expensive cards
- * at the top — with staleness as the tiebreak) and capped, so a new
+ * (hottest first — grade, then value, with the seed set ahead of the
+ * rest — with staleness as the tiebreak) and capped, so a new
  * favorite gets data on the next run and the monthly credit budget
  * holds at any size. The staleness map is keyed by series
  * (`<printKey>::<gradeScope>`) so raw and graded series of one print
@@ -596,7 +597,7 @@ export function selectPrintsToRefresh(
       signal: signals.get(seriesKey(print)) ?? {
         latestMedianCents: null,
         latestDay: latestDayByKey.get(seriesKey(print)) ?? null,
-        releaseDate: null,
+        setId: null,
       },
     }));
     return orderSeriesByHeat(withSignals).slice(0, Math.max(0, Math.floor(maxPerRun) || 0));
@@ -634,7 +635,7 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
     signals.set(seriesKey(favorite), {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
-      releaseDate: card ? toPublic(catalog, card).releaseDate || null : null,
+      setId: card ? card.set : null,
     });
   }
   const due = selectPrintsToRefresh(prints, latestDayByKey, today, MAX_REFRESH_PER_RUN, signals);

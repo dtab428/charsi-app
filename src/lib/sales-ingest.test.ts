@@ -118,7 +118,7 @@ test("storeCanonicalSales inserts the extended columns and counts dropped rows",
   assert.ok((seen[0]?.params as unknown[]).includes(122_000));
 });
 
-test("storeCanonicalSales falls back through the 031 → 025 → legacy columns on an old database", async () => {
+test("storeCanonicalSales falls back through the 033 → 025 → legacy columns on an old database", async () => {
   const seen: string[] = [];
   let calls = 0;
   const fakeQuery = async <T>(sql: string): Promise<T[]> => {
