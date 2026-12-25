@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { DigestPeriod, RefreshStatus } from "@/lib/server-digest";
 
@@ -50,16 +51,15 @@ export function DigestRefreshButton({ guildId, period }: { guildId: string; peri
 
   return (
     <span className="flex flex-col gap-1">
-      <span>
-        <button
-          type="button"
-          onClick={checkAgain}
-          disabled={checking}
-          className="min-h-[44px] rounded-full border border-white/15 px-3 py-1 text-xs text-[#b3a694] hover:text-white disabled:opacity-50 sm:min-h-0"
-        >
-          {checking ? "Checking…" : "Check again"}
-        </button>
-      </span>
+      <button
+        type="button"
+        onClick={checkAgain}
+        disabled={checking}
+        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs text-[#b3a694] hover:text-white disabled:opacity-50"
+      >
+        <RefreshCw className={checking ? "size-4 shrink-0 animate-spin" : "size-4 shrink-0"} aria-hidden />
+        {checking ? "Checking…" : "Check again"}
+      </button>
       {message ? (
         <span role="status" className={failed ? "text-xs text-[#e8a0a0]" : "text-xs text-[#b3a694]"}>
           {message}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Ticket } from "lucide-react";
 import type { TicketCategory } from "@/lib/ticket-categories";
 
 /**
@@ -165,7 +166,8 @@ export function TicketOrderForm({ orderId, summary, categories, createAction }: 
       </label>
 
       <div>
-        <button type="submit" className="rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e] hover:bg-[#ecd0ab] disabled:opacity-50" disabled={uploading}>
+        <button type="submit" className="inline-flex items-center gap-1.5 rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e] hover:bg-[#ecd0ab] disabled:opacity-50" disabled={uploading}>
+          <Ticket className="size-4 shrink-0" aria-hidden />
           Open ticket
         </button>
       </div>

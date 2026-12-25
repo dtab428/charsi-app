@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Flag } from "lucide-react";
 
 /**
  * The bug-report form (?bug=1 on /support/tickets): what happened,
@@ -91,6 +92,7 @@ export function BugReportForm({ createAction }: BugReportFormProps) {
       </div>
       <div>
         <Button type="submit" disabled={uploading}>
+          <Flag className="size-4 shrink-0" aria-hidden />
           Report the bug
         </Button>
       </div>

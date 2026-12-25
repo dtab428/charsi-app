@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import type { NotificationRow } from "@/lib/notifications";
 
 /**
@@ -56,7 +57,8 @@ export function NotificationCenter({ initialNotifications }: { initialNotificati
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your notifications</h2>
           {unread > 0 ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => void markAllRead()}>
+            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => void markAllRead()}>
+              <Check className="size-4 shrink-0" aria-hidden />
               Mark all read ({unread} unread)
             </Button>
           ) : null}

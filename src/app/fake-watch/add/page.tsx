@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { Flag } from "lucide-react";
 import {
   FAKE_SIGNALS,
   FAKE_WATCH_NAME,
@@ -129,7 +130,7 @@ export default async function FakeWatchAddPage({
             <textarea name="notes" rows={4} maxLength={4000} className="rounded-xl border border-white/15 bg-[#14110e] px-3 py-2" />
           </label>
           <div>
-            <Button type="submit">Flag it as fake</Button>
+            <Button type="submit"><Flag className="size-4 shrink-0" aria-hidden />Flag it as fake</Button>
           </div>
         </form>
       </main>

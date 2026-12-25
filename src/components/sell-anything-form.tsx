@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ImagePlus, Tag } from "lucide-react";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
@@ -292,6 +293,7 @@ export function SellAnythingForm() {
             onChange={(event) => void addPhotos(event.target.files)}
           />
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
+            <ImagePlus className="size-4 shrink-0" aria-hidden />
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
           <p className="mt-1.5 text-xs text-[#b3a694]">
@@ -325,6 +327,7 @@ export function SellAnythingForm() {
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div>
         <Button type="submit" disabled={busy}>
+          <Tag className="size-4 shrink-0" aria-hidden />
           {busy ? "Listing…" : "List it"}
         </Button>
       </div>

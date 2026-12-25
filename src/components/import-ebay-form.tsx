@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Save, Search } from "lucide-react";
 import { ImportPreviewSkeleton } from "@/components/skeletons";
 import { money } from "@/lib/format";
 import { affiliateUrl } from "@/lib/links";
@@ -96,6 +97,7 @@ export function ImportEbayForm() {
         </label>
         <div>
           <Button type="submit" disabled={busy || !url.trim()}>
+            <Search className="size-4 shrink-0" aria-hidden />
             {busy ? "Reading…" : "Read the listing"}
           </Button>
         </div>
@@ -182,6 +184,7 @@ export function ImportEbayForm() {
           </label>
           <div>
             <Button type="button" disabled={busy || preview.matches.length === 0} onClick={() => void confirmDraft()}>
+              <Save className="size-4 shrink-0" aria-hidden />
               {busy ? "Saving…" : "Save as draft"}
             </Button>
           </div>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Copy, Ticket, Trophy } from "lucide-react";
 
 /** Copy the seller's referral link. Falls back to selecting the text when the clipboard is unavailable. */
 export function ReferralLinkBox({ referralLink }: { referralLink: string }) {
@@ -33,7 +34,8 @@ export function ReferralLinkBox({ referralLink }: { referralLink: string }) {
           onFocus={(event) => event.target.select()}
           className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#14100d] px-3 py-2 text-sm text-[#f3ecdf] outline-none focus:border-[#ecd0ab]"
         />
-        <Button type="button" size="sm" onClick={copy}>
+        <Button type="button" size="sm" className="gap-1.5" onClick={copy}>
+          <Copy className="size-4 shrink-0" aria-hidden />
           {copied ? "Copied" : "Copy link"}
         </Button>
       </div>
@@ -60,7 +62,8 @@ export function GiveawayDrawButton({ giveawayId, disabled }: { giveawayId: strin
   }
 
   return (
-    <Button type="button" size="sm" disabled={disabled || busy} onClick={draw}>
+    <Button type="button" size="sm" className="gap-1.5" disabled={disabled || busy} onClick={draw}>
+      <Trophy className="size-4 shrink-0" aria-hidden />
       {busy ? "Drawing…" : "Draw winner"}
     </Button>
   );
@@ -85,7 +88,8 @@ export function GiveawayEnterButton({ giveawayId, disabled }: { giveawayId: stri
   }
 
   return (
-    <Button type="button" size="sm" disabled={disabled || busy} onClick={enter}>
+    <Button type="button" size="sm" className="gap-1.5" disabled={disabled || busy} onClick={enter}>
+      <Ticket className="size-4 shrink-0" aria-hidden />
       {busy ? "Entering…" : "Enter giveaway"}
     </Button>
   );

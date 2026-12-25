@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2Icon } from "lucide-react";
+import { Check, Copy, Gift, Loader2Icon, MessageCircle, Pencil, Save, Send, ShieldCheck, ShoppingBag, Trash2, Undo2, Upload, X } from "lucide-react";
 import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
@@ -12,7 +12,7 @@ import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
-import type { ReputationScore } from "@/lib/reputation";
+import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
 import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
@@ -1370,30 +1370,36 @@ export function ListingDetail({
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={savingPhotos} onClick={() => void savePhotos()}>
+                    <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={savingPhotos} onClick={() => void savePhotos()}>
                       {savingPhotos ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Saving…
                         </>
                       ) : (
-                        "Save photos"
+                        <>
+                          <Save className="size-4 shrink-0" aria-hidden /> Save photos
+                        </>
                       )}
                     </Button>
                     <Button
                       type="button"
                       size="sm"
+                      className="gap-1.5"
                       disabled={publishBusy || (listing.source === "discord" ? photos.length === 0 || !attestTimestamp : !hasOwnPhoto(photos))}
                       onClick={() => void publishDraft()}
                     >
+                      <Upload className="size-4 shrink-0" aria-hidden />
                       {publishBusy ? "Publishing…" : "Publish listing"}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={() => void cancelListing()}>
+                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={() => void cancelListing()}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
                         </>
                       ) : (
-                        "Discard draft"
+                        <>
+                          <X className="size-4 shrink-0" aria-hidden /> Discard draft
+                        </>
                       )}
                     </Button>
                   </div>
@@ -1418,20 +1424,23 @@ export function ListingDetail({
                         <>
                           <p className="mb-2 flex flex-wrap items-center gap-2">
                             <code className="rounded-lg border border-white/15 bg-[#14110e] px-3 py-1.5 font-mono text-sm text-[#f3ecdf]">{verify.code}</code>
-                            <Button type="button" size="sm" variant="outline" onClick={() => void copyVerifyCode()}>
+                            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => void copyVerifyCode()}>
+                              <Copy className="size-4 shrink-0" aria-hidden />
                               {verifyCopied ? "Copied" : "Copy code"}
                             </Button>
                           </p>
                           <p className="mb-3 text-xs leading-relaxed text-[#b3a694]">Code expires {new Date(verify.expiresAt).toLocaleDateString()} — after that, get a fresh one here.</p>
                           <div className="flex flex-wrap gap-2">
-                            <Button type="button" size="sm" disabled={verifyBusy} onClick={() => void verifyOwnership(true)}>
+                            <Button type="button" size="sm" className="gap-1.5" disabled={verifyBusy} onClick={() => void verifyOwnership(true)}>
+                              <ShieldCheck className="size-4 shrink-0" aria-hidden />
                               {verifyBusy ? "Checking…" : "Check now"}
                             </Button>
                           </div>
                         </>
                       ) : (
                         <div className="flex flex-wrap gap-2">
-                          <Button type="button" size="sm" variant="outline" disabled={verifyBusy} onClick={() => void verifyOwnership(false)}>
+                          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={verifyBusy} onClick={() => void verifyOwnership(false)}>
+                            <ShieldCheck className="size-4 shrink-0" aria-hidden />
                             {verifyBusy ? "Getting code…" : verify?.status === "expired" ? "Get a fresh code" : "Get a verification code"}
                           </Button>
                         </div>
@@ -1459,13 +1468,15 @@ export function ListingDetail({
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={savingPhotos} onClick={() => void savePhotos()}>
+                    <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={savingPhotos} onClick={() => void savePhotos()}>
                       {savingPhotos ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Saving…
                         </>
                       ) : (
-                        "Save photos"
+                        <>
+                          <Save className="size-4 shrink-0" aria-hidden /> Save photos
+                        </>
                       )}
                     </Button>
                   </div>
@@ -1493,10 +1504,12 @@ export function ListingDetail({
                     collection?
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(true)}>
+                    <Button type="button" size="sm" className="gap-1.5" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(true)}>
+                      <Trash2 className="size-4 shrink-0" aria-hidden />
                       {collectionPromptBusy ? "Removing…" : "Yes, take it out"}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(false)}>
+                    <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={collectionPromptBusy} onClick={() => void answerCollectionPrompt(false)}>
+                      <Check className="size-4 shrink-0" aria-hidden />
                       Keep it
                     </Button>
                   </div>
@@ -1509,16 +1522,19 @@ export function ListingDetail({
                   <>
                     <div className="flex flex-wrap gap-2">
                       {canCancel ? (
-                        <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
+                        <Button type="button" size="sm" variant="destructive" className="gap-1.5" onClick={cancelListing}>
+                          <X className="size-4 shrink-0" aria-hidden />
                           Cancel auction
                         </Button>
                       ) : null}
                       {listing.status === "reserved" ? (
                         <>
-                          <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                            <Check className="size-4 shrink-0" aria-hidden />
                             {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
                           </Button>
-                          <Button type="button" size="sm" variant="outline" disabled={releaseBusy} onClick={() => void releaseWinner()}>
+                          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={releaseBusy} onClick={() => void releaseWinner()}>
+                            <Undo2 className="size-4 shrink-0" aria-hidden />
                             {releaseBusy ? "Releasing…" : "Winner didn't pay"}
                           </Button>
                         </>
@@ -1547,26 +1563,31 @@ export function ListingDetail({
                       placeholder={listing.priceCents !== null ? (listing.priceCents / 100).toFixed(2) : "Best Offer"}
                       className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
                     />
-                    <Button type="submit" size="sm" disabled={savingPrice}>
+                    <Button type="submit" size="sm" className="gap-1.5" disabled={savingPrice}>
                       {savingPrice ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Updating…
                         </>
                       ) : (
-                        "Update price"
+                        <>
+                          <Pencil className="size-4 shrink-0" aria-hidden /> Update price
+                        </>
                       )}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelListing}>
+                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={cancelListing}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
                         </>
                       ) : (
-                        "Cancel listing"
+                        <>
+                          <X className="size-4 shrink-0" aria-hidden /> Cancel listing
+                        </>
                       )}
                     </Button>
                     {isImported && (forSale || listing.status === "reserved") ? (
-                      <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                      <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                        <Check className="size-4 shrink-0" aria-hidden />
                         {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
                       </Button>
                     ) : null}
@@ -1612,19 +1633,22 @@ export function ListingDetail({
                         </span>
                         {offer.status === "open" && forSale ? (
                           <span className="flex gap-2">
-                            <Button type="button" size="sm" disabled={decidingOffer?.id === offer.id} onClick={() => void decideOffer(offer, "accepted")}>
+                            <Button type="button" size="sm" className="gap-1.5" disabled={decidingOffer?.id === offer.id} onClick={() => void decideOffer(offer, "accepted")}>
                               {decidingOffer?.id === offer.id && decidingOffer.status === "accepted" ? (
                                 <>
                                   <Loader2Icon className="size-3.5 animate-spin" /> Accepting…
                                 </>
                               ) : (
-                                "Accept"
+                                <>
+                                  <Check className="size-4 shrink-0" aria-hidden /> Accept
+                                </>
                               )}
                             </Button>
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
+                              className="gap-1.5"
                               disabled={decidingOffer?.id === offer.id}
                               onClick={() => void decideOffer(offer, "declined")}
                             >
@@ -1633,7 +1657,9 @@ export function ListingDetail({
                                   <Loader2Icon className="size-3.5 animate-spin" /> Declining…
                                 </>
                               ) : (
-                                "Decline"
+                                <>
+                                  <X className="size-4 shrink-0" aria-hidden /> Decline
+                                </>
                               )}
                             </Button>
                           </span>
@@ -1772,6 +1798,7 @@ export function ListingDetail({
                             {drop.unitsLeft} of {drop.stock} left — one per buyer, first come first served. Your claim holds a unit for an hour.
                           </p>
                           <Button type="button" disabled={claimBusy || drop.unitsLeft <= 0} onClick={() => void claimOne()}>
+                            <Gift className="size-4 shrink-0" aria-hidden />
                             {claimBusy ? "Claiming…" : "Claim one"}
                           </Button>
                           <p className="mt-2 text-xs leading-relaxed text-[#b3a694]">Test mode only: Stripe opens a test Checkout page and no real money moves.</p>
@@ -1802,6 +1829,7 @@ export function ListingDetail({
                       </p>
                     ) : (
                       <Button type="button" disabled={(!forSale && !canPayNow) || checkoutBusy || (!isAuction && listing.priceCents === null)} onClick={() => void startCheckout()}>
+                        <ShoppingBag className="size-4 shrink-0" aria-hidden />
                         {checkoutBusy
                           ? "Starting checkout…"
                           : canPayNow
@@ -1875,6 +1903,7 @@ export function ListingDetail({
                     ) : null}
                     <div>
                       <Button type="submit" disabled={!canOffer || isDrop}>
+                        <Send className="size-4 shrink-0" aria-hidden />
                         Send offer
                       </Button>
                     </div>
@@ -1897,6 +1926,7 @@ export function ListingDetail({
                 {inquirySent ? <p className="text-sm text-[#f3ecdf]">{inquirySent}</p> : null}
                 <div>
                   <Button type="submit" variant="outline" disabled={!forSale}>
+                    <MessageCircle className="size-4 shrink-0" aria-hidden />
                     Send message
                   </Button>
                 </div>

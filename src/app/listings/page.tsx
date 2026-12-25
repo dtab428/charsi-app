@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ListFilter } from "lucide-react";
 import { SiteHeader } from "@/components/account-menu";
 import { FiltersCollapse } from "@/components/filters-collapse";
 import { DatabaseSetupNotice, ListingGrid, Pagination } from "@/components/listings";
@@ -205,7 +206,8 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                     />
                   </div>
                 </div>
-                <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                  <ListFilter className="size-4 shrink-0" aria-hidden />
                   Apply filters
                 </button>
                 {activeFilters ? (

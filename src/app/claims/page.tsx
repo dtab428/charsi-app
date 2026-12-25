@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { BadgeCheck, Check, Plus, Search, X } from "lucide-react";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { listingPrice } from "@/lib/format";
 import { currentUser } from "@/lib/session";
@@ -127,7 +128,7 @@ export default async function ClaimsPage({
                     className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]"
                   />
                 </label>
-                <Button type="submit">Add to the queue</Button>
+                <Button type="submit"><Plus className="size-4 shrink-0" aria-hidden />Add to the queue</Button>
               </form>
             </section>
 
@@ -145,7 +146,7 @@ export default async function ClaimsPage({
                   />
                 </label>
                 <div className="flex items-end">
-                  <Button type="submit">Search</Button>
+                  <Button type="submit"><Search className="size-4 shrink-0" aria-hidden />Search</Button>
                 </div>
               </form>
               {shownQueue.length === 0 ? (
@@ -205,7 +206,7 @@ function FindRow({ find, action }: { find: SocialFind; action: "claim" | "review
         {action === "claim" ? (
           <form action={claimSocialFind}>
             <input type="hidden" name="findId" value={find.id} />
-            <Button type="submit">Claim this — it&apos;s mine</Button>
+            <Button type="submit"><BadgeCheck className="size-4 shrink-0" aria-hidden />Claim this — it&apos;s mine</Button>
           </form>
         ) : null}
         {action === "review" ? (
@@ -213,12 +214,12 @@ function FindRow({ find, action }: { find: SocialFind; action: "claim" | "review
             <form action={reviewSocialFind}>
               <input type="hidden" name="findId" value={find.id} />
               <input type="hidden" name="approve" value="1" />
-              <Button type="submit">Approve</Button>
+              <Button type="submit"><Check className="size-4 shrink-0" aria-hidden />Approve</Button>
             </form>
             <form action={reviewSocialFind}>
               <input type="hidden" name="findId" value={find.id} />
               <input type="hidden" name="approve" value="0" />
-              <Button type="submit" variant="secondary">Deny</Button>
+              <Button type="submit" variant="secondary"><X className="size-4 shrink-0" aria-hidden />Deny</Button>
             </form>
           </>
         ) : null}

@@ -8,6 +8,7 @@ import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, type LinePick }
 import { HoldingsProvider } from "@/components/holding-toggles";
 import { SearchSuggest, caretLineTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
+import { Copy, Download, ImagePlus } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DeskRowSkeleton } from "@/components/skeletons";
@@ -17,7 +18,7 @@ import { MarketFilters } from "@/components/market";
 import { COMPANIES, DEFAULT_FILTERS, GRADES, type Filters } from "@/lib/feed";
 import { marketHasLiveListings, quoteSourceLine } from "@/lib/desk-summary";
 import { asWear, isWear } from "@/lib/wear";
-import { keptAfterChoice, marketAmount, mergePrintings, printingFamily, resolveActive, shownPicture, variantFor } from "@/lib/facts";
+import { keptAfterChoice, marketAmount, mergePrintings, printingFamily, printingOwner, resolveActive, shownPicture, variantFor } from "@/lib/facts";
 import { printingSlug } from "@/lib/printing";
 import { deskShareFrom, deskShareHref, EMPTY_LINE, type DeskShare, type FilterShare, type LineShare } from "@/lib/share";
 import { withSharedCard, withSharedPrinting } from "@/lib/share-pick";
@@ -618,9 +619,11 @@ export function Desk() {
         const family = printingFamily(card, item.alternatives);
         const variants = mergePrintings(family.map((member) => ({ cardId: member.id, variants: (member.id === card.id ? quote : quotes[member.id])?.variants ?? [] })));
         const active = resolveActive({ finish: item.finish, modifiers: item.modifiers, variants, pickedKey: item.picked, pickedCardId: card.id, loaded: family.every((member) => quotes[member.id] !== undefined) });
-        const owner = family.find((member) => member.id === (active.cardId ?? card.id)) ?? card;
-        const printing = variantFor(variants, active.key, active.cardId) ?? null;
         const finish = finishOf(active.key);
+        // The sheet's number line belongs to the selected printing's
+        // owner — a Holo Umbreon prints H30/144, never 32/144.
+        const owner = printingOwner(card, family, finish);
+        const printing = variantFor(variants, active.key, active.cardId) ?? null;
         const copies = Math.min(item.quantity, 8);
         const grade = item.grading ? `${item.grading.company}${item.grading.grade ? ` ${item.grading.grade}` : ""}` : "";
         return Array.from({ length: copies }, () => ({
@@ -832,9 +835,11 @@ export function Desk() {
               onClick={() => void pull()}
               className="h-10 rounded-full bg-[#241c14] px-5 text-[#efe6d4] hover:bg-[#241c14]/90"
             >
+              <Download className="size-4 shrink-0" aria-hidden />
               {pulling ? "Pulling…" : "Pull the cards"}
             </Button>
             <Button type="button" variant="outline" disabled={reading > 0} onClick={() => photosRef.current?.click()}>
+              <ImagePlus className="size-4 shrink-0" aria-hidden />
               {reading > 0 ? `Reading ${reading}…` : "Add photos"}
             </Button>
             <VoiceButton
@@ -898,10 +903,12 @@ export function Desk() {
                   aria-label="Sheet title"
                   className="h-8 w-40"
                 />
-                <Button type="button" size="sm" variant="secondary" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(false)}>
+                <Button type="button" size="sm" variant="secondary" className="gap-1.5" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(false)}>
+                  <Download className="size-4 shrink-0" aria-hidden />
                   {sheeting ? "Drawing…" : `Download sheet (${onSheet})`}
                 </Button>
-                <Button type="button" size="sm" variant="outline" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(true)}>
+                <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={sheeting || onSheet === 0} onClick={() => void makeSheet(true)}>
+                  <Copy className="size-4 shrink-0" aria-hidden />
                   Copy sheet
                 </Button>
               </div>

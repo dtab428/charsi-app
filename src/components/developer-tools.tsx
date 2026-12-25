@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Check, Copy, Plus, Trash2, X } from "lucide-react";
 
 /**
  * Developer tools — API keys + webhook endpoints (slice 16, spec
@@ -45,7 +46,7 @@ function CopyButton({ value }: { value: string }) {
   return (
     <button
       type="button"
-      className="rounded-lg border border-white/15 px-2 py-1 text-xs text-[#f3ecdf] hover:bg-white/10"
+      className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-xs text-[#f3ecdf] hover:bg-white/10"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
@@ -56,6 +57,7 @@ function CopyButton({ value }: { value: string }) {
         }
       }}
     >
+      {copied ? <Check className="size-3.5 shrink-0" aria-hidden /> : <Copy className="size-3.5 shrink-0" aria-hidden />}
       {copied ? "Copied" : "Copy"}
     </button>
   );
@@ -205,7 +207,8 @@ export function DeveloperTools() {
             maxLength={80}
             className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-[#f3ecdf] placeholder:text-[#b3a694]/60"
           />
-          <button type="submit" className="rounded-lg bg-[#f3ecdf] px-4 py-2 text-sm font-semibold text-[#1c1814] hover:bg-white">
+          <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#f3ecdf] px-4 py-2 text-sm font-semibold text-[#1c1814] hover:bg-white">
+            <Plus className="size-4 shrink-0" aria-hidden />
             Create key
           </button>
         </form>
@@ -226,7 +229,8 @@ export function DeveloperTools() {
                   </p>
                 </div>
                 {key.revokedAt ? null : (
-                  <button type="button" onClick={() => void revokeKey(key.id)} className="self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                  <button type="button" onClick={() => void revokeKey(key.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                    <X className="size-3.5 shrink-0" aria-hidden />
                     Revoke
                   </button>
                 )}
@@ -258,7 +262,8 @@ export function DeveloperTools() {
             inputMode="url"
             className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-[#f3ecdf] placeholder:text-[#b3a694]/60"
           />
-          <button type="submit" className="rounded-lg bg-[#f3ecdf] px-4 py-2 text-sm font-semibold text-[#1c1814] hover:bg-white">
+          <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#f3ecdf] px-4 py-2 text-sm font-semibold text-[#1c1814] hover:bg-white">
+            <Plus className="size-4 shrink-0" aria-hidden />
             Add endpoint
           </button>
         </form>
@@ -275,7 +280,8 @@ export function DeveloperTools() {
                     {endpoint.guildId ? ` · server ${endpoint.guildId}` : ""}
                   </p>
                 </div>
-                <button type="button" onClick={() => void deleteEndpoint(endpoint.id)} className="self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                <button type="button" onClick={() => void deleteEndpoint(endpoint.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                  <Trash2 className="size-3.5 shrink-0" aria-hidden />
                   Delete
                 </button>
               </li>

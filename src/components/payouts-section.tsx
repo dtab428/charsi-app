@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ExternalLink, Landmark, RefreshCw } from "lucide-react";
 import type { OnboardingStatus } from "@/lib/connect";
 
 export type PayoutsState = {
@@ -84,10 +85,12 @@ export function PayoutsSection({ initial, notice }: { initial: PayoutsState | nu
               Payouts ready{state?.bankLast4 ? ` · bank ••${state.bankLast4}` : ""} — Stripe pays out on its normal 2-day schedule.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void openDashboard()}>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void openDashboard()}>
+                <ExternalLink className="size-4 shrink-0" aria-hidden />
                 {busy ? "Opening…" : "Open payout dashboard"}
               </Button>
-              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void refreshStatus()}>
+                <RefreshCw className="size-4 shrink-0" aria-hidden />
                 Refresh status
               </Button>
             </div>
@@ -95,7 +98,8 @@ export function PayoutsSection({ initial, notice }: { initial: PayoutsState | nu
         ) : status === "pending" ? (
           <>
             <p className="text-sm text-[#f3ecdf]">Verification in progress — payouts unlock when Stripe approves your identity.</p>
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void refreshStatus()}>
+            <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void refreshStatus()}>
+              <RefreshCw className="size-4 shrink-0" aria-hidden />
               {busy ? "Checking…" : "Refresh status"}
             </Button>
           </>
@@ -104,7 +108,8 @@ export function PayoutsSection({ initial, notice }: { initial: PayoutsState | nu
             <p className="text-sm text-[#f3ecdf]">
               {status === "incomplete" ? "Payout setup isn’t finished yet." : "Payouts aren’t set up yet."}
             </p>
-            <Button type="button" size="sm" disabled={busy} onClick={() => void startOnboarding()}>
+            <Button type="button" size="sm" className="gap-1.5" disabled={busy} onClick={() => void startOnboarding()}>
+              <Landmark className="size-4 shrink-0" aria-hidden />
               {busy ? "Opening Stripe…" : status === "incomplete" ? "Finish payout setup" : "Connect your bank to get paid"}
             </Button>
           </>

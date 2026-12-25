@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Gift } from "lucide-react";
 
 /**
  * Create a giveaway (slice 15). The prize is one of the seller's own
@@ -88,7 +89,8 @@ export function GiveawayForm({ listings }: { listings: { id: string; label: stri
       </p>
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div>
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" className="gap-1.5" disabled={busy}>
+          <Gift className="size-4 shrink-0" aria-hidden />
           {busy ? "Creating…" : "Create giveaway"}
         </Button>
       </div>

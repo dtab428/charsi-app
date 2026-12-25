@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { loadStripe, type Stripe } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { Button } from "@/components/ui/button";
+import { Check, CreditCard, Plus, Save, Trash2, X } from "lucide-react";
 import { paymentMethodLabel, type SavedPaymentMethod } from "@/lib/saved-payment-method-display";
 
 /**
@@ -159,12 +160,14 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
               {card.isDefault ? (
                 <span className="rounded-full border border-[#d4a574]/50 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#ecd0ab] uppercase">Default</span>
               ) : mode === "manage" ? (
-                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void makeDefault(card.stripePaymentMethodId)}>
+                <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void makeDefault(card.stripePaymentMethodId)}>
+                  <Check className="size-4 shrink-0" aria-hidden />
                   Make default
                 </Button>
               ) : null}
               {mode === "manage" ? (
-                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void removeCard(card.stripePaymentMethodId)}>
+                <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={busy} onClick={() => void removeCard(card.stripePaymentMethodId)}>
+                  <Trash2 className="size-4 shrink-0" aria-hidden />
                   Remove
                 </Button>
               ) : null}
@@ -185,7 +188,8 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
         </Elements>
       ) : publishableKey ? (
         <div>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void startAdd()}>
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => void startAdd()}>
+            <Plus className="size-4 shrink-0" aria-hidden />
             {busy ? "Starting…" : cards.length === 0 ? "Add a card" : "Add a new card"}
           </Button>
           {cards.length === 0 ? <p className="mt-1 text-xs text-[#b3a694]">Test mode: use card 4242 4242 4242 4242, any future date, any CVC.</p> : null}
@@ -203,8 +207,9 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
           <button
             type="submit"
             disabled={!selected}
-            className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d] disabled:cursor-not-allowed disabled:opacity-50"
           >
+            <CreditCard className="size-4 shrink-0" aria-hidden />
             {submitLabel ?? "Start the free pilot + set up the $19/month subscription"}
           </button>
           {!selected ? <p className="text-xs text-[#b3a694]">Pick a saved card or add a new one — the free pilot needs a card on file before it starts.</p> : null}
@@ -245,10 +250,12 @@ function AddCardForm({ onSaved, onCancel }: { onSaved: (paymentMethodId: string)
       <PaymentElement />
       {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" disabled={busy || !stripe || !elements} onClick={() => void save()}>
+        <Button type="button" size="sm" className="gap-1.5" disabled={busy || !stripe || !elements} onClick={() => void save()}>
+          <Save className="size-4 shrink-0" aria-hidden />
           {busy ? "Saving…" : "Save this card"}
         </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+        <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={onCancel}>
+          <X className="size-4 shrink-0" aria-hidden />
           Cancel
         </Button>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 
 /**
  * Listing freshness split (Dec 25, Dan): a listing older than ~8 days
@@ -47,7 +48,7 @@ function MoreButton({ onClick, children }: { onClick: () => void; children: Reac
     <button
       type="button"
       onClick={onClick}
-      className="mt-3 w-full rounded-xl border border-[var(--hatch-widget-border)] bg-[var(--hatch-widget-surface)] px-4 py-2.5 text-sm font-medium text-[var(--hatch-widget-text)] hover:bg-[var(--hatch-widget-surface-muted)]"
+      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--hatch-widget-border)] bg-[var(--hatch-widget-surface)] px-4 py-2.5 text-sm font-medium text-[var(--hatch-widget-text)] hover:bg-[var(--hatch-widget-surface-muted)]"
     >
       {children}
     </button>
@@ -140,6 +141,7 @@ export function FreshFirstList<T>({
                   setOlderShown(olderPageSize);
                 }}
               >
+                <ChevronDown className="size-4 shrink-0" aria-hidden />
                 Show older listings ({stale.length})
               </MoreButton>
             </li>

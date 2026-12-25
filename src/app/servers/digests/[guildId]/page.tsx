@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Search, Store } from "lucide-react";
 import { SiteHeader } from "@/components/account-menu";
 import { DigestRefreshButton } from "@/components/digest-refresh-button";
 import { DatabaseSetupNotice } from "@/components/listings";
@@ -126,7 +127,7 @@ export default async function ServerDigestPage({ params, searchParams }: { param
             The happenings in this server, summarized from its own posts — new listings, sales, and firsts. Every
             claim links back to the Discord message behind it.
           </p>
-          <div className="mt-4 flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap items-center gap-2">
             {PERIODS.map((next) => (
               <Link
                 key={next}
@@ -141,8 +142,12 @@ export default async function ServerDigestPage({ params, searchParams }: { param
                 {periodLabel(next)}
               </Link>
             ))}
-            <Link href={`/servers/${guildId}`} className="rounded-full border border-white/15 px-3 py-1 text-xs text-[#b3a694] hover:text-white">
-              See this server’s listings →
+            <Link
+              href={`/servers/${guildId}`}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs text-[#b3a694] hover:text-white"
+            >
+              <Store className="size-4 shrink-0" aria-hidden />
+              See this server’s listings
             </Link>
             {canRefresh && !start ? <DigestRefreshButton guildId={guildId} period={period} /> : null}
           </div>
@@ -246,7 +251,11 @@ export default async function ServerDigestPage({ params, searchParams }: { param
               placeholder="e.g. Gold Star Espeon"
               className="min-w-0 flex-1 rounded-xl border border-white/15 bg-transparent px-3 py-2 text-sm placeholder:text-[#b3a694]"
             />
-            <button type="submit" className="rounded-xl bg-[#ecd0ab] px-4 py-2 text-sm font-semibold text-black">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#ecd0ab] px-4 py-2 text-sm font-semibold text-black"
+            >
+              <Search className="size-4 shrink-0" aria-hidden />
               Search
             </button>
           </form>

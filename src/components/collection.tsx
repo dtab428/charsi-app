@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
 import { PokeballIcon, SwordIcon } from "@/components/charsi-icons";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
+import { Trash2 } from "lucide-react";
 import { Pressable } from "@/components/ui/ripple";
 import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
@@ -15,6 +16,7 @@ import { money } from "@/lib/format";
 import { gradeScope } from "@/lib/grade-scope";
 import { printKey } from "@/lib/prints";
 import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
+import { Tooltip } from "./tooltip";
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
 import { preparePhotoFile } from "@/lib/photo-compress";
@@ -95,7 +97,7 @@ export function gradedValueLine(entry: Entry, comp: GradedComp | undefined, load
         : "";
     return `Recorded sales disagree too much for a comp estimate${range}.`;
   }
-  if (comp && comp.saleCount === 0) return `${NO_RECORDED_SALES_HEADING} ${NO_RECORDED_SALES_BODY}`;
+  if (comp && comp.saleCount === 0) return NO_RECORDED_SALES_HEADING;
   return null;
 }
 
@@ -295,7 +297,17 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
           </p>
         ) : null}
         {entry.kind === "graded" ? (
-          gradedLine ? <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">{gradedLine}</p> : null
+          gradedLine ? (
+            <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">
+              {gradedLine}
+              {gradedLine === NO_RECORDED_SALES_HEADING ? (
+                <>
+                  {" "}
+                  <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
+                </>
+              ) : null}
+            </p>
+          ) : null
         ) : value != null ? (
           <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p>
         ) : null}
@@ -321,7 +333,8 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
               <SwordIcon className="size-4 shrink-0" /> List this copy
             </Pressable>
           ) : null}
-          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onRemove(entry)}>
+          <Button type="button" size="sm" variant="destructive" className="gap-1.5 shrink-0" onClick={() => onRemove(entry)}>
+            <Trash2 className="size-4 shrink-0" aria-hidden />
             Remove
           </Button>
         </div>
@@ -511,7 +524,7 @@ function Holdings({
         {error === "signin" ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">{signin}</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : error === "failed" ? (
           <p className="rounded-2xl border border-dashed border-white/15 p-6 text-sm text-[#b3a694]">{title} didn’t load. Reload to try again.</p>
