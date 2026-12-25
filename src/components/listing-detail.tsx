@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2Icon } from "lucide-react";
+import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { useCurrency } from "@/components/currency";
@@ -1115,12 +1116,22 @@ export function ListingDetail({
               <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{productTypeLabel(listing.productType)}</span>
             ) : null}
             {isDrop && drop ? (
-              <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">
-                {drop.status === "live" ? "🔴 LIVE DROP" : drop.status === "sold-out" ? "Drop · sold out" : "Drop"}
+              <span className="ml-2 inline-flex items-center gap-1.5 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">
+                {drop.status === "live" ? (
+                  <>
+                    <LiveDot /> LIVE DROP
+                  </>
+                ) : drop.status === "sold-out" ? (
+                  "Drop · sold out"
+                ) : (
+                  "Drop"
+                )}
               </span>
             ) : null}
             {verify?.status === "verified" ? (
-              <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">✓ Verified owner</span>
+              <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-xs text-[#bfe3b8]">
+                <ShieldIcon className="size-3.5 shrink-0" /> Verified owner
+              </span>
             ) : null}
             {showTimestampBadge ? (
               <span className="ml-2 rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-2 py-0.5 text-xs font-medium text-[#ecd0ab]">{TIMESTAMP_BADGE_LABEL}</span>

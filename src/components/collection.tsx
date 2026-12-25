@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
+import { PokeballIcon, SwordIcon } from "@/components/charsi-icons";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
 import { Pressable } from "@/components/ui/ripple";
@@ -315,8 +316,8 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
             </Button>
           </span>
           {listable ? (
-            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto shrink-0 whitespace-nowrap text-sm text-[#ecd0ab] hover:underline">
-              List this copy
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm text-[#ecd0ab] hover:underline">
+              <SwordIcon className="size-4 shrink-0" /> List this copy
             </Pressable>
           ) : null}
           <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={() => onRemove(entry)}>
@@ -540,9 +541,10 @@ function Holdings({
             {entries === null ? (
               <CollectionGridSkeleton />
             ) : shown.length === 0 ? (
-              <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
-                {entries.length === 0 ? empty : "Nothing matches these filters."}
-              </p>
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
+                {entries.length === 0 ? <PokeballIcon className="size-10 shrink-0 text-[#d4a574]" label="Nothing here yet" /> : null}
+                <p>{entries.length === 0 ? empty : "Nothing matches these filters."}</p>
+              </div>
             ) : (
               <ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {/*

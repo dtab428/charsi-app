@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { AnvilIcon } from "@/components/charsi-icons";
 import { useMe } from "@/components/account-menu";
 
 /**
@@ -442,9 +443,9 @@ export function LandingPage() {
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link
               href={JOIN_HREF}
-              className="inline-flex h-11 items-center rounded-full bg-primary px-6 text-base font-medium text-primary-foreground"
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-base font-medium text-primary-foreground"
             >
-              Add Charsi to your server
+              <AnvilIcon className="size-5 shrink-0" /> Add Charsi to your server
             </Link>
             <Link
               href="#tour"

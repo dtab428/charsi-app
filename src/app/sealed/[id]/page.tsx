@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ExternalLink } from "lucide-react";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ListingSalesView } from "@/components/listing-sales";
@@ -56,9 +57,9 @@ export default async function Page({ params }: { params: Params }) {
             href={sealedEbaySearchUrl(product)}
             target="_blank"
             rel="noreferrer"
-            className="min-h-11 rounded-full border border-white/10 px-5 py-2.5 text-sm text-[#f3ecdf] transition-colors hover:bg-white/5"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/10 px-5 py-2.5 text-sm text-[#f3ecdf] transition-colors hover:bg-white/5"
           >
-            Search eBay ↗
+            Search eBay <ExternalLink className="size-4 shrink-0" aria-hidden />
           </a>
           <Link href="/sealed" className="text-sm text-[#d4a574] underline underline-offset-4">
             All sealed products
