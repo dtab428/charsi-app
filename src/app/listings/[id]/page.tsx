@@ -17,6 +17,7 @@ import { dropView, getDropInfo } from "@/lib/drops";
 
 type Params = Promise<{ id: string }>;
 import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
+import { getSellerUsername } from "@/lib/seller-username";
 import { feeFramingLine } from "@/lib/server-billing";
 import { refreshRoleBadgesIfStale, roleBadgeDisplay } from "@/lib/role-badges";
 
@@ -87,6 +88,11 @@ export default async function ListingPage({
   // web, so the role part is not counted here; Discord embeds count
   // it. A missing 009 reads as no sales yet, never an error page.
   const reputation = await getSellerReputation(listing.sellerId).catch(() => null);
+  // Dec 25: the seller's Discord username (dtab428) — shown next to
+  // the display name wherever contact happens, so buyers can find the
+  // seller on Discord. Best-effort; a missing handle reads as null
+  // and the page simply shows the display name.
+  const sellerDiscordUsername = await getSellerUsername(listing.sellerId).catch(() => null);
   // Slice 18C (§34.7): the listing's live price for the sales section
   // — the current bid on an auction (or the starting bid before the
   // first bid), the ask on a fixed-price listing. Non-card listings
@@ -126,6 +132,7 @@ export default async function ListingPage({
               : null
           }
           sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
+          sellerDiscordUsername={sellerDiscordUsername}
           roleBadges={roleBadges.map(roleBadgeDisplay)}
           feeFraming={user?.id === listing.sellerId ? feeFramingLine() : null}
         />

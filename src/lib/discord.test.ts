@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMEmbeds, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMEmbeds, discordConfigured, fetchDiscordHandle, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -210,5 +210,41 @@ describe("sendChannelMessage", () => {
     const badId = await sendChannelMessage("not-a-channel", [{ title: "Drop live" }]);
     assert.equal(badId.ok, false);
     assert.equal(calls.length, 1);
+  });
+});
+
+describe("fetchDiscordHandle", () => {
+  const realFetch = globalThis.fetch;
+  let userPayload: unknown = { username: "dtab428", global_name: "Vexius" };
+
+  before(() => {
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).endsWith("/users/148966559056920577")) {
+        return { ok: true, status: 200, json: async () => userPayload } as unknown as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("returns the raw username, not the display name", async () => {
+    process.env.DISCORD_BOT_TOKEN = "Bot test-token";
+    userPayload = { username: "dtab428", global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), "dtab428");
+  });
+
+  it("returns null without a token, for a bad id, and for a bad username", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
+    process.env.DISCORD_BOT_TOKEN = "Bot test-token";
+    assert.equal(await fetchDiscordHandle("not-an-id"), null);
+    userPayload = { username: "has space", global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
+    userPayload = { global_name: "Vexius" };
+    assert.equal(await fetchDiscordHandle("148966559056920577"), null);
   });
 });
