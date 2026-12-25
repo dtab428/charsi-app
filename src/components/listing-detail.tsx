@@ -25,6 +25,7 @@ import {
   TIMESTAMP_BADGE_NOTE,
 } from "@/lib/timestamp-photo";
 import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
+import { preparePhotoFile } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
@@ -196,6 +197,12 @@ export function ListingDetail({
   const displayTitle = displayTitleForListing({ productType: listing.productType, title: listing.title, cardName: card?.name ?? null });
   const fulfillment = fulfillmentForProductType(listing.productType);
   const finish = finishOf(listing.printSlug);
+  // The catalog fallback matches the listing's print — a holo listing
+  // saved on the non-holo number shows the holo twin's scan, never the
+  // flat one (Skyridge Umbreon #32 vs H30). The server computes it in
+  // toPublicListing; card.large is the safety net for rows built before
+  // it existed.
+  const catalogImage = listing.catalogImage || card?.large || "";
   const condition =
     listing.kind === "graded" && listing.company && listing.grade
       ? `${listing.company} ${listing.grade}`
@@ -614,11 +621,12 @@ export function ListingDetail({
     router.push("/listings");
   }
 
-  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Bad picks are rejected here, before the upload, with the same limits the route enforces. */
+  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos are shrunk on-device to a WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. */
   async function uploadSellerPhotos(files: FileList | null) {
     const picked = [...(files ?? [])];
     if (picked.length === 0) return;
-    const valid = picked.filter((file) => isListingPhotoFile(file));
+    const prepared = await Promise.all(picked.map((file) => preparePhotoFile(file)));
+    const valid = prepared.filter((file) => isListingPhotoFile(file));
     if (valid.length === 0) {
       setPhotoError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
       return;
@@ -947,11 +955,11 @@ export function ListingDetail({
               photos={listing.photos}
               alt={displayTitle}
               fallback={
-                card ? <CardPicture src={card.large} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
+                card ? <CardPicture src={catalogImage} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" /> : <div className="aspect-[480/670] rounded-xl bg-white/10" />
               }
             />
           ) : card ? (
-            <CardPicture src={card.large} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
+            <CardPicture src={catalogImage} alt={card.name} finish={finish} badge width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
           ) : (
             <div className="aspect-[480/670] rounded-xl bg-white/10" />
           )}
