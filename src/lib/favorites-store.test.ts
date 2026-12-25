@@ -44,7 +44,7 @@ function recent(overrides: Partial<RecentListing> = {}): RecentListing {
 }
 
 function favorite(overrides: Partial<Favorite> = {}): Favorite {
-  return { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null, ...overrides };
+  return { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true, ...overrides };
 }
 
 const SINCE = new Date("2026-12-02T00:00:00.000Z");
@@ -57,9 +57,9 @@ test("favoritesFromEntries dedupes and uses '' for a favorite with no printing",
     entry({ id: "d", cardId: "base1-4", printing: "holofoil" }),
   ]);
   assert.deepEqual(favorites, [
-    { cardId: "fossil-4", printSlug: "1st-edition-holo", grade: null, maxPriceCents: null },
-    { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null },
-    { cardId: "base1-4", printSlug: "holofoil", grade: null, maxPriceCents: null },
+    { cardId: "fossil-4", printSlug: "1st-edition-holo", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true },
+    { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true },
+    { cardId: "base1-4", printSlug: "holofoil", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true },
   ]);
 });
 
@@ -157,9 +157,30 @@ test("favoritesFromEntries carries a graded entry's grade and a watch's max pric
     entry({ id: "b", kind: "raw", company: null, grade: null, printing: null }),
   ]);
   assert.deepEqual(favorites, [
-    { cardId: "fossil-4", printSlug: "", grade: { company: "PSA", grade: "8" }, maxPriceCents: 120000 },
-    { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null },
+    { cardId: "fossil-4", printSlug: "", grade: { company: "PSA", grade: "8" }, maxPriceCents: 120000, notifyNew: true, notifySold: true },
+    { cardId: "fossil-4", printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true },
   ]);
+});
+
+test("favoritesFromEntries carries a wishlist entry's alert toggles, defaulting to on", () => {
+  const favorites = favoritesFromEntries([
+    entry({ id: "a", notifyNew: false }),
+    entry({ id: "b", cardId: "base1-4", notifySold: false }),
+    entry({ id: "c", cardId: "base1-5", notifyNew: true, notifySold: true }),
+  ]);
+  assert.deepEqual(
+    favorites.map((favorite) => [favorite.notifyNew, favorite.notifySold]),
+    [
+      [false, true],
+      [true, false],
+      [true, true],
+    ],
+  );
+});
+
+test("matchNewListings never alerts for a favorite with new-listing alerts off", () => {
+  const matched = matchNewListings([favorite({ notifyNew: false })], [recent()], new Set(), SINCE);
+  assert.deepEqual(matched, []);
 });
 
 test("matchNewListings only fires a grade-scoped favorite for listings at that grade", () => {

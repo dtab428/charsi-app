@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMEmbeds, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMComponents, buildAlertDMContent, buildAlertDMEmbeds, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -53,27 +53,87 @@ describe("buildAlertDMEmbeds", () => {
     assert.deepEqual(buildAlertDMEmbeds([]), []);
   });
 
-  it("one listing becomes one embed with a link and price", () => {
+  it("one listing becomes one embed with the card identity, fields, and link", () => {
     const [embed] = buildAlertDMEmbeds([listing()]) as [DiscordEmbed];
-    assert.equal(embed.title, "1 new listing for your wishlist");
-    assert.match(embed.description ?? "", /Karen's Umbreon/);
-    assert.match(embed.description ?? "", /\$123\.45/);
-    assert.match(embed.description ?? "", /https:\/\/www\.ebay\.com\/itm\/1/);
+    assert.match(embed.title ?? "", /Karen's Umbreon/);
+    assert.equal(embed.url, "https://www.ebay.com/itm/1");
+    const fields = Object.fromEntries((embed.fields ?? []).map((field) => [field.name, field.value]));
+    assert.equal(fields.Price, "$123.45");
+  });
+
+  it("a rich listing carries set, number, grade, and thumbnail as fields", () => {
+    const [embed] = buildAlertDMEmbeds([
+      listing({
+        cardName: "Rayquaza ex",
+        printLabel: "reverse holo",
+        priceCents: 6999,
+        setName: "EX Deoxys",
+        setNumber: "22",
+        gradeLabel: "PSA 8",
+        thumbnailUrl: "https://images.example/rayquaza.jpg",
+      }),
+    ]) as [DiscordEmbed];
+    assert.match(embed.title ?? "", /Rayquaza ex — EX Deoxys #22 · reverse holo · PSA 8/);
+    const fields = Object.fromEntries((embed.fields ?? []).map((field) => [field.name, field.value]));
+    assert.equal(fields.Set, "EX Deoxys");
+    assert.equal(fields.Number, "22");
+    assert.equal(fields.Grade, "PSA 8");
+    assert.equal(fields.Price, "$69.99");
+    assert.equal(embed.thumbnail?.url, "https://images.example/rayquaza.jpg");
   });
 
   it("a listing without a price says so instead of $0.00", () => {
     const [embed] = buildAlertDMEmbeds([listing({ priceCents: 0 })]) as [DiscordEmbed];
-    assert.match(embed.description ?? "", /price not shown/);
+    const fields = Object.fromEntries((embed.fields ?? []).map((field) => [field.name, field.value]));
+    assert.equal(fields.Price, "price not shown");
   });
 
-  it("long lists truncate under Discord's 4096-character cap", () => {
+  it("long lists cap at ten embeds plus a more-listings embed", () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       listing({ cardName: `Test Card Number ${i} With A Fairly Long Name`, url: `https://www.ebay.com/itm/${i}` }),
     );
     const embeds = buildAlertDMEmbeds(many);
-    assert.equal(embeds.length, 1);
-    assert.ok((embeds[0]?.description?.length ?? 0) <= 4096);
-    assert.match(embeds[0]?.description ?? "", /more new listings/);
+    assert.equal(embeds.length, 11);
+    for (const embed of embeds) assert.ok((embed.description?.length ?? 0) <= 4096);
+    assert.match(embeds[10]?.title ?? "", /…and 50 more new listings/);
+  });
+
+  // Dec 25, ~01:43am: the Shining Mew alert read "ひかるミュウ" — a raw
+  // Japanese catalog name. The embed title and button use the English
+  // listing title instead.
+  it("a Japanese catalog name falls back to the listing's English title", () => {
+    const shiny = listing({
+      cardName: "ひかるミュウ",
+      printLabel: "",
+      priceCents: 192992,
+      setName: "CoroCoro Comic Promos",
+      setNumber: "151",
+      gradeLabel: "PSA 8",
+      listingTitle: "2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded",
+    });
+    const [embed] = buildAlertDMEmbeds([shiny]) as [DiscordEmbed];
+    assert.doesNotMatch(embed.title ?? "", /ひかるミュウ/);
+    assert.match(embed.title ?? "", /2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded — CoroCoro Comic Promos #151 · PSA 8/);
+    const [row] = buildAlertDMComponents([shiny]);
+    assert.doesNotMatch(row?.components?.[0]?.label ?? "", /ひかるミュウ/);
+    assert.match(row?.components?.[0]?.label ?? "", /Shining Mew/);
+  });
+
+  it("the DM content talks like a person, and every listing gets a link button", () => {
+    assert.equal(buildAlertDMContent([listing()]), "Hey — here's what just showed up for you:");
+    assert.equal(buildAlertDMContent([]), "");
+    const rows = buildAlertDMComponents([listing(), listing({ cardName: "Charizard", url: "https://www.ebay.com/itm/2" })]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.components?.length, 2);
+    assert.equal(rows[0]?.components?.[0]?.label, "View Karen's Umbreon · $123.45");
+    assert.equal(rows[0]?.components?.[0]?.style, 5);
+    assert.equal(rows[0]?.components?.[0]?.url, "https://www.ebay.com/itm/1");
+    // Six listings spill into a second row of five + one.
+    const six = Array.from({ length: 6 }, (_, i) => listing({ url: `https://www.ebay.com/itm/${i}` }));
+    assert.equal(buildAlertDMComponents(six).length, 2);
+    assert.equal(buildAlertDMComponents(six)[0]?.components?.length, 5);
+    assert.equal(buildAlertDMComponents(six)[1]?.components?.length, 1);
+    assert.deepEqual(buildAlertDMComponents([]), []);
   });
 
   // Slice 9: the timestamp-photo badge in Discord embeds — "photo

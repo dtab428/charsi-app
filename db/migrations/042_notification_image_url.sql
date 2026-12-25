@@ -1,0 +1,25 @@
+-- Rich alert content (Dan, Dec 25 ~01:28am): the notification feed
+-- carries a thumbnail per row, so the bell shows the card itself, not
+-- just its name. Apply after db/migrations/035_slice22_notifications.sql.
+-- In the Neon SQL Editor, paste this whole file and run it. It is
+-- safe to run twice: every statement is IF NOT EXISTS. No real user
+-- data is created here.
+--
+-- image_url: the listing's own photo first, else the catalog art —
+-- whatever the alert's thumbnail was at send time. Nullable: events
+-- with no picture (offers, tickets) carry NULL, and the bell renders
+-- them as before. Rows written before this migration are also NULL,
+-- so the bell shows them without a thumbnail until a new alert
+-- arrives.
+--
+-- The code that writes this column (src/lib/notifications.ts,
+-- insertNotificationRow) retries the insert WITHOUT image_url when
+-- the column is missing (42703), and the bell's select does the same
+-- — so this migration can land after the code deploys without
+-- breaking delivery or the bell.
+--
+-- Numbering: 038 is the Discord backfill (merged as PR #76),
+-- 039 is staged by subscription-cancel, 040 by fake-watch, 041 by
+-- card-aliases — this file is 042 so it applies cleanly in any merge
+-- order; the column is idempotent either way.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS image_url TEXT;

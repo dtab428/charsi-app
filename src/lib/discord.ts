@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { AlertListing } from "./email";
+import { alertDisplayName, alertListingPriceText, alertListingTitle, alertListingUnresolvedNote, type AlertListing } from "./email";
 import { SELLER_BADGE_LABEL } from "./seller-badge";
 import { TIMESTAMP_BADGE_LABEL, TIMESTAMP_BADGE_NOTE_SHORT } from "./timestamp-photo";
 
@@ -27,6 +27,7 @@ export type DiscordEmbed = {
   url?: string;
   color?: number;
   image?: { url: string };
+  thumbnail?: { url: string };
   fields?: DiscordEmbedField[];
   footer?: { text: string };
 };
@@ -89,50 +90,101 @@ function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-function alertLine(listing: AlertListing): string {
-  const label = listing.printLabel ? `${listing.cardName} · ${listing.printLabel}` : listing.cardName;
-  const price = (listing.priceCents ?? 0) > 0 ? dollars(listing.priceCents as number) : "price not shown";
+function alertEmbed(listing: AlertListing, footer: string | null): DiscordEmbed {
+  const title = truncateEmbedText(alertListingTitle(listing), 256);
+  const fields: DiscordEmbedField[] = [];
+  if (listing.setName) fields.push({ name: "Set", value: truncateEmbedText(listing.setName, 256), inline: true });
+  if (listing.setNumber) fields.push({ name: "Number", value: truncateEmbedText(listing.setNumber, 256), inline: true });
+  if (listing.gradeLabel) fields.push({ name: "Grade", value: truncateEmbedText(listing.gradeLabel, 256), inline: true });
+  fields.push({ name: "Price", value: alertListingPriceText(listing), inline: true });
+  const unresolved = alertListingUnresolvedNote(listing);
   // Slice 9: the timestamp-photo badge, in the same honest words as the
   // web listing page — "photo included", never "verified" or a guarantee.
   const badge = listing.timestampPhotoIncluded ? ` · ${TIMESTAMP_BADGE_LABEL}` : "";
   // Slice 12: the Seller badge — a trust signal, never a guarantee.
   const sellerBadge = listing.sellerBadged ? ` · ${SELLER_BADGE_LABEL}` : "";
-  return `- [${label}](${listing.url}) — ${price}${badge}${sellerBadge}`;
+  const description = [unresolved, badge || sellerBadge ? `${badge}${sellerBadge}`.replace(/^ · /, "") : null]
+    .filter(Boolean)
+    .join("\n");
+  const thumbnail =
+    listing.thumbnailUrl?.trim() && /^https?:\/\//.test(listing.thumbnailUrl.trim()) ? { url: listing.thumbnailUrl.trim() } : undefined;
+  return {
+    title,
+    description: description || undefined,
+    url: listing.url,
+    color: CHARSI_GOLD,
+    thumbnail,
+    fields: fields.length > 0 ? fields : undefined,
+    footer: footer ? { text: footer } : undefined,
+  };
 }
 
 /**
- * Pure: one DM embed for a user's fresh listings. Discord caps an embed
- * description at 4096 characters, so long lists are cut off with a
- * "+N more" note instead of failing the send.
+ * Pure: the human intro for a wishlist DM (Dec 25, ~01:30am — Dan:
+ * the bot should talk like a person, not a bullet list). The message
+ * content carries the voice; the embeds underneath carry the facts.
+ */
+export function buildAlertDMContent(listings: AlertListing[]): string {
+  if (listings.length === 0) return "";
+  return "Hey — here's what just showed up for you:";
+}
+
+/**
+ * Pure: one link button per alerted listing (Dec 25, ~01:30am — the
+ * old inline text links were hard to tap on a phone). Each button is a
+ * big tappable target that opens that listing. Discord allows 5
+ * buttons per action row; a message holds at most 5 rows, so the
+ * buttons cover the same listings the embeds show (max 10).
+ */
+export function buildAlertDMComponents(listings: AlertListing[]): DiscordComponent[] {
+  const shown = listings.slice(0, 10);
+  if (shown.length === 0) return [];
+  const rows: DiscordComponent[] = [];
+  for (let i = 0; i < shown.length; i += 5) {
+    rows.push({
+      type: 1,
+      components: shown.slice(i, i + 5).map((listing) => ({
+        type: 2,
+        style: 5,
+        // The price rides on the label: four listings of one card
+        // ("Rayquaza ex" x4) need tell-apart buttons, not four
+        // identical "View Rayquaza ex" labels.
+        label: truncateEmbedText(`View ${alertDisplayName(listing)} · ${alertListingPriceText(listing)}`, 80),
+        url: listing.url,
+      })),
+    });
+  }
+  return rows;
+}
+
+/**
+ * Pure: one DM embed per fresh listing (Dec 25, ~01:28am — the old
+ * single embed said only "Rayquaza — $price" per line and Dan could
+ * not tell four Rayquazas apart). Each embed carries the card name,
+ * set, set number, grade, price, a thumbnail, and the listing link.
+ * Discord caps a message at 10 embeds; beyond that the last embed
+ * notes how many more there are. An unresolved card says so instead
+ * of guessing a set or number.
  */
 export function buildAlertDMEmbeds(listings: AlertListing[]): DiscordEmbed[] {
   if (listings.length === 0) return [];
-  const count = listings.length;
-  const title = count === 1 ? "1 new listing for your wishlist" : `${count} new listings for your wishlist`;
-  const lines: string[] = [];
-  let shown = 0;
-  for (const listing of listings) {
-    const line = alertLine(listing);
-    // Leave room for the "+N more" note and stay under Discord's 4096 cap.
-    if (lines.join("\n").length + line.length + 1 > 3900) break;
-    lines.push(line);
-    shown += 1;
-  }
-  if (shown < count) lines.push(`…and ${count - shown} more new listing${count - shown === 1 ? "" : "s"} — see them on Charsi.`);
+  const shown = listings.slice(0, 10);
   // Slice 9: when a badge is shown, the footer says what it means —
   // possession at photo time, not a guarantee — so the DM never
   // oversells it.
   const footer = listings.some((listing) => listing.timestampPhotoIncluded)
     ? `You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page. ${TIMESTAMP_BADGE_NOTE_SHORT}`
     : "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page.";
-  return [
-    {
-      title,
-      description: lines.join("\n"),
+  const embeds = shown.map((listing, index) => alertEmbed(listing, index === shown.length - 1 ? footer : null));
+  if (listings.length > shown.length) {
+    const extra = listings.length - shown.length;
+    embeds.push({
+      title: `…and ${extra} more new listing${extra === 1 ? "" : "s"}`,
+      description: "See them all on Charsi.",
       color: CHARSI_GOLD,
-      footer: { text: footer },
-    },
-  ];
+    });
+  }
+  return embeds;
 }
 
 function discordError(status: number): string {
@@ -176,6 +228,16 @@ export async function sendChannelMessage(channelId: string, embeds: DiscordEmbed
 
 function truncateEmbedText(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/**
+ * Pure: the link button for a notification DM (Dec 25, ~01:30am — a
+ * big tappable target on a phone beats the inline "[View on Charsi]"
+ * text link). One row, one button; no button when there is no link.
+ */
+export function buildNotificationDMComponents(link: string): DiscordComponent[] {
+  if (!link.trim()) return [];
+  return [{ type: 1, components: [{ type: 2, style: 5, label: "View on Charsi", url: link.trim() }] }];
 }
 
 /**
@@ -282,13 +344,15 @@ export async function getGuildMemberRoleNames(guildId: string, userId: string): 
  * users it shares a server with (or who DM'd it first) — a 403 here is
  * the normal signal for that, and the caller falls back to email.
  * `components` (slice 8: yes/no buttons on the sale-removal prompt)
- * ride on the same message when given.
+ * ride on the same message when given. `content` (Dec 25, ~01:30am)
+ * is the human intro line above the embeds — the bot talks like a
+ * person, the embeds carry the facts.
  */
-export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], components?: DiscordComponent[]): Promise<DiscordSendResult> {
+export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], components?: DiscordComponent[], content?: string): Promise<DiscordSendResult> {
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!token) return { configured: false, ok: false };
   if (!/^[0-9]{5,25}$/.test(userId)) return { configured: true, ok: false, error: "Not a Discord user id." };
-  if (embeds.length === 0 && (components ?? []).length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  if (embeds.length === 0 && (components ?? []).length === 0 && !content?.trim()) return { configured: true, ok: false, error: "Nothing to send." };
   const headers = { authorization: `Bot ${token}`, "content-type": "application/json" };
   try {
     const open = await fetch(`${DISCORD_API}/users/@me/channels`, {
@@ -303,7 +367,7 @@ export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], comp
     const send = await fetch(`${DISCORD_API}/channels/${channel.id}/messages`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ embeds, ...(components ? { components } : {}) }),
+      body: JSON.stringify({ embeds, ...(components ? { components } : {}), ...(content?.trim() ? { content: content.trim() } : {}) }),
       signal: AbortSignal.timeout(10000),
     });
     if (!send.ok) return { configured: true, ok: false, error: discordError(send.status) };

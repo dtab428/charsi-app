@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { SiteHeader } from "@/components/account-menu";
 import { HoldingsProvider, HoldingToggles } from "@/components/holding-toggles";
 import { AddToCollection } from "@/components/add-to-collection";
+import { WishlistAlertToggles } from "@/components/wishlist-alert-toggles";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
 import { CharsiListings } from "@/components/charsi-listings";
@@ -194,6 +195,7 @@ export function CardPage({
               variant="default"
               key={`${filters.condition}-${filters.grade}-${filters.wear}-${activeKey}`}
             />
+            <WishlistAlertToggles cardId={card.id} />
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 text-sm">
               {facts(card).map(([label, value]) => (
                 <div key={label} className="contents">

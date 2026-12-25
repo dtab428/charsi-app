@@ -236,7 +236,7 @@ describe("filterNewEbayListings dedupe and freshness", () => {
   }
 
   function candidate(cardId: string, itemId: string | null, listedAt: string | null): EbayCandidate {
-    return { favorite: { cardId, printSlug: "", grade: null, maxPriceCents: null }, listing: listing(itemId, listedAt) };
+    return { favorite: { cardId, printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true }, listing: listing(itemId, listedAt) };
   }
 
   it("keeps fresh unsent rows and drops sent, stale, dateless, id-less and duplicate rows", () => {
@@ -282,6 +282,38 @@ describe("toAlertListing", () => {
     });
     assert.equal(toAlertListing({ ...row, price: null }, "Dark Dragonite", "").priceCents, 0);
   });
+
+  it("passes the listing's English title through as the name fallback", () => {
+    const row: Listing = {
+      title: "2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded",
+      url: "https://www.ebay.com/itm/999",
+      image: null,
+      price: 1929.92,
+      currency: "USD",
+      bids: 0,
+      endsAt: null,
+      listedAt: "2026-12-25T06:00:00.000Z",
+      shipping: null,
+      condition: null,
+      itemId: "v1|mew-fresh|0",
+    };
+    // Dec 25, ~01:43am: the alert read "ひかるミュウ" because the
+    // eBay path used the catalog's raw name. The English display name
+    // ("Shining Mew") is the cardName; the listing title rides along
+    // so the alert can fall back to it.
+    const alert = toAlertListing(row, "Shining Mew", "Holo", {
+      setName: "CoroCoro Comic Promos",
+      setNumber: "151",
+      gradeLabel: "PSA 8",
+      listingTitle: row.title,
+    });
+    assert.equal(alert.cardName, "Shining Mew");
+    assert.equal(alert.listingTitle, "2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded");
+    assert.equal(alert.setName, "CoroCoro Comic Promos");
+    assert.equal(alert.setNumber, "151");
+    assert.equal(alert.gradeLabel, "PSA 8");
+    assert.equal(alert.priceCents, 192992);
+  });
 });
 
 describe("filterNewEbayListings max price (slice 5)", () => {
@@ -306,10 +338,10 @@ describe("filterNewEbayListings max price (slice 5)", () => {
 
   it("drops rows over the favorite's max price, and unpriced rows when capped", () => {
     const candidates: EbayCandidate[] = [
-      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|under|0", 30) },
-      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|over|0", 30.01) },
-      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000 }, listing: listing("v1|unpriced|0", null) },
-      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: null }, listing: listing("v1|uncapped|0", 9999) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000, notifyNew: true, notifySold: true }, listing: listing("v1|under|0", 30) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000, notifyNew: true, notifySold: true }, listing: listing("v1|over|0", 30.01) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: 3000, notifyNew: true, notifySold: true }, listing: listing("v1|unpriced|0", null) },
+      { favorite: { cardId: "np-39", printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true }, listing: listing("v1|uncapped|0", 9999) },
     ];
     const kept = filterNewEbayListings(candidates, new Set(), since);
     assert.deepEqual(

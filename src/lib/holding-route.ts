@@ -7,6 +7,7 @@ import {
   listCollection,
   removeFromCollection,
   setCert,
+  setNotifyFlags,
   setQuantity,
   type Bucket,
   type CollectionEntry,
@@ -93,9 +94,13 @@ export function holdingRoute(bucket: Bucket, name: string) {
 
       const printing = typeof input.printing === "string" && /^[a-z0-9-]{1,40}$/.test(input.printing) ? input.printing : null;
       const wear = input.kind === "raw" && isWear(typeof input.wear === "string" ? input.wear : null) ? asWear(typeof input.wear === "string" ? input.wear : null) : null;
+      // Alert toggles (Dec 25, ~02:46am): a wishlist save can arrive
+      // with them already set (card-page dialog); absent means on.
+      const notifyNew = typeof input.notifyNew === "boolean" ? input.notifyNew : undefined;
+      const notifySold = typeof input.notifySold === "boolean" ? input.notifySold : undefined;
 
       try {
-        const entries = await addToCollection(checked.user.id, { cardId, kind: input.kind, company, grade, printing, quantity, wear, certNumber }, bucket);
+        const entries = await addToCollection(checked.user.id, { cardId, kind: input.kind, company, grade, printing, quantity, wear, certNumber, notifyNew, notifySold }, bucket);
         // Resolve the official slab photo once per cert and cache it on
         // the entry. A failed lookup leaves the cert in place with no
         // photos — the add still succeeds.
@@ -143,6 +148,19 @@ export function holdingRoute(bucket: Bucket, name: string) {
         }
         const updated = await setCert(checked.user.id, entry.id, certNumber, slabPhotos, bucket);
         if (!updated) return Response.json({ error: "That didn’t save." }, { status: 503 });
+        return Response.json({ entries: view(updated) }, { headers: noStore });
+      }
+      // Flip the per-copy alert toggles (Dec 25, ~02:46am): "notify me
+      // on new listings" / "notify me when one sells" for one wishlist
+      // copy. Absent flags keep their current value.
+      if ((typeof input.notifyNew === "boolean" || typeof input.notifySold === "boolean") && !Number.isInteger(input.quantity)) {
+        const updated = await setNotifyFlags(
+          checked.user.id,
+          input.id,
+          { notifyNew: typeof input.notifyNew === "boolean" ? input.notifyNew : undefined, notifySold: typeof input.notifySold === "boolean" ? input.notifySold : undefined },
+          bucket,
+        );
+        if (!updated) return Response.json({ error: "That copy isn’t saved any more." }, { status: 404 });
         return Response.json({ entries: view(updated) }, { headers: noStore });
       }
       if (!Number.isInteger(input.quantity)) {

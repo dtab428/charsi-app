@@ -141,13 +141,30 @@ export function filterNewEbayListings(candidates: EbayCandidate[], sentIds: Set<
   });
 }
 
-/** One eBay row as an alert-email line. eBay prices are dollars; the email wants cents. */
-export function toAlertListing(listing: Listing, cardName: string, printLabelText: string): AlertListing {
+/**
+ * One eBay row as an alert-email line. eBay prices are dollars; the email wants cents.
+ * `extra` (Dec 25, ~01:28am) carries the rich identity — set, set number,
+ * grade, thumbnail — from the catalog card + the eBay image, so four
+ * listings of one card stop reading as four identical "Rayquaza — $price"
+ * lines. Omitted extra keeps the old four-field shape.
+ */
+export function toAlertListing(
+  listing: Listing,
+  cardName: string,
+  printLabelText: string,
+  extra?: { setName?: string; setNumber?: string; gradeLabel?: string; thumbnailUrl?: string | null; unresolved?: boolean; listingTitle?: string },
+): AlertListing {
   return {
     cardName,
     printLabel: printLabelText,
     priceCents: listing.price == null ? 0 : Math.round(listing.price * 100),
     url: listing.url,
+    ...(extra?.setName ? { setName: extra.setName } : {}),
+    ...(extra?.setNumber ? { setNumber: extra.setNumber } : {}),
+    ...(extra?.gradeLabel ? { gradeLabel: extra.gradeLabel } : {}),
+    ...(extra?.thumbnailUrl ? { thumbnailUrl: extra.thumbnailUrl } : {}),
+    ...(extra?.unresolved ? { unresolved: true } : {}),
+    ...(extra?.listingTitle ? { listingTitle: extra.listingTitle } : {}),
   };
 }
 
@@ -232,8 +249,26 @@ export async function findNewEbayListings(
   const fresh = filterNewEbayListings(candidates, sentIds, since);
   return {
     alertListings: fresh.map(({ favorite, listing }) => {
-      const cardName = catalog.cards.find((card) => card.id === favorite.cardId)?.name ?? favorite.cardId;
-      return toAlertListing(listing, cardName, printLabel(favorite.printSlug || null));
+      const raw = catalog.cards.find((card) => card.id === favorite.cardId);
+      // English display name (Dec 25, ~01:43am — the Shining Mew alert
+      // read "ひかるミュウ" because this used raw.name): toPublic
+      // returns the catalog alias ("Shining Mew") for Japanese cards,
+      // and the set alias ("CoroCoro Comic Promos") the same way.
+      const pub = raw ? toPublic(catalog, raw) : null;
+      const cardName = pub?.name ?? favorite.cardId;
+      // Rich identity (Dec 25, ~01:28am): set + number from the catalog,
+      // the watched grade (the Browse search was already grade-filtered),
+      // the eBay photo first with the catalog art as the fallback.
+      // The listing's own English title rides along as the fallback
+      // when the catalog has no English name for the card.
+      return toAlertListing(listing, cardName, printLabel(favorite.printSlug || null), {
+        setName: pub?.setName,
+        setNumber: pub?.number,
+        gradeLabel: favorite.grade ? `${favorite.grade.company} ${favorite.grade.grade}` : undefined,
+        thumbnailUrl: listing.image ?? pub?.small ?? undefined,
+        unresolved: raw ? undefined : true,
+        listingTitle: listing.title,
+      });
     }),
     sentRows: fresh.map(({ favorite, listing }) => ({
       ebayItemId: listing.itemId as string,

@@ -59,6 +59,8 @@ function favorite(overrides: Partial<Favorite> = {}): Favorite {
     printSlug: "",
     grade: { company: "PSA", grade: "9" },
     maxPriceCents: null,
+    notifyNew: true,
+    notifySold: true,
     ...overrides,
   };
 }
@@ -212,18 +214,27 @@ test("favoriteMatchesSale matches card, print, grade, and cap — forward-only",
   assert.equal(favoriteMatchesSale(favorite({ grade: null }), sale(), null), true);
   // Max price cap.
   assert.equal(favoriteMatchesSale(favorite({ grade: null, maxPriceCents: 100 }), sale(), null), false);
+  // A favorite with sale alerts off never fires, whatever else matches.
+  assert.equal(favoriteMatchesSale(favorite({ notifySold: false }), sale(), null), false);
 });
 
 test("formatSaleAlertBody carries the previous sale for the same card/grade", () => {
   const body = formatSaleAlertBody(sale(), { priceCents: 1750000, soldAt: "2026-12-12T15:00:00.000Z", marketplace: "goldin" });
-  assert.equal(body, "Espeon Star sold for $18800.00 on goldin. Last sold $17500.00 on Dec 12, 2026.");
+  assert.equal(body, "Espeon Star · PSA 9 sold for $18800.00 on goldin. Last sold $17500.00 on Dec 12, 2026.");
   // No previous sale on record: the sentence is omitted, not faked.
-  assert.equal(formatSaleAlertBody(sale(), null), "Espeon Star sold for $18800.00 on goldin.");
+  assert.equal(formatSaleAlertBody(sale(), null), "Espeon Star · PSA 9 sold for $18800.00 on goldin.");
   // A previous sale with no date still shows its price, with no date attached.
   assert.equal(
     formatSaleAlertBody(sale(), { priceCents: 1750000, soldAt: null, marketplace: "ebay" }),
-    "Espeon Star sold for $18800.00 on goldin. Last sold $17500.00.",
+    "Espeon Star · PSA 9 sold for $18800.00 on goldin. Last sold $17500.00.",
   );
+});
+
+// Rich sale alerts (Dec 25, ~01:28am): set and number identify the
+// card, so a sale of one Rayquaza never reads as just "Rayquaza sold".
+test("formatSaleAlertBody names the set and number when the sale carries them", () => {
+  const body = formatSaleAlertBody(sale({ cardName: "Shining Mew", setName: "CoroCoro Comic Promos", setNumber: "151", gradeCompany: "PSA", grade: "8" }), null);
+  assert.equal(body, "Shining Mew — CoroCoro Comic Promos #151 · PSA 8 sold for $18800.00 on goldin.");
 });
 
 test("buildNotificationDMEmbed carries the title, body, and link", () => {
@@ -235,5 +246,14 @@ test("buildNotificationDMEmbed carries the title, body, and link", () => {
 });
 
 test("notification defaults are Discord DM on, everything else off", () => {
-  assert.deepEqual(DEFAULT_NOTIFICATION_PREFERENCES, { discordDm: true, email: false, push: false, sms: false, mutedTypes: [] });
+  assert.deepEqual(DEFAULT_NOTIFICATION_PREFERENCES, {
+    discordDm: true,
+    email: false,
+    push: false,
+    sms: false,
+    mutedTypes: [],
+    digestEnabled: false,
+    digestCadence: "weekly",
+    digestLastSentAt: null,
+  });
 });

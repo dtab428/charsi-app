@@ -1,4 +1,4 @@
-import { getCatalog } from "@/lib/catalog";
+import { getCatalog, toPublic } from "@/lib/catalog";
 import { asCertNumber } from "@/lib/cert";
 import { listCollection } from "@/lib/collection-store";
 import { parseGuildId, parseListingParams } from "@/lib/listing-filters";
@@ -207,7 +207,11 @@ export async function POST(request: Request) {
     // instant watcher event — no publish step to wait for. Non-card
     // products never take this path.
     if (listing.status === "active") {
-      const cardName = getCatalog().cards.find((card) => card.id === entry.cardId)?.name ?? entry.cardId;
+      // English display name (Dec 25, ~01:43am): the catalog alias
+      // ("Shining Mew"), never the raw native name ("ひかるミュウ").
+      const catalog = getCatalog();
+      const rawCard = catalog.cards.find((card) => card.id === entry.cardId);
+      const cardName = rawCard ? toPublic(catalog, rawCard).name : entry.cardId;
       await notifyWatchersForListing(
         {
           id: listing.id,

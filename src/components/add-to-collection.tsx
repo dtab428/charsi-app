@@ -100,6 +100,8 @@ export function AddToCollection({
       toast.success(`${label} ${card.name} saved to ${where}.`, {
         action: { label: "Open", onClick: () => router.push(destination === "collection" ? "/collection" : "/wishlist") },
       });
+      // The card page's wishlist-alert toggles refresh off this.
+      if (destination === "wishlist") window.dispatchEvent(new Event("charsi:wishlist-changed"));
       setOpen(false);
       setQuantity(1);
       setKind(initialCondition === "raw" || initialCondition === "all" ? "raw" : "graded");

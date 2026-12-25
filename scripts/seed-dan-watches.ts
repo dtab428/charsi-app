@@ -1,8 +1,15 @@
 /**
  * Seed Dan's eight scanner-card watches as Charsi watches (Dec 25
- * ~00:04am): 19 wishlist favorites + 19 saved searches from
- * src/lib/dan-watches.ts, Discord DM alerts on, notification
- * preferences with DM on.
+ * ~00:04am): 19 wishlist favorites from src/lib/dan-watches.ts,
+ * Discord DM alerts on, notification preferences with DM on.
+ *
+ * Saved searches are gone (Dec 25, ~02:53am — the wishlist is the
+ * only watch), so this script creates NONE. Instead it reconciles:
+ * it deletes the 19 card-scoped saved searches that used to duplicate
+ * the favorites, so Dan never double-alerts on the same card. Only
+ * searches whose (card, print, grade) matches one of the favorites
+ * are removed — anything else in the table is left alone (the table
+ * itself is NOT deleted; it is deprecated, not dropped).
  *
  *   npx tsx scripts/seed-dan-watches.ts 148966559056920577
  *
@@ -15,20 +22,20 @@
  * equivalents). Run it with the app's env — e.g. `vercel env pull`
  * into .env.local first, or export them from the Vercel dashboard.
  *
- * Requires migration 035 applied in Neon first (saved searches +
- * notification preferences live there). The wishlist favorites and
- * the user_alerts row land without it, but the searches would not
- * save — so apply 033, then run this.
+ * The reconcile reads the saved_searches table, so it needs
+ * migration 035 applied in Neon first. The wishlist favorites and
+ * the user_alerts row land without it, but the reconcile would not
+ * run — so apply 035, then run this.
  *
  * DM delivery needs nothing else: the bot shares the test server
  * with Dan, so it can open a DM to him. (If DMs fail, the likely
  * cause is the stale DISCORD_BOT_TOKEN — the pull fix now surfaces
  * the real status instead of guessing.)
  *
- * Idempotent: re-running it adds only what is missing, so it is safe
- * to run again after a partial failure. Forward-only by construction:
- * favorites and searches are stamped now, so nothing from before the
- * seed ever alerts.
+ * Idempotent: re-running it adds only what is missing and removes
+ * only what still duplicates, so it is safe to run again after a
+ * partial failure. Forward-only by construction: favorites are
+ * stamped now, so nothing from before the seed ever alerts.
  *
  * This script sends NOTHING. No DM, no test ping — the first DM Dan
  * gets from the bot must be a real alert, not a test. Test the DM
@@ -36,15 +43,9 @@
  * user only).
  */
 import { addToCollection, listCollection } from "../src/lib/collection-store";
-import { danWatchFavorites, danWatchSearches } from "../src/lib/dan-watches";
+import { danWatchFavorites } from "../src/lib/dan-watches";
 import { setAlertsForDiscord } from "../src/lib/favorites-store";
-import {
-  createSavedSearch,
-  getNotificationPreferences,
-  listSavedSearches,
-  parseSavedSearchInput,
-  saveNotificationPreferences,
-} from "../src/lib/notifications";
+import { deleteSavedSearch, getNotificationPreferences, listSavedSearches, saveNotificationPreferences } from "../src/lib/notifications";
 
 async function main(): Promise<number> {
   const userId = process.argv[2] ?? "";
@@ -89,53 +90,44 @@ async function main(): Promise<number> {
     favoritesAdded += 1;
   }
 
-  // 2. Saved searches (card-scoped, empty query — Karen's Umbreon has
-  // a Japanese catalog name, so a free-text query would never match).
-  // No max-price cap anywhere: Umbreon ex's $2,000–$2,500 range rides
-  // in the search name, and a cap would drop above-range listings.
+  // 2. Reconcile (Dec 25, ~02:53am — saved searches are gone):
+  // delete the card-scoped saved searches that duplicate the
+  // favorites above, so one listing/sale never alerts twice. Only
+  // precise duplicates go — a search whose (card, print, grade)
+  // matches a favorite. Anything else stays in the (deprecated)
+  // table, untouched. No max-price cap anywhere: Umbreon ex's
+  // $2,000–$2,500 range rides in the watch note, and a cap would
+  // drop above-range listings.
+  const favorites = danWatchFavorites();
   const existingSearches = await listSavedSearches(userId);
-  const hasSearch = (cardId: string, printSlug: string, grade: string): boolean =>
-    existingSearches.some(
-      (search) =>
-        search.cardId === cardId &&
-        (search.printSlug ?? "") === printSlug &&
+  let searchesRemoved = 0;
+  let searchesKept = 0;
+  for (const search of existingSearches) {
+    const duplicatesFavorite = favorites.some(
+      (favorite) =>
+        search.cardId === favorite.cardId &&
+        (search.printSlug ?? "") === favorite.printSlug &&
         (search.gradeCompany ?? "").toUpperCase() === "PSA" &&
-        search.grade === grade,
+        search.grade === favorite.grade,
     );
-  let searchesAdded = 0;
-  let searchesExisting = 0;
-  for (const watch of danWatchSearches()) {
-    if (hasSearch(watch.cardId, watch.printSlug, watch.grade)) {
-      searchesExisting += 1;
+    if (!duplicatesFavorite) {
+      searchesKept += 1;
       continue;
     }
-    const parsed = parseSavedSearchInput({
-      name: watch.name,
-      cardId: watch.cardId,
-      query: "",
-      printSlug: watch.printSlug,
-      gradeCompany: "PSA",
-      grade: watch.grade,
-      notifyNew: true,
-      notifySold: true,
-    });
-    if (!parsed) {
-      console.error(`Could not build the saved search for ${watch.name} — skipped.`);
+    const deleted = await deleteSavedSearch(userId, search.id);
+    if (!deleted) {
+      console.error(`Saved search "${search.name}" did not delete — left in place.`);
+      searchesKept += 1;
       continue;
     }
-    const created = await createSavedSearch(userId, parsed);
-    if (!created) {
-      console.error(`Saved search for ${watch.name} did not save — migration 035 may not be applied yet.`);
-      continue;
-    }
-    searchesAdded += 1;
+    searchesRemoved += 1;
   }
 
   // 3. Alerts on, Discord DM channel (the favorites-alerts cron reads
   // user_alerts; the feed fan-out reads notification_preferences).
   const alerts = await setAlertsForDiscord(userId, { enabled: true, channel: "discord" });
   if (!alerts) {
-    console.error("Could not turn alerts on — the user_alerts row did not save (migration 014?). Favorites and searches above still landed.");
+    console.error("Could not turn alerts on — the user_alerts row did not save (migration 014?). Favorites above still landed.");
   }
   const prefs = await getNotificationPreferences(userId);
   await saveNotificationPreferences(userId, { ...prefs, discordDm: true });
@@ -146,8 +138,8 @@ async function main(): Promise<number> {
         userId,
         favoritesAdded,
         favoritesExisting,
-        searchesAdded,
-        searchesExisting,
+        searchesRemoved,
+        searchesKept,
         alertsOn: alerts?.enabled === true,
         alertsChannel: alerts?.channel ?? null,
       },
