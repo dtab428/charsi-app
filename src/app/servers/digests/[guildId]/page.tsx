@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { DigestRefreshButton } from "@/components/digest-refresh-button";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { getGuildConfig, resolveStorefrontIconUrl } from "@/lib/guild-config";
+import { fetchGuildMember } from "@/lib/discord-guild";
+import { canManageServer, getGuildConfig, isCharsiAdmin, resolveStorefrontIconUrl } from "@/lib/guild-config";
 import { formatPeriodRange, getOrGenerateDigest, periodLabel } from "@/lib/server-digest";
 import {
   discordMessageUrl,
@@ -15,6 +17,7 @@ import {
   snowflakeTime,
   type DigestPeriod,
 } from "@/lib/server-digest-store";
+import { currentUser } from "@/lib/session";
 
 type Params = Promise<{ guildId: string }>;
 type Search = Promise<Record<string, string | string[] | undefined>>;
@@ -92,6 +95,16 @@ export default async function ServerDigestPage({ params, searchParams }: { param
   const searchResults = searchText ? await searchDiscordContent(guildId, searchText, 20).catch(() => []) : [];
   const iconUrl = await resolveStorefrontIconUrl(config).catch(() => null);
 
+  // The "Check again" button is for the server's owner / staff / the
+  // Charsi admin only — everyone else reads the digest as-is. The
+  // refresh route enforces the same check again before regenerating.
+  let canRefresh = false;
+  const viewer = await currentUser().catch(() => null);
+  if (viewer) {
+    const member = await fetchGuildMember(guildId, viewer.id).catch(() => null);
+    canRefresh = canManageServer(viewer.id, config, member?.roles ?? null) || isCharsiAdmin(viewer.id);
+  }
+
   const baseHref = `/servers/digests/${guildId}`;
   const periodHref = (next: DigestPeriod): string => `${baseHref}?period=${next}`;
 
@@ -131,6 +144,7 @@ export default async function ServerDigestPage({ params, searchParams }: { param
             <Link href={`/servers/${guildId}`} className="rounded-full border border-white/15 px-3 py-1 text-xs text-[#b3a694] hover:text-white">
               See this server’s listings →
             </Link>
+            {canRefresh && !start ? <DigestRefreshButton guildId={guildId} period={period} /> : null}
           </div>
         </div>
 

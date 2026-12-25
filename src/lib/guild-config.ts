@@ -465,6 +465,12 @@ export function canManageServer(userId: string, config: GuildConfig, memberRoles
   return config.roleGating.staffRoleIds.some((roleId) => memberRoles.includes(roleId));
 }
 
+/** The Charsi platform admin (Dan) — ADMIN_DISCORD_USER_ID in Vercel. Empty env var means no admin is configured, never an open pass. */
+export function isCharsiAdmin(userId: string): boolean {
+  const admin = process.env.ADMIN_DISCORD_USER_ID?.trim();
+  return Boolean(admin) && admin === userId;
+}
+
 /**
  * Pure: the row values an enlistment writes, from the caller's input plus
  * what Discord says about the guild. Declared categories win; with none
