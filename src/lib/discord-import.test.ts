@@ -59,6 +59,36 @@ describe("planDiscordImport — every post shape (Dec 24)", () => {
     assert.equal(candidate.priceCents, 200000);
   });
 
+  test("community nickname matches: Moonbreon $300 is the Umbreon VMAX (Dec 25)", () => {
+    const plan = planDiscordImport(catalog, post("Moonbreon $300"));
+    assert.equal(plan.candidates.length, 1);
+    const [candidate] = plan.candidates.map(card);
+    assert.equal(candidate.kind, "card");
+    assert.equal(candidate.cardId, "swsh7-215");
+    assert.equal(candidate.priceCents, 30000);
+  });
+
+  test("community nickname plus slab: Bubble Mew PSA 9 is the Paldean Fates Mew ex (Dec 25)", () => {
+    const plan = planDiscordImport(catalog, post("Bubble Mew PSA 9 $500"));
+    assert.equal(plan.candidates.length, 1);
+    const [candidate] = plan.candidates.map(card);
+    assert.equal(candidate.kind, "card");
+    assert.equal(candidate.cardId, "sv4pt5-232");
+    assert.equal(candidate.priceCents, 50000);
+    assert.equal(candidate.itemKind, "graded");
+    assert.equal(candidate.company, "PSA");
+    assert.equal(candidate.grade, "9");
+  });
+
+  test("condition words are qualifiers, not part of the name: near mint Karen's Umbreon $2000 (Dec 25)", () => {
+    const plan = planDiscordImport(catalog, post("near mint Karen's Umbreon $2000"));
+    assert.equal(plan.candidates.length, 1);
+    const [candidate] = plan.candidates.map(card);
+    assert.equal(candidate.kind, "card");
+    assert.equal(candidate.cardId, "ja-VS1-091");
+    assert.equal(candidate.priceCents, 200000);
+  });
+
   test("slab reads off the text: PSA 8 becomes graded", () => {
     const plan = planDiscordImport(catalog, post("Karen's Umbreon PSA 8 $2000"));
     const [candidate] = plan.candidates.map(card);

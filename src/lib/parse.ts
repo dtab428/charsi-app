@@ -1,3 +1,5 @@
+import type { Wear } from "./wear";
+
 const MODIFIER_PHRASES: [string, string][] = [
   ["non holofoil", "nonholo"],
   ["non holo", "nonholo"],
@@ -19,7 +21,7 @@ const GRADED_WORD_ONLY = /\b(psa|bgs|beckett|cgc|sgc)\b/i;
 export type LineFinish = "normal" | "holo" | "reverse";
 export type LineGrading = { company: string; grade: string | null };
 
-function pullGrading(raw: string): { text: string; grading: LineGrading | null } {
+export function pullGrading(raw: string): { text: string; grading: LineGrading | null } {
   const withGrade = GRADED_WITH_NUMBER.exec(raw);
   if (withGrade) {
     return {
@@ -65,6 +67,48 @@ const MODIFIER_WORDS: Record<string, string> = {
 
 const SKIP_LINES = new Set(["wants", "want", "looking for", "trade", "trades", "iso", "list", "for trade"]);
 
+/** Condition phrases, longest first so "near mint" wins over "mint". Same vocabulary as eBay's condition needles. */
+const CONDITION_PHRASES: [string, Wear][] = [
+  ["near mint or better", "NM"],
+  ["near mint", "NM"],
+  ["lightly played", "LP"],
+  ["moderately played", "MP"],
+  ["heavily played", "HP"],
+  ["very good", "MP"],
+  ["excellent", "LP"],
+  ["damaged", "DMG"],
+  ["mint", "NM"],
+  ["played", "MP"],
+  ["good", "HP"],
+  ["poor", "HP"],
+];
+
+/**
+ * Pull a raw-card condition out of a normalized phrase ("near mint
+ * charizard" → "charizard" + NM). The first phrase in longest-first
+ * order wins when several are present; "raw"/"ungraded" becomes the
+ * raw flag instead of a wear. No card or set name contains these
+ * words, so stripping them never eats a name.
+ */
+export function pullCondition(phrase: string): { text: string; condition: Wear | null; rawCondition: boolean } {
+  let text = ` ${phrase} `;
+  let condition: Wear | null = null;
+  for (const [words, wear] of CONDITION_PHRASES) {
+    const needle = ` ${words} `;
+    if (!text.includes(needle)) continue;
+    if (!condition) condition = wear;
+    text = text.replace(needle, " ");
+  }
+  let rawCondition = false;
+  for (const word of ["raw", "ungraded"]) {
+    const needle = ` ${word} `;
+    if (!text.includes(needle)) continue;
+    rawCondition = true;
+    text = text.replace(needle, " ");
+  }
+  return { text: text.trim().replace(/\s+/g, " "), condition, rawCondition };
+}
+
 export type ParsedLine = {
   raw: string;
   quantity: number;
@@ -74,6 +118,10 @@ export type ParsedLine = {
   grading: LineGrading | null;
   finish: LineFinish | null;
   stampRead: boolean;
+  /** Raw-card wear the line asked for ("near mint", "lightly played" …). Null when none. */
+  condition: Wear | null;
+  /** The line said "raw" (or "ungraded") — an ungraded card, not a slab. */
+  rawCondition: boolean;
 };
 
 export function normalize(value: string): string {
@@ -149,6 +197,11 @@ export function parseList(text: string): ParsedLine[] {
   for (const raw of splitList(text)) {
     const graded = pullGrading(raw);
     let phrase = normalize(graded.text).replace(/\b\d{1,3}\s*hp\b/g, " ");
+    // Condition words are qualifiers, not part of the name: "near mint
+    // charizard" must resolve as Charizard with a Near Mint filter,
+    // not as a card called "near mint charizard".
+    const conditioned = pullCondition(phrase);
+    phrase = conditioned.text;
     if (!phrase || SKIP_LINES.has(phrase)) continue;
     const quantity = pullQuantity(phrase);
     phrase = quantity.phrase;
@@ -174,6 +227,8 @@ export function parseList(text: string): ParsedLine[] {
       grading: graded.grading,
       finish: asked.finish,
       stampRead: asked.stampRead,
+      condition: conditioned.condition,
+      rawCondition: conditioned.rawCondition,
     });
   }
   return lines;

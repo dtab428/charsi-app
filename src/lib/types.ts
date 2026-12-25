@@ -1,3 +1,5 @@
+import type { Wear } from "./wear";
+
 export type CatalogCard = {
   id: string;
   name: string;
@@ -89,6 +91,10 @@ export type ResolveItem = {
   grading: { company: string; grade: string | null } | null;
   finish: "normal" | "holo" | "reverse" | null;
   stampRead: boolean;
+  /** Raw-card wear the query asked for ("near mint", "lightly played" …). Null when none. */
+  condition: Wear | null;
+  /** The query said "raw" (or "ungraded") — an ungraded card, not a slab. */
+  rawCondition: boolean;
   status: ResolveStatus;
   confidence: number;
   notes: string[];

@@ -1,4 +1,5 @@
 import { getCatalog } from "@/lib/catalog";
+import { loadCardAliases } from "@/lib/card-alias-store";
 import { parseList } from "@/lib/parse";
 import { limited } from "@/lib/rate-limit";
 import { resolveText } from "@/lib/resolve";
@@ -27,7 +28,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const items = resolveText(getCatalog(), text);
+    // DB-backed nicknames when migration 041 is applied; the verified
+    // seed otherwise — search never breaks on a missing table.
+    const items = resolveText(getCatalog(), text, await loadCardAliases());
     return Response.json({ items }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     console.error("resolve failed");

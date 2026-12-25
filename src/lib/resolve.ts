@@ -1,5 +1,6 @@
 import type { IndexedCatalog } from "./catalog";
 import { cardDisplayTokens, catalogSearchTokens, toPublic } from "./catalog";
+import { findAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
 import { normalize, numbersEqual, parseList, type LineFinish, type ParsedLine } from "./parse";
 import type { CatalogCard, ResolveItem } from "./types";
 
@@ -363,7 +364,66 @@ function isCatalogNumber(catalog: IndexedCatalog, token: string): boolean {
   return numbers.has(token.toLowerCase());
 }
 
-function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
+const cardByIdCache = new WeakMap<IndexedCatalog, Map<string, CatalogCard>>();
+function cardById(catalog: IndexedCatalog, id: string): CatalogCard | null {
+  let map = cardByIdCache.get(catalog);
+  if (!map) {
+    map = new Map(catalog.cards.map((card) => [card.id, card]));
+    cardByIdCache.set(catalog, map);
+  }
+  return map.get(id) ?? null;
+}
+
+/**
+ * Community-nickname match for one parsed line. The nickname is the
+ * whole name part: grading ("psa 10"), finish words ("reverse holo")
+ * and an explicit number are already pulled out of line.tokens by
+ * parseList, and a trailing stage word ("vmax") is stripped here, so
+ * "moonbreon psa 10", "bubble mew 232" and "rainbow charizard vmax"
+ * all hit. A number that names a different print overrules the
+ * nickname — "moonbreon 214" is the rainbow Umbreon VMAX, not the
+ * Moonbreon — so the line falls through to normal resolution.
+ * Runs BEFORE findSet: a set alias could otherwise eat a nickname
+ * word ("mew" is the 151 set alias) and hide the match.
+ */
+function aliasForLine(
+  catalog: IndexedCatalog,
+  line: ParsedLine,
+  aliases: CardAlias[],
+): { card: CatalogCard; alias: CardAlias; fuzzy: boolean; correction?: string } | null {
+  const nameTokens = line.tokens.filter((token) => token !== line.number);
+  const tokens = [...nameTokens];
+  while (tokens.length > 1 && STAGES.has(tokens[tokens.length - 1] ?? "")) tokens.pop();
+  const phrase = tokens.join(" ");
+  if (!phrase) return null;
+  const hit = findAlias(aliases, phrase);
+  if (!hit) return null;
+  const card = cardById(catalog, hit.alias.cardId);
+  if (!card) return null;
+  if (line.number && !numbersEqual(line.number, card.num)) return null;
+  return { card, alias: hit.alias, fuzzy: hit.fuzzy, correction: hit.correction };
+}
+
+function resolveLine(catalog: IndexedCatalog, line: ParsedLine, aliases: CardAlias[] = SEEDED_ALIASES): ResolveItem {
+  const aliasHit = aliasForLine(catalog, line, aliases);
+  if (aliasHit) {
+    return {
+      raw: line.raw,
+      quantity: line.quantity,
+      modifiers: line.modifiers,
+      grading: line.grading,
+      finish: line.finish,
+      stampRead: line.stampRead,
+      condition: line.condition,
+      rawCondition: line.rawCondition,
+      status: "matched",
+      confidence: aliasHit.fuzzy ? 0.9 : 1,
+      notes: [...notesFor(line), `Also known as “${aliasHit.alias.alias}” — a community nickname for this card.`],
+      corrections: aliasHit.correction ? [aliasHit.correction] : [],
+      card: toPublic(catalog, aliasHit.card),
+      alternatives: [],
+    };
+  }
   let located = findSet(catalog, line.tokens, line.number);
   const setCorrections: string[] = [];
   if (located.setIds.length === 0) {
@@ -395,6 +455,8 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine): ResolveItem {
     grading: line.grading,
     finish: line.finish,
     stampRead: line.stampRead,
+    condition: line.condition,
+    rawCondition: line.rawCondition,
     notes: notesFor(line),
     corrections: [] as string[],
   };
@@ -538,6 +600,8 @@ function expandBulk(catalog: IndexedCatalog, line: ParsedLine): ResolveItem[] | 
     grading: line.grading,
     finish: line.finish,
     stampRead: line.stampRead,
+    condition: line.condition,
+    rawCondition: line.rawCondition,
     corrections: [] as string[],
   };
   if (!inner) {
@@ -578,7 +642,11 @@ function expandBulk(catalog: IndexedCatalog, line: ParsedLine): ResolveItem[] | 
   }));
 }
 
-export function resolveText(catalog: IndexedCatalog, text: string): ResolveItem[] {
+export function resolveText(
+  catalog: IndexedCatalog,
+  text: string,
+  aliases: CardAlias[] = SEEDED_ALIASES,
+): ResolveItem[] {
   const lines = parseList(text);
   if (lines.length > MAX_LINES) {
     throw new RangeError(`Keep a pull to ${MAX_LINES} cards.`);
@@ -597,7 +665,7 @@ export function resolveText(catalog: IndexedCatalog, text: string): ResolveItem[
       items.push(...slice);
       continue;
     }
-    items.push(resolveLine(catalog, line));
+    items.push(resolveLine(catalog, line, aliases));
   }
   return items;
 }
