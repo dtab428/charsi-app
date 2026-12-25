@@ -67,6 +67,22 @@ export function printsForCard(cardId: string, variants: VariantQuote[]): Print[]
   return prints.sort((a, b) => printingRank(a.variantKey) - printingRank(b.variantKey));
 }
 
+/** The finishes a price feed reports for one card, in Dan's order
+    (Non-holo, Reverse holo, Holo). Editions collapse away — a finish
+    is one pill whatever its editions — so the Desk picker can offer
+    the variant up top. A card with one finish needs no choice; a card
+    with several does, and a card whose feed fails to load reports
+    none, which the picker treats as "unknown", never as a default. */
+export function finishesForCard(variants: VariantQuote[]): Finish[] {
+  const order: Finish[] = ["normal", "reverse", "holo"];
+  const found = new Set<Finish>();
+  for (const variant of variants) {
+    const finish = finishOf(variant.key);
+    if (finish) found.add(finish);
+  }
+  return order.filter((finish) => found.has(finish));
+}
+
 /** Resolve a listing's print slug back to its print, if the feed reports it. */
 export function printForSlug(cardId: string, variants: VariantQuote[], slug: string | null): Print | null {
   if (!slug) return null;

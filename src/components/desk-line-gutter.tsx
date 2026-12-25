@@ -1,0 +1,159 @@
+"use client";
+
+import { useState, type RefObject } from "react";
+import type { DeskItem } from "@/components/board";
+import type { SearchPick } from "@/components/search-suggest";
+import { mergePrintings, printingFamily, resolveActive } from "@/lib/facts";
+import { finishLabel } from "@/lib/format";
+import type { PriceQuote } from "@/lib/types";
+
+/**
+ * The match gutter (Dec 25, 2026, Dan on a voice call): one slot per
+ * line of the Desk list box, sitting next to the textarea so the user
+ * can tell at a glance which lines are matched and which are not.
+ *
+ * A line is MATCHED only when it resolves to an exact card AND an
+ * exact variant/printing — never an approximate match, never a bare
+ * card name silently defaulted to a print. Anything short of that is
+ * visibly not matched, so the user can fix it before the pull feeds
+ * listings, prices, and comps downstream.
+ *
+ * States, per line:
+ * - matched: exact card + exact finish — the card's thumbnail.
+ * - needs-variant: the card is known but the printing isn't settled
+ *   (a bare pick, an ambiguous pull, quotes still loading) — the
+ *   thumbnail dimmed with an amber dot.
+ * - unmatched: no card at all — an empty dashed box.
+ *
+ * The gutter is a visual aid, not the source of truth: the pull and
+ * its resolver decide what a line is. Picks are keyed by line index,
+ * the same slot key the Desk itself uses for pulled items, and a pick
+ * only counts while its line still names that card's number.
+ */
+
+// The textarea is text-base leading-relaxed: 16px * 1.625 = 26px per
+// line. One logical line is one visual row (the textarea is
+// whitespace-nowrap), so slot N sits exactly on line N.
+export const GUTTER_LINE_HEIGHT_PX = 26;
+
+export type LineMatchState = "matched" | "needs-variant" | "unmatched";
+
+export type LineMatch = {
+  state: LineMatchState;
+  image: string | null;
+  name: string;
+  finish: string | null;
+};
+
+/** Picks the dropdown recorded, keyed by line index at pick time. */
+export type LinePick = SearchPick;
+
+/** A pulled DeskItem's verdict, from the same resolveActive the Board uses. */
+function pulledMatch(item: DeskItem, quotes: Record<string, PriceQuote | null | undefined>): LineMatch | null {
+  const card = item.card;
+  if (!card) return null;
+  if (item.status === "unmatched") return null;
+  const family = printingFamily(card, item.alternatives);
+  const variants = mergePrintings(
+    family.map((member) => ({
+      cardId: member.id,
+      variants: quotes[member.id]?.variants ?? [],
+    })),
+  );
+  const active = resolveActive({
+    finish: item.finish,
+    modifiers: item.modifiers,
+    variants,
+    pickedKey: item.picked,
+    pickedCardId: card.id,
+    loaded: family.every((member) => quotes[member.id] !== undefined),
+  });
+  if (active.key && !active.needsPick) {
+    return { state: "matched", image: card.small || null, name: card.name, finish: item.finish ? finishLabel(item.finish) : null };
+  }
+  return { state: "needs-variant", image: card.small || null, name: card.name, finish: item.finish ? finishLabel(item.finish) : null };
+}
+
+/**
+ * One match state per line of the list box. Pulled items win where a
+ * line still reads exactly as pulled (item.raw); otherwise a dropdown
+ * pick recorded for that line index counts while the line still names
+ * the picked card's number. Everything else is unmatched.
+ */
+export function lineMatchStates(
+  lines: string[],
+  picks: Record<number, LinePick>,
+  items: DeskItem[],
+  quotes: Record<string, PriceQuote | null | undefined>,
+): LineMatch[] {
+  return lines.map((line, index) => {
+    const pulled = items.find((item) => item.slot === index && item.raw === line);
+    if (pulled) {
+      const verdict = pulledMatch(pulled, quotes);
+      if (verdict) return verdict;
+    }
+    const pick = picks[index];
+    if (pick && pick.number && line.includes(pick.number)) {
+      return {
+        state: pick.finish ? "matched" : "needs-variant",
+        image: pick.image,
+        name: pick.name,
+        finish: pick.finish ? finishLabel(pick.finish) : null,
+      };
+    }
+    return { state: "unmatched", image: null, name: line.trim(), finish: null };
+  });
+}
+
+function GutterThumb({ match }: { match: LineMatch }) {
+  const [failed, setFailed] = useState(false);
+  const label = match.finish ? `${match.name} · ${match.finish}` : match.name;
+  if (match.state === "unmatched") {
+    return <span title="Not matched yet" aria-label="Not matched yet" className="h-[22px] w-4 rounded-[2px] border border-dashed border-[#241c14]/25" />;
+  }
+  const thumb =
+    match.image && !failed ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={match.image} alt="" onError={() => setFailed(true)} className="h-[22px] w-4 rounded-[2px] object-cover" loading="lazy" />
+    ) : (
+      <span className="flex h-[22px] w-4 items-center justify-center rounded-[2px] bg-[#241c14]/10 text-[10px] font-semibold text-[#241c14]/60">
+        {match.name[0] ?? "?"}
+      </span>
+    );
+  if (match.state === "matched") {
+    return (
+      <span title={`Matched: ${label}`} aria-label={`Matched: ${label}`} className="relative block ring-1 ring-[#f0d7a4]/70 rounded-[2px]">
+        {thumb}
+      </span>
+    );
+  }
+  return (
+    <span title={`Needs a printing pick: ${label}`} aria-label={`Needs a printing pick: ${label}`} className="relative block opacity-40">
+      {thumb}
+      <span className="absolute -right-1 -bottom-1 h-2 w-2 rounded-full bg-[#d4a574] ring-1 ring-[#efe6d4]" />
+    </span>
+  );
+}
+
+export function DeskLineGutter({
+  lines,
+  matches,
+  innerRef,
+}: {
+  lines: string[];
+  matches: LineMatch[];
+  /** Ref to the scrolling inner column; the Desk sets its transform from the textarea's scroll. */
+  innerRef: RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div className="w-8 shrink-0 overflow-hidden" role="list" aria-label="Line matches">
+      <div ref={innerRef} className="flex flex-col will-change-transform">
+        {lines.map((line, index) => (
+          <div key={index} role="listitem" className="flex h-[26px] items-center justify-center">
+            <GutterThumb match={matches[index] ?? { state: "unmatched", image: null, name: line.trim(), finish: null }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
