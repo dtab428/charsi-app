@@ -17,7 +17,7 @@ import { MarketFilters } from "@/components/market";
 import { COMPANIES, DEFAULT_FILTERS, GRADES, type Filters } from "@/lib/feed";
 import { marketHasLiveListings, quoteSourceLine } from "@/lib/desk-summary";
 import { asWear, isWear } from "@/lib/wear";
-import { keptAfterChoice, marketAmount, mergePrintings, printingFamily, resolveActive, shownPicture, variantFor } from "@/lib/facts";
+import { keptAfterChoice, marketAmount, mergePrintings, printingFamily, printingOwner, resolveActive, shownPicture, variantFor } from "@/lib/facts";
 import { printingSlug } from "@/lib/printing";
 import { deskShareFrom, deskShareHref, EMPTY_LINE, type DeskShare, type FilterShare, type LineShare } from "@/lib/share";
 import { withSharedCard, withSharedPrinting } from "@/lib/share-pick";
@@ -618,9 +618,11 @@ export function Desk() {
         const family = printingFamily(card, item.alternatives);
         const variants = mergePrintings(family.map((member) => ({ cardId: member.id, variants: (member.id === card.id ? quote : quotes[member.id])?.variants ?? [] })));
         const active = resolveActive({ finish: item.finish, modifiers: item.modifiers, variants, pickedKey: item.picked, pickedCardId: card.id, loaded: family.every((member) => quotes[member.id] !== undefined) });
-        const owner = family.find((member) => member.id === (active.cardId ?? card.id)) ?? card;
-        const printing = variantFor(variants, active.key, active.cardId) ?? null;
         const finish = finishOf(active.key);
+        // The sheet's number line belongs to the selected printing's
+        // owner — a Holo Umbreon prints H30/144, never 32/144.
+        const owner = printingOwner(card, family, finish);
+        const printing = variantFor(variants, active.key, active.cardId) ?? null;
         const copies = Math.min(item.quantity, 8);
         const grade = item.grading ? `${item.grading.company}${item.grading.grade ? ` ${item.grading.grade}` : ""}` : "";
         return Array.from({ length: copies }, () => ({
