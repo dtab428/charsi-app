@@ -94,6 +94,65 @@ export function reputationBand(score: number): string {
   return "New seller";
 }
 
+export type ReputationBandInfo = {
+  band: string;
+  /** Lowest score in this band. */
+  min: number;
+  /** Highest score in this band. */
+  max: number;
+  /** The next band up, or null at the top band. */
+  nextBand: string | null;
+  /** The score the next band starts at, or null at the top band. */
+  nextThreshold: number | null;
+};
+
+/**
+ * Pure: what a score's band means — its range and the next band up.
+ * Same thresholds as reputationBand, so the UI can never describe a
+ * band the code does not compute.
+ */
+export function reputationBandInfo(score: number): ReputationBandInfo {
+  if (score >= 90) return { band: "Highly trusted", min: 90, max: 100, nextBand: null, nextThreshold: null };
+  if (score >= 70) return { band: "Trusted", min: 70, max: 89, nextBand: "Highly trusted", nextThreshold: 90 };
+  if (score >= 40) return { band: "Building trust", min: 40, max: 69, nextBand: "Trusted", nextThreshold: 70 };
+  return { band: "New seller", min: 0, max: 39, nextBand: "Building trust", nextThreshold: 40 };
+}
+
+/** Pure: "under a month" / "N months" / "N+ years", or null when the age is unknown. */
+export function accountAgeLabel(accountAgeDays: number | null): string | null {
+  if (accountAgeDays == null) return null;
+  if (accountAgeDays < 30) return "under a month";
+  if (accountAgeDays < 365) return `${Math.floor(accountAgeDays / 30)} months`;
+  return `${Math.floor(accountAgeDays / 365)}+ years`;
+}
+
+export type ReputationExplainer = {
+  /** Which tier this score is, and its range. */
+  tier: string;
+  /** The four capped parts behind the score. */
+  parts: string;
+  /** The next tier up and how to reach it, or the top-tier note. */
+  next: string;
+};
+
+/**
+ * Pure: the plain-language explanation of a score, for the band
+ * tooltip on a listing page. Every number comes from the score
+ * itself and reputationBandInfo — no thresholds invented here.
+ */
+export function reputationExplainer(score: ReputationScore): ReputationExplainer {
+  const info = reputationBandInfo(score.score);
+  const tier = `${info.band} is the ${info.min}–${info.max} reputation tier.`;
+  const parts =
+    `Sales ${score.breakdown.sales}/40 · Disputes ${score.breakdown.disputes}/30 · Account age ${score.breakdown.accountAge}/15 · Roles ${score.breakdown.roles}/15` +
+    (score.rolesCounted ? "." : " (roles are only counted in Discord, not on the web).");
+  const next =
+    info.nextBand != null && info.nextThreshold != null
+      ? `${info.nextBand} starts at ${info.nextThreshold} — each completed sale adds 4 points, up to 40.`
+      : "This is the top tier.";
+  return { tier, parts, next };
+}
+
 /** Pure: the four capped parts, from the inputs. */
 export function reputationBreakdown(input: ReputationInputs): ReputationBreakdown {
   const sales = Math.max(0, Math.min(40, Math.floor(input.completedSales) * 4));
@@ -125,7 +184,8 @@ export function computeReputationScore(input: ReputationInputs): ReputationScore
 export function reputationLine(score: ReputationScore): string {
   const sales = `${score.completedSales} completed sale${score.completedSales === 1 ? "" : "s"}`;
   const disputeNote = score.disputes > 0 ? ` · ${score.disputes} dispute${score.disputes === 1 ? "" : "s"}` : "";
-  const ageNote = score.accountAgeDays == null ? "" : ` · account ${score.accountAgeDays < 30 ? "under a month" : score.accountAgeDays < 365 ? `${Math.floor(score.accountAgeDays / 30)} months` : `${Math.floor(score.accountAgeDays / 365)}+ years`} old`;
+  const age = accountAgeLabel(score.accountAgeDays);
+  const ageNote = age == null ? "" : ` · account ${age} old`;
   return `Reputation ${score.score} · ${score.band} · ${sales}${disputeNote}${ageNote}`;
 }
 

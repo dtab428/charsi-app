@@ -12,6 +12,8 @@ import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
+import type { ReputationScore } from "@/lib/reputation";
+import { SellerReputationChips } from "@/components/seller-reputation-chips";
 import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, releaseYear } from "@/lib/format";
@@ -153,6 +155,7 @@ export function ListingDetail({
   drop = null,
   giveaway = null,
   sellerReputation = null,
+  sellerReputationScore = null,
 }: {
   /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
   highlightOfferId?: string | null;
@@ -187,6 +190,12 @@ export function ListingDetail({
   giveaway?: { id: string; title: string; endsAt: string | null; entryCount: number } | null;
   /** Slice 10: the seller's unified reputation line (spec §19.3), computed by the page. Null when it could not be read. */
   sellerReputation?: string | null;
+  /**
+   * Slice 10, structured form of sellerReputation: the full score so
+   * the seller block can render it as a tight chip row with a band
+   * explainer. When present it replaces the plain line above.
+   */
+  sellerReputationScore?: ReputationScore | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -1148,7 +1157,11 @@ export function ListingDetail({
             ))}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
-          {sellerReputation ? <p className="text-sm text-[#b3a694]">{sellerReputation}</p> : null}
+          {sellerReputationScore ? (
+            <SellerReputationChips score={sellerReputationScore} />
+          ) : sellerReputation ? (
+            <p className="text-sm text-[#b3a694]">{sellerReputation}</p>
+          ) : null}
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">
