@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { COMPANIES, GRADES, type Company } from "@/lib/feed";
+import { preparePhotoFile } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
@@ -54,13 +55,16 @@ export function AddToCollection({
   }
 
   async function readCertFromPhoto(file: File) {
-    if (file.size === 0 || file.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    // A phone photo is usually over the OCR route's 700 KB cap — shrink
+    // it on-device first so the cert read works instead of erroring.
+    const prepared = await preparePhotoFile(file);
+    if (prepared.size === 0 || prepared.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(prepared.type)) {
       toast.error("That photo must be a JPEG, PNG, or WebP under 700 KB.");
       return;
     }
     setOcrState("reading");
     const form = new FormData();
-    form.append("image", file);
+    form.append("image", prepared);
     form.append("company", company);
     try {
       const response = await fetch("/api/ocr", { method: "POST", body: form });

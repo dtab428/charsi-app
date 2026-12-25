@@ -12,6 +12,7 @@ import { findPrinting, cardHref, printingName } from "@/lib/printing";
 import { pickVariant, shownPicture } from "@/lib/facts";
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
+import { preparePhotoFile } from "@/lib/photo-compress";
 import { finishOf, releaseYear, reverseStamp } from "@/lib/format";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PriceQuote, PublicCard } from "@/lib/types";
@@ -47,14 +48,17 @@ function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/ap
 
   async function readFromPhoto(file: File) {
     if (!entry.company) return;
-    if (file.size === 0 || file.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    // A phone photo is usually over the OCR route's 700 KB cap — shrink
+    // it on-device first so the cert read works instead of erroring.
+    const prepared = await preparePhotoFile(file);
+    if (prepared.size === 0 || prepared.size > 700_000 || !["image/jpeg", "image/png", "image/webp"].includes(prepared.type)) {
       setError("That photo must be a JPEG, PNG, or WebP under 700 KB.");
       return;
     }
     setReading(true);
     setError(null);
     const form = new FormData();
-    form.append("image", file);
+    form.append("image", prepared);
     form.append("company", entry.company);
     try {
       const response = await fetch("/api/ocr", { method: "POST", body: form });
