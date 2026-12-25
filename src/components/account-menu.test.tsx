@@ -72,3 +72,13 @@ test("hamburger menu holds every link — desktop pills are the short list", () 
     assert.ok(MENU_LINKS.some((link) => link.href === href), `menu missing: ${href}`);
   }
 });
+
+test("hamburger menu renders grouped sections with icons, not one flat list", () => {
+  // The panel only renders once opened, so this is a source check like the
+  // pill/auth placement test above: the menu renders MENU_SECTIONS with a
+  // heading per group and an icon per row.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("MENU_SECTIONS.map"), "menu must render grouped sections");
+  assert.ok(source.includes("section.heading"), "menu must show a heading per group");
+  assert.ok(source.includes("<link.icon"), "menu rows must show the link icon");
+});
