@@ -15,8 +15,13 @@
  * Umbreon ex #112 has Dan's $2,000–$2,500 range: flag in-range, note
  * above-range, auctions flagged regardless. That is why the seed sets
  * NO max-price cap on it — a cap would silently drop above-range
- * Buy It Now listings. The range rides in the saved-search name
- * instead, and every alert body carries the actual price.
+ * Buy It Now listings. The range rides in the watch note, and every
+ * alert body carries the actual price.
+ *
+ * Saved searches are gone (Dec 25, ~02:53am — the wishlist is the
+ * only watch): the favorites below are the whole watch list, and the
+ * seed script removes the 19 saved searches that used to duplicate
+ * them instead of creating new ones.
  *
  * Card ids were resolved against the catalog Dec 25 (see the seed
  * script's notes): ex8-22 is plain "Rayquaza" #22 (not ex #102),
@@ -29,13 +34,13 @@
 export type DanWatch = {
   /** Catalog card id. */
   cardId: string;
-  /** Name for the saved-search label. */
+  /** Human label for the watch. */
   name: string;
   /** Print slugs to watch; [''] watches every print. */
   prints: string[];
   /** PSA grades to watch. */
   grades: string[];
-  /** Note carried into the saved-search name, e.g. a price range. */
+  /** Note carried with the watch, e.g. a price range. */
   note?: string;
 };
 
@@ -54,19 +59,5 @@ export const DAN_WATCHES: DanWatch[] = [
 export function danWatchFavorites(): { cardId: string; printSlug: string; grade: string }[] {
   return DAN_WATCHES.flatMap((watch) =>
     watch.prints.flatMap((printSlug) => watch.grades.map((grade) => ({ cardId: watch.cardId, printSlug, grade }))),
-  );
-}
-
-/** One saved search per (card, print, grade): 19 total, names carry the grade, print, and range note. */
-export function danWatchSearches(): { cardId: string; printSlug: string; grade: string; name: string }[] {
-  return DAN_WATCHES.flatMap((watch) =>
-    watch.prints.flatMap((printSlug) =>
-      watch.grades.map((grade) => {
-        const parts = [watch.name, `PSA ${grade}`];
-        if (printSlug) parts.push(printSlug);
-        if (watch.note) parts.push(watch.note);
-        return { cardId: watch.cardId, printSlug, grade, name: parts.join(" · ") };
-      }),
-    ),
   );
 }

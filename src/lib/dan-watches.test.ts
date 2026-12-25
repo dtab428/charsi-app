@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAN_WATCHES, danWatchFavorites, danWatchSearches } from "./dan-watches";
+import { DAN_WATCHES, danWatchFavorites } from "./dan-watches";
 
 // Dan's eight scanner cards (Dec 25 ~00:04am), same grades as the
 // scanner. A typo in a card id would silently watch the wrong card,
@@ -36,21 +36,4 @@ test("danWatchFavorites covers the eight scanner cards with the right grades and
   );
   // No favorite watches a price cap — Umbreon's range is a note, not a filter.
   assert.ok(favorites.every((favorite) => favorite.grade === "8" || favorite.grade === "8.5" || favorite.grade === "9"));
-});
-
-test("danWatchSearches is one search per favorite, with the Umbreon range in the name", () => {
-  const searches = danWatchSearches();
-  const favorites = danWatchFavorites();
-  assert.equal(searches.length, favorites.length);
-  for (const favorite of favorites) {
-    assert.ok(
-      searches.some(
-        (search) => search.cardId === favorite.cardId && search.printSlug === favorite.printSlug && search.grade === favorite.grade,
-      ),
-      `missing search for ${favorite.cardId} ${favorite.printSlug} PSA ${favorite.grade}`,
-    );
-  }
-  const umbreon = searches.filter((search) => search.cardId === "ex10-112");
-  assert.equal(umbreon.length, 2);
-  assert.ok(umbreon.every((search) => search.name.includes("$2,000–$2,500 range")));
 });

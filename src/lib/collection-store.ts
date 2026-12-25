@@ -21,6 +21,16 @@ export type CollectionEntry = {
    * <card> <max-price>). Null means no cap — the alerts cron only fires
    * for listings at or under this price when it is set. */
   maxPriceCents?: number | null;
+  /**
+   * Per-wishlist-copy alert toggles (Dec 25, ~02:46am — the wishlist
+   * IS the watch; saved searches are gone). Absent means ON for both:
+   * every favorite made before the toggles existed keeps alerting.
+   * False means "don't tell me about this copy" — new listings
+   * (notifyNew) or sales (notifySold) — while the copy stays on the
+   * wishlist and the blue-dot "new" count still tracks it.
+   */
+  notifyNew?: boolean;
+  notifySold?: boolean;
   /** Official slab photos resolved from the cert (PSA API; see slab.ts),
    *  cached here so the lookup runs once per cert, not on every load. */
   slabPhotos?: string[];
@@ -121,6 +131,10 @@ export function addToCollection(userId: string, entry: NewEntry, bucket: Bucket 
     );
     if (match) {
       match.quantity = Math.min(MAX_QUANTITY, match.quantity + entry.quantity);
+      // A re-save carries the alert toggles the user just picked (card
+      // page) — a merged copy keeps them instead of dropping them.
+      if (typeof entry.notifyNew === "boolean") match.notifyNew = entry.notifyNew;
+      if (typeof entry.notifySold === "boolean") match.notifySold = entry.notifySold;
     } else {
       if (entries.length >= MAX_ENTRIES) throw new FullError();
       entries.push({ ...entry, quantity: Math.min(MAX_QUANTITY, entry.quantity), id: crypto.randomUUID(), addedAt: Date.now() });
@@ -135,6 +149,29 @@ export function setQuantity(userId: string, id: string, quantity: number, bucket
     const entries = await read(userId, bucket);
     const entry = entries.find((current) => current.id === id);
     if (entry) entry.quantity = Math.max(1, Math.min(MAX_QUANTITY, quantity));
+    await write(userId, bucket, entries);
+    return entries;
+  });
+}
+
+/**
+ * Set the per-copy alert toggles on one wishlist entry (Dec 25,
+ * ~02:46am — the wishlist is the only watch now). Absent flags keep
+ * their current value; an entry that never had flags reads as both
+ * on. Returns null when the entry is missing.
+ */
+export function setNotifyFlags(
+  userId: string,
+  id: string,
+  flags: { notifyNew?: boolean; notifySold?: boolean },
+  bucket: Bucket = "collections",
+): Promise<CollectionEntry[] | null> {
+  return serial(userId, bucket, async () => {
+    const entries = await read(userId, bucket);
+    const entry = entries.find((current) => current.id === id);
+    if (!entry) return null;
+    if (typeof flags.notifyNew === "boolean") entry.notifyNew = flags.notifyNew;
+    if (typeof flags.notifySold === "boolean") entry.notifySold = flags.notifySold;
     await write(userId, bucket, entries);
     return entries;
   });

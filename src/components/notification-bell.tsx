@@ -135,7 +135,11 @@ export function NotificationBell() {
                     className="flex items-start gap-2 px-4 py-2.5 hover:bg-white/5"
                   >
                     <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.isRead ? "bg-white/20" : "bg-[#d4a574]"}`} aria-hidden />
-                    <span>
+                    {item.thumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={item.thumbnailUrl} alt="" className="h-12 w-12 shrink-0 rounded-md object-cover" />
+                    ) : null}
+                    <span className="min-w-0">
                       <span className="block text-sm text-[#f3ecdf]">{item.title}</span>
                       {item.body ? <span className="block text-xs text-[#b3a694]">{item.body}</span> : null}
                     </span>

@@ -358,6 +358,30 @@ export async function getTimestampPhotoUrls(ids: string[]): Promise<Map<string, 
   return out;
 }
 
+/**
+ * First photo URL per listing (Dec 25, ~01:28am — rich alert content):
+ * the listing's own photo is the thumbnail in wishlist/sale alerts,
+ * with the catalog art as the fallback when a listing has no photo.
+ * Only https URLs are returned; a listing with no usable photo is
+ * absent from the map. Best-effort — an empty map pre-migration 001
+ * or on any read failure, so alerts degrade to catalog art.
+ */
+export async function getListingPhotoUrls(ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await dbQuery<{ id: string; photos: unknown }>(`SELECT id, photos FROM listings WHERE id = ANY($1)`, [ids]);
+    for (const row of rows) {
+      const photos = Array.isArray(row.photos) ? row.photos : [];
+      const first = photos.find((photo): photo is string => typeof photo === "string" && /^https?:\/\//.test(photo.trim()));
+      if (first) out.set(row.id, first.trim());
+    }
+  } catch {
+    // No photos column yet, or the read failed — alerts fall back.
+  }
+  return out;
+}
+
 /** A listing's origin (§21) — 'auto' or 'manual'. Null when the column is not there yet (migration 015) or the row is missing. */
 export async function getListingOrigin(id: string): Promise<ListingOrigin | null> {
   try {
