@@ -178,7 +178,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
       setBusy(false);
       return;
     }
-    toast("Listed.");
+    toast.success("Listed.");
     router.push(payload.url ?? "/listings");
   }
 

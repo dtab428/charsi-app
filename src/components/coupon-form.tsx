@@ -47,7 +47,7 @@ export function CouponForm() {
       setError(payload.error ?? "That didn’t save.");
       return;
     }
-    toast("Coupon created.");
+    toast.success("Coupon created.");
     setCode("");
     setAmount("");
     setExpiresAt("");
