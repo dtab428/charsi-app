@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMEmbeds, buildAlertDMLead, buildListingFeedEmbed, createGuildTextChannel, discordConfigured, fetchDiscordHandle, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMEmbeds, buildAlertDMLead, buildListingFeedEmbed, createGuildTextChannel, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -360,6 +360,12 @@ describe("buildListingFeedEmbed", () => {
     assert.match(embed.description ?? "", /Best Offer/);
   });
 });
+
+// fetchDiscordHandle rides its own import line, right above its tests
+// (Dec 25): the shared discord import at the top of this file is
+// touched by nearly every Discord PR, so adding the name inline there
+// conflict-merges with main. Imports hoist, so this still binds.
+import { fetchDiscordHandle } from "./discord";
 
 describe("fetchDiscordHandle", () => {
   const realFetch = globalThis.fetch;
