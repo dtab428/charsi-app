@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printingFamily, resolveActive, shownPicture, withFinishFlags } from "./facts";
+import { finishTwins, holoScan, keptAfterChoice, mergePrintings, printingFamily, resolveActive, saleAverages, shownPicture, withFinishFlags } from "./facts";
 import { preferPricedVariants } from "./prices";
 import type { PriceQuote, PublicCard } from "./types";
 import { finishOf, reverseStamp, variantLabel, withoutGenericEditions } from "./format";
@@ -168,4 +168,54 @@ test("the same product listed under two numbers collapses to one printing", () =
     { cardId: "ecard3-32", variants: [holo] },
   ]);
   assert.equal(merged.length, 1);
+});
+
+function quoteWithCardmarket(holoAvg7: number | null = 795.7): PriceQuote {
+  // Dark Dragonite, EX Team Rocket Returns (ex7-15), live TCGdex payload
+  // Dec 24, 2026: plain avg7 €38.56, "-holo" avg7 €795.70.
+  return {
+    source: "tcgdex",
+    updatedAt: "2026-12-24T14:33:53.418Z",
+    productUrl: null,
+    variants: [variant("normal"), variant("holofoil"), variant("reverseHolofoil")],
+    cardmarket: {
+      trend: 30.25,
+      avg1: 45.75,
+      avg7: 38.56,
+      avg30: 40.5,
+      low: 7.5,
+      currency: "EUR",
+      updatedAt: "2026-12-24T14:33:53.418Z",
+      url: null,
+      holo:
+        holoAvg7 == null
+          ? null
+          : { trend: 1197.26, avg1: 850, avg7: holoAvg7, avg30: 699.17, low: 15 },
+    },
+    graded: [],
+    trends: [],
+  };
+}
+
+test("Cardmarket averages follow the finish: reverse holo reads the -holo figures", () => {
+  const quote = quoteWithCardmarket();
+  const byKey = (key: string) => quote.variants.find((entry) => entry.key === key) ?? null;
+  // Reverse holo is the -holo price (€795.70), not the plain one.
+  assert.equal(saleAverages(quote, byKey("reverseHolofoil"))?.avg7, 795.7);
+  assert.equal(saleAverages(quote, byKey("reverseHolofoil"))?.trend, 1197.26);
+  // A plain holo printing and the normal printing read the plain fields.
+  assert.equal(saleAverages(quote, byKey("holofoil"))?.avg7, 38.56);
+  assert.equal(saleAverages(quote, byKey("normal"))?.avg7, 38.56);
+  assert.equal(saleAverages(quote, null)?.avg7, 38.56);
+});
+
+test("a reverse holo with no -holo data falls back to the plain averages", () => {
+  const quote = quoteWithCardmarket(null);
+  assert.equal(saleAverages(quote, quote.variants.find((entry) => entry.key === "reverseHolofoil") ?? null)?.avg7, 38.56);
+});
+
+test("no Cardmarket quote means no averages", () => {
+  const quote = { ...quoteWithCardmarket(), cardmarket: null };
+  assert.equal(saleAverages(quote, quote.variants[0] ?? null), null);
+  assert.equal(saleAverages(null, null), null);
 });

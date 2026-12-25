@@ -6,6 +6,13 @@ export type Snapshot = {
   d: string;
   v: Record<string, { market: number | null; low: number | null }>;
   cm: { avg1: number | null; avg7: number | null; avg30: number | null; trend: number | null } | null;
+  // Cardmarket's "-holo" averages are the REVERSE holo prices (see
+  // saleAverages in facts.ts). Snapshots saved before this field existed
+  // carry no cmHolo; readers treat a missing cmHolo as null, so the
+  // reverse-holo chart simply has no saved points until new snapshots
+  // accumulate — the old plain-finish history stays valid for the
+  // normal/holo variants and is never shown for reverse holo again.
+  cmHolo: { avg1: number | null; avg7: number | null; avg30: number | null; trend: number | null } | null;
 };
 
 const DIR = path.join(process.cwd(), ".data", "history");
@@ -27,16 +34,19 @@ export async function readHistory(id: string): Promise<Snapshot[]> {
   }
 }
 
-function snapshotOf(quote: PriceQuote, day: string): Snapshot | null {
+function cmAverages(sales: { avg1: number | null; avg7: number | null; avg30: number | null; trend: number | null } | null) {
+  return sales ? { avg1: sales.avg1, avg7: sales.avg7, avg30: sales.avg30, trend: sales.trend } : null;
+}
+
+export function snapshotOf(quote: PriceQuote, day: string): Snapshot | null {
   const v: Snapshot["v"] = {};
   for (const variant of quote.variants) {
     if (variant.market != null || variant.low != null) v[variant.key] = { market: variant.market, low: variant.low };
   }
-  const cm = quote.cardmarket
-    ? { avg1: quote.cardmarket.avg1, avg7: quote.cardmarket.avg7, avg30: quote.cardmarket.avg30, trend: quote.cardmarket.trend }
-    : null;
-  if (Object.keys(v).length === 0 && !cm) return null;
-  return { d: day, v, cm };
+  const cm = quote.cardmarket ? cmAverages(quote.cardmarket) : null;
+  const cmHolo = quote.cardmarket?.holo ? cmAverages(quote.cardmarket.holo) : null;
+  if (Object.keys(v).length === 0 && !cm && !cmHolo) return null;
+  return { d: day, v, cm, cmHolo };
 }
 
 export function recordSnapshots(quotes: Record<string, PriceQuote | null>): void {
