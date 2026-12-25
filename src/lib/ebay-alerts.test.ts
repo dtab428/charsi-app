@@ -5,6 +5,7 @@ import { isFreshEbayListing, searchEbayNew } from "./ebay";
 import {
   EBAY_ALERT_MAX_FAVORITES_PER_RUN,
   EBAY_ALERT_MAX_PER_USER,
+  dedupeEbayChecks,
   filterNewEbayListings,
   selectEbayChecks,
   toAlertListing,
@@ -148,6 +149,26 @@ describe("searchEbayNew", () => {
     } finally {
       failBrowse = false;
     }
+  });
+});
+
+describe("dedupeEbayChecks collapses duplicate check keys", () => {
+  it("keeps one entry per user :: card :: print", () => {
+    const candidates: EbayFavoriteCheck[] = [
+      { userId: "u1", cardId: "ex8-22", printSlug: "reverse-holo", lastCheckedAt: null },
+      { userId: "u1", cardId: "ex8-22", printSlug: "reverse-holo", lastCheckedAt: null },
+      { userId: "u1", cardId: "ex8-22", printSlug: "holo", lastCheckedAt: null },
+      { userId: "u1", cardId: "ex10-111", printSlug: "", lastCheckedAt: null },
+      { userId: "u2", cardId: "ex8-22", printSlug: "reverse-holo", lastCheckedAt: null },
+    ];
+    assert.deepEqual(
+      dedupeEbayChecks(candidates).map((entry) => `${entry.userId}:${entry.cardId}:${entry.printSlug}`),
+      ["u1:ex8-22:reverse-holo", "u1:ex8-22:holo", "u1:ex10-111:", "u2:ex8-22:reverse-holo"],
+    );
+  });
+
+  it("leaves an already-deduped pool alone", () => {
+    assert.equal(dedupeEbayChecks([]).length, 0);
   });
 });
 

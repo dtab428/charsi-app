@@ -1,9 +1,10 @@
 import { isAuctionsNotSetupError, listBids, placeBid } from "@/lib/auction-store";
 import { maskBidderName, nextMinimumBid } from "@/lib/auctions";
-import { notifyOutbid } from "@/lib/auction-notify";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asPriceCents } from "@/lib/marketplace";
 import { getListing } from "@/lib/marketplace-store";
+import { buildOutbidEmail } from "@/lib/email";
+import { emitNotification } from "@/lib/notifications";
 import { appOrigin, currentUser } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
@@ -88,20 +89,47 @@ export async function POST(request: Request, { params }: { params: Params }) {
           );
       }
     }
+    // Slice 22: the displaced bidder gets ONE outbid notification
+    // (feed + DM + the same transactional email as before, with the
+    // minimum bid in it) instead of the standalone notifyOutbid email,
+    // and the seller hears about the bid too. Both best-effort — the
+    // bid already landed.
     if (result.outbid) {
-      await notifyOutbid(
+      const minimumCents = nextMinimumBid(result.listing.currentBidCents, result.listing.startingBidCents ?? 0);
+      await emitNotification(
         {
-          listingId: id,
-          cardId: listing.cardId,
-          printSlug: listing.printSlug,
-          bidderId: result.outbid.bidderId,
-          bidderName: result.outbid.bidderName,
-          currentBidCents: result.bid.amountCents,
-          minimumCents: nextMinimumBid(result.listing.currentBidCents, result.listing.startingBidCents ?? 0),
+          userId: result.outbid.bidderId,
+          type: "outbid",
+          title: `You've been outbid on ${listing.card?.name ?? listing.cardId}`,
+          body: `Someone outbid you on ${listing.card?.name ?? listing.cardId}${listing.printLabel ? ` · ${listing.printLabel}` : ""} — the current bid is now $${(result.bid.amountCents / 100).toFixed(2)}, and the minimum bid is $${(minimumCents / 100).toFixed(2)}.`,
+          link: `/listings/${id}`,
+          refType: "bid",
+          refId: result.bid.id,
+          emailMode: "transactional",
+          email: buildOutbidEmail({
+            bidderName: result.outbid.bidderName,
+            cardName: listing.card?.name ?? listing.cardId,
+            printLabel: listing.printLabel,
+            amountCents: result.bid.amountCents,
+            minimumCents,
+            url: `${appOrigin(request)}/listings/${id}`,
+          }),
         },
         appOrigin(request),
-      );
+      ).catch(() => undefined);
     }
+    await emitNotification(
+      {
+        userId: listing.sellerId,
+        type: "bid_received",
+        title: `New bid on ${listing.card?.name ?? listing.cardId}`,
+        body: `${checked.user.name} bid $${(result.bid.amountCents / 100).toFixed(2)}${listing.printLabel ? ` on ${listing.printLabel}` : ""}.`,
+        link: `/listings/${id}`,
+        refType: "bid",
+        refId: result.bid.id,
+      },
+      appOrigin(request),
+    ).catch(() => undefined);
     return Response.json(
       {
         bid: result.bid,

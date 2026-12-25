@@ -11,6 +11,12 @@ import { buildPullRunStats } from "@/lib/discord-scrape-store";
 // exports are non-configurable getters, so injection is the way the
 // stubs get in. No Discord, no Postgres, no live service is ever
 // touched.
+//
+// Dec 24: the per-message work moved into the shared runner
+// (`@/lib/discord-import-run`, used by the pull and the gateway), so
+// this test stubs that runner's outcomes instead of the old
+// parseImportPost/createListing seam. The runner itself is tested in
+// `src/lib/discord-import-run.test.ts`.
 
 const GUILD = "1169678288780804176";
 const CHANNEL = "1584680973507891260";
@@ -20,14 +26,11 @@ process.env.CRON_SECRET = "test-cron-secret";
 type FetchBehavior = "messages" | "throw" | "not-ok";
 let fetchBehavior: FetchBehavior = "messages";
 
-type ParseBehavior = "priced" | "no-price" | "no-match";
-let parseBehavior: ParseBehavior = "priced";
+type ImportBehavior = "priced" | "no-price" | "no-match";
+let importBehavior: ImportBehavior = "priced";
 
 /** Stats objects the route handed to recordPullRun, in call order. */
 const recordedRuns: unknown[] = [];
-
-/** The last input the route handed to createListing, so tests can see the draft it built. */
-let createdListing: { priceCents?: unknown; notes?: string } | null = null;
 
 const message = {
   id: "120000000000000001",
@@ -55,7 +58,6 @@ before(async () => {
     listEnabledChannels: async () => [{ guildId: GUILD, channelId: CHANNEL, kind: "both", lastMessageId: null }],
     listImportedMessageIds: async () => new Set<string>(),
     markChannelSeen: async () => undefined,
-    recordImport: async () => true,
     // The real buildPullRunStats — the fold under test stays real;
     // only the DB write is captured.
     buildPullRunStats,
@@ -72,67 +74,39 @@ before(async () => {
       }
       return { configured: true, ok: true, messages: [message], contentEmpty: false };
     },
-    messageToTradePost: (msg: typeof message) => ({
-      post: {
-        id: msg.id,
-        title: msg.content.slice(0, 300),
-        author: "Dan",
-        permalink: `https://discord.com/channels/${GUILD}/${CHANNEL}/${msg.id}`,
-        created: 0,
-        pictures: [],
-        selftext: msg.content.slice(0, 500),
-      },
-      authorId: msg.author.id,
-      authorName: "Dan",
-      authorAvatar: null,
-      messageUrl: `https://discord.com/channels/${GUILD}/${CHANNEL}/${msg.id}`,
-      isBot: false,
-    }),
     newestMessageId: (ids: string[]) => ids[0] ?? null,
   });
   inject("@/lib/catalog", { getCatalog: () => ({ cards: [] }) });
-  inject("@/lib/reddit-import", {
-    parseImportPost: () => {
-      if (parseBehavior === "no-match") {
-        return {
-          matches: [],
-          priceCents: 200000,
-          note: "",
-          attributes: { wear: null, company: null, grade: null, certNumber: null, shippingNotes: null, openToOffers: false },
-        };
+  inject("@/lib/discord-import-run", {
+    importDiscordPost: async () => {
+      if (importBehavior === "no-match") {
+        return { outcome: "skipped", drafted: 0, skipped: 1, skippedNoPrice: 0, failed: 0, collectionMatched: 0, draftedListings: [] };
       }
+      const priced = importBehavior === "priced";
       return {
-        matches: [
+        outcome: "drafted",
+        drafted: 1,
+        skipped: 0,
+        skippedNoPrice: 0,
+        failed: 0,
+        collectionMatched: 0,
+        draftedListings: [
           {
-            cardId: "karens-umbreon",
-            name: "Karen's Umbreon",
-            setName: "VS",
-            number: "90",
-            printedTotal: 0,
+            id: "listing-1",
+            cardId: "ja-VS1-091",
             printSlug: "holo",
-            kind: "graded",
+            priceCents: priced ? 200000 : null,
+            sellerName: "Dan",
+            sellerId: "111111111111111111",
             company: "PSA",
             grade: "8",
+            createdAt: new Date().toISOString(),
+            authorId: "111111111111111111",
           },
         ],
-        priceCents: parseBehavior === "no-price" ? null : 200000,
-        note: "",
-        attributes: { wear: null, company: "PSA", grade: "8", certNumber: null, shippingNotes: null, openToOffers: false },
       };
     },
-  });
-  inject("@/lib/marketplace-store", {
-    createListing: async (input: { priceCents?: unknown; notes?: string }) => {
-      createdListing = input;
-      return { id: "listing-1" };
-    },
-  });
-  inject("@/lib/collection-store", { listCollection: async () => [], listAllInBucket: async () => [] });
-  inject("@/lib/comps-snapshot", { buildCompsSnapshot: async () => null });
-  inject("@/lib/discord", {
-    discordConfigured: () => false,
-    buildAlertDMEmbeds: () => [],
-    sendDiscordDM: async () => ({ ok: false as const }),
+    sendWishlistDMsForDrafts: async () => ({ sent: 0, failed: 0 }),
   });
   ({ GET } = await import("./route"));
 });
@@ -145,9 +119,8 @@ function request() {
 
 function reset() {
   fetchBehavior = "messages";
-  parseBehavior = "priced";
+  importBehavior = "priced";
   recordedRuns.length = 0;
-  createdListing = null;
 }
 
 describe("GET /api/cron/discord-pull — per-run stats", () => {
@@ -204,9 +177,9 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     ]);
   });
 
-  it("drafts a priceless (Best Offer) listing when a card matches with no price — never skips for no-price", async () => {
+  it("a no-price post drafts as Best Offer — drafted, never skipped", async () => {
     reset();
-    parseBehavior = "no-price";
+    importBehavior = "no-price";
     const response = await GET(request());
     const body = (await response.json()) as { ok: boolean; drafted: number; skippedNoPrice: number };
     assert.equal(response.status, 200);
@@ -218,9 +191,21 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     const run = recordedRuns[0] as { skipped: number; draftsCreated: number };
     assert.equal(run.skipped, 0);
     assert.equal(run.draftsCreated, 1);
-    // The draft carries no price: the listing is Best Offer, and the
-    // note flags it awaiting a price.
-    assert.equal(createdListing?.priceCents, null);
-    assert.match(createdListing?.notes ?? "", /Awaiting price/);
+  });
+
+  it("a no-match post is skipped and counted, not drafted", async () => {
+    reset();
+    importBehavior = "no-match";
+    const response = await GET(request());
+    const body = (await response.json()) as { ok: boolean; drafted: number; skipped: number };
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.drafted, 0);
+    assert.equal(body.skipped, 1);
+
+    assert.equal(recordedRuns.length, 1);
+    const run = recordedRuns[0] as { skipped: number; draftsCreated: number };
+    assert.equal(run.skipped, 1);
+    assert.equal(run.draftsCreated, 0);
   });
 });

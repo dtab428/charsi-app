@@ -105,7 +105,7 @@ export function TradesView() {
         <div>
           <h1 className="font-serif text-4xl italic">Trades</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#b3a694]">
-            Recent posts from r/pkmntcgtrades, plus drafts pulled from Discord trade channels you post in. A title that names a card is matched to the catalog. A picture that holds several cards is left as a picture, because splitting ten cards out of one photo is not reliable.
+            Recent posts from r/pkmntcgtrades, plus drafts from Discord trade channels you post in — the bot drafts them the moment you post, and the pull catches anything it missed. A post with several cards and several prices becomes one draft per card; several cards for one price becomes one lot draft; a post with no price becomes a Best Offer draft. A picture holding several cards is split into its cards; a post the import can&apos;t pin to a card waits as a draft for you to pick the card.
           </p>
         </div>
         {error ? <p className="rounded-2xl border border-[#d4654f]/40 bg-[#d4654f]/10 px-4 py-3 text-sm">{error}</p> : null}

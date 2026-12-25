@@ -10,8 +10,9 @@ import { dbQuery, DatabaseUnavailableError, isDbNotSetupError } from "./db";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { getCatalog, toPublic, type IndexedCatalog } from "./catalog";
 import { favoritePrintKeys, getLatestSold, getPriceSales, gradeScope, type FavoritePrint } from "./price-history";
-import { printKey } from "./prints";
+import { printKey, parsePrintKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
+import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
 import type { PublicCard } from "./types";
 
@@ -48,7 +49,15 @@ import type { PublicCard } from "./types";
  * `sale.recorded.charsi_internal` event; storeCanonicalSales is the
  * single funnel for house-sale rows landing in price_sales. Slice 22
  * wires notification emission into these two functions — no other
- * place creates these rows.
+ * place creates these rows. Concretely: storeCanonicalSales notifies
+ * watchers (saved searches + favorites) for every NEWLY inserted row,
+ * so a Charsi sale notifies through recordCharsiInternalSale → store
+ * and a house sale through the ingest cron → store. The webhook's
+ * announceConfirmedSale does NOT also notify watchers — that would
+ * double-ping every Charsi sale. Watching IS collecting: every
+ * observed sale is already in price_sales by the time the watcher
+ * hears about it, deduplicated by item_id, kept forever with its
+ * link, date, and time.
  *
  * Slice 18B core contract (§34.1–§34.2): any sale encountered, by any
  * path, gets remembered for that exact card, variant, grade, and
@@ -260,6 +269,49 @@ function insertRows(rows: InsertableSaleRow[], cols: readonly string[]): { place
 }
 
 /**
+ * Slice 22 watchbird hook: after rows land in price_sales, tell the
+ * watchers about the NEWLY inserted ones only. A re-run that hits ON
+ * CONFLICT inserts nothing, so it never re-pings — the dedupe that
+ * protects the sales database also protects the watchers. Forward-only
+ * is enforced inside the matchers (a sale that predates the watch
+ * never pings), so a backfilled house sale does not spam watches set
+ * after it happened. Fully guarded: a notification failure never
+ * fails the store, and tests that call storeCanonicalSales with a
+ * mocked query dep never see a throw from here.
+ */
+async function notifyWatchersForStoredRows(
+  rows: InsertableSaleRow[],
+  insertedIds: string[],
+  printKeyValue: string,
+  cardId: string,
+): Promise<void> {
+  try {
+    const fresh = rows.filter((row) => insertedIds.includes(row.itemId));
+    if (fresh.length === 0) return;
+    const parsed = parsePrintKey(printKeyValue);
+    const cardName = getCatalog().cards.find((card) => card.id === cardId)?.name ?? cardId;
+    for (const row of fresh) {
+      const { company, grade } = parseGradeScope(row.gradeScope);
+      await notifyWatchersForSaleRecord({
+        itemId: row.itemId,
+        cardId,
+        cardName,
+        printSlug: parsed?.slug ?? "",
+        gradeCompany: company,
+        grade,
+        conditionRaw: row.conditionRaw,
+        priceCents: row.priceCents,
+        soldAt: row.soldAt,
+        url: row.url,
+        marketplace: row.marketplace,
+      }).catch(() => undefined);
+    }
+  } catch {
+    // Watching never breaks storing.
+  }
+}
+
+/**
  * Store normalized house sales for one print + grade scope. Returns
  * how many rows were newly inserted and how many were dropped as
  * unusable; per-source counts cover the stored rows only. The insert
@@ -282,13 +334,13 @@ export async function storeCanonicalSales(
   const perSource: Record<string, number> = {};
   if (rows.length === 0) return { stored: 0, dropped, perSource };
   const query = deps.query ?? dbQuery;
-  const attempt = async (cols: readonly string[]): Promise<number> => {
+  const attempt = async (cols: readonly string[]): Promise<string[]> => {
     const { placeholders, params } = insertRows(rows, cols);
     const inserted = await query<{ item_id: string }>(
       `INSERT INTO price_sales (${cols.join(", ")}) VALUES ${placeholders} ON CONFLICT DO NOTHING RETURNING item_id`,
       params,
     );
-    return inserted.length;
+    return inserted.map((row) => row.item_id);
   };
   // perSource counts the rows that were eligible to store, per
   // source; `stored` is the newly inserted total (a re-run that
@@ -296,8 +348,17 @@ export async function storeCanonicalSales(
   for (const row of rows) perSource[row.source] = (perSource[row.source] ?? 0) + 1;
   for (const cols of [EXTENDED_COLS_033, EXTENDED_COLS, LEGACY_COLS] as const) {
     try {
-      const stored = await attempt(cols);
-      return { stored, dropped, perSource };
+      const insertedIds = await attempt(cols);
+      // Slice 22 (§25): newly inserted rows notify watchers. Only
+      // inserts ping — a re-run hitting ON CONFLICT inserts nothing
+      // and never re-pings. Best-effort: a notification failure must
+      // never fail the store.
+      try {
+        await notifyWatchersForStoredRows(rows, insertedIds, printKeyValue, cardId);
+      } catch {
+        // Watchers are best-effort; the sale is already stored.
+      }
+      return { stored: insertedIds.length, dropped, perSource };
     } catch (error) {
       if (error instanceof DatabaseUnavailableError) return { stored: 0, dropped, perSource };
       if (isDbNotSetupError(error)) continue;
@@ -319,6 +380,8 @@ export type CharsiInternalSaleInput = {
   listingType: "fixed" | "auction";
   /** ISO date/time payment confirmed; defaults to now. */
   soldAt?: string;
+  /** The listing URL — kept as the sale's link so watchers can open it. */
+  listingUrl?: string;
 };
 
 /**
@@ -346,7 +409,7 @@ export function charsiInternalSale(input: CharsiInternalSaleInput): CanonicalSal
     certMissing: isGraded && input.certNumber == null,
     bidCount: null,
     soldAt: input.soldAt ?? new Date().toISOString(),
-    sourceUrl: null,
+    sourceUrl: input.listingUrl ?? null,
     listingTitleRaw: "",
     flags: [],
     tier: null,

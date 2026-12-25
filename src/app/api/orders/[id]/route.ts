@@ -3,6 +3,7 @@ import { getOrderRow, recordPaymentEvent, setRefundRequest, updateOrderStatus } 
 import { buildRefundIssuedBuyerEmail, sendEmail } from "@/lib/email";
 import { emailFor } from "@/lib/auction-notify";
 import { getCatalog } from "@/lib/catalog";
+import { emitNotification } from "@/lib/notifications";
 import { printLabel } from "@/lib/prints";
 import { appOrigin } from "@/lib/session";
 import { getStripe } from "@/lib/stripe";
@@ -34,6 +35,23 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
       if (!isSeller) return Response.json({ error: "Only the seller can mark an order shipped." }, { status: 403 });
       const updated = await updateOrderStatus(order.id, "shipped", { shippingCarrier: text(input?.carrier), shippingTracking: text(input?.tracking) });
       if (!updated) return Response.json({ error: "That order can’t be marked shipped right now." }, { status: 409 });
+      // Slice 22: the buyer hears the order shipped — feed + channels.
+      // Best-effort; the ship already landed.
+      const cardName = getCatalog().cards.find((card) => card.id === order.cardId)?.name ?? order.cardId;
+      const carrier = text(input?.carrier);
+      const tracking = text(input?.tracking);
+      await emitNotification(
+        {
+          userId: order.buyerId,
+          type: "order_shipped",
+          title: `Your order shipped: ${cardName}`,
+          body: `${cardName}${order.printSlug ? ` · ${printLabel(order.printSlug)}` : ""} is on its way${carrier ? ` via ${carrier}` : ""}${tracking ? ` (tracking ${tracking})` : ""}.`,
+          link: `/account/orders/${order.id}`,
+          refType: "order",
+          refId: order.id,
+        },
+        appOrigin(request),
+      ).catch(() => undefined);
       return Response.json({ ok: true, status: "shipped" }, { headers: noStore });
     }
 

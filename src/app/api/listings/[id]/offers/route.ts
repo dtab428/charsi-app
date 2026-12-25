@@ -1,6 +1,7 @@
 import { dbErrorResponse, guardAuthed, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asMessage, asPriceCents } from "@/lib/marketplace";
 import { createOffer, getListing, listOffers } from "@/lib/marketplace-store";
+import { emitNotification } from "@/lib/notifications";
 import {
   buildSellerSignupLink,
   isRegisteredSeller,
@@ -91,6 +92,27 @@ export async function POST(request: Request, { params }: { params: Params }) {
         signupUrl: buildSellerSignupLink(origin, pendingTransactionPath(listing.id, { kind: "offer", offerId: offer.id })),
       });
       sellerNotified = result.sent;
+    } else {
+      // Slice 22: a registered seller gets the offer in their feed
+      // (bell) and on their enabled channels — the Dec 22 gap, where
+      // an offer notified the seller NOWHERE, is closed here. The
+      // unregistered path above stays the only notification for an
+      // unregistered seller — no double-notify, and no feed row for
+      // a user with no account.
+      const cardLabel = `${listing.card?.name ?? listing.cardId}${listing.printLabel ? ` · ${listing.printLabel}` : ""}`;
+      const emitted = await emitNotification(
+        {
+          userId: listing.sellerId,
+          type: "offer_received",
+          title: `New offer on ${cardLabel}`,
+          body: `${checked.user.name} offered $${(amountCents / 100).toFixed(2)}${message ? ` — “${message}”` : ""}.`,
+          link: `/listings/${listing.id}`,
+          refType: "offer",
+          refId: offer.id,
+        },
+        appOrigin(request),
+      ).catch(() => ({ created: false, notSetup: false, delivered: { discordDm: false, email: false } }));
+      sellerNotified = emitted.created && (emitted.delivered.discordDm || emitted.delivered.email);
     }
     return Response.json({ offer, sellerNotified }, { status: 201, headers: noStore });
   } catch (error) {

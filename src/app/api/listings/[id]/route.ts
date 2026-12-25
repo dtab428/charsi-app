@@ -1,6 +1,7 @@
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
 import { getListing, updateListing } from "@/lib/marketplace-store";
+import { notifyWatchersForListing } from "@/lib/notifications";
 import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
@@ -59,6 +60,10 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   const grade = textField(input.grade);
   const certNumber = textField(input.certNumber);
   const kind = input.kind === undefined ? undefined : input.kind === "raw" || input.kind === "graded" ? input.kind : false;
+  // Dec 24: picking the card for an unmatched draft. Draft-only in the
+  // store (it resets print + grading); the store also rejects a card
+  // id that isn't in the catalog.
+  const cardId = input.cardId === undefined ? undefined : typeof input.cardId === "string" && input.cardId.trim() !== "" ? input.cardId.trim() : false;
   // Slice 9 (spec §15.3): the timestamp-photo attestation on publish.
   // Only read when publishing a Discord draft — the store's gate is the
   // authority, these are just passed through. A non-boolean checkbox
@@ -76,14 +81,19 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     grade === false ||
     certNumber === false ||
     kind === false ||
-    (priceCents === undefined && status === undefined && photos === undefined && !hasEdit)
+    cardId === false ||
+    (priceCents === undefined && status === undefined && photos === undefined && cardId === undefined && !hasEdit)
   ) {
     return Response.json(
-      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, cancelled, or ended, up to 6 photo URLs, or draft details (wear, kind, company, grade, cert number)." },
+      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, cancelled, or ended, up to 6 photo URLs, draft details (wear, kind, company, grade, cert number), or a card id for an unmatched draft." },
       { status: 400 },
     );
   }
   try {
+    // Slice 22: the publish is the instant watcher event — a draft
+    // going active is a brand-new listing. Read the prior status
+    // first, or a reprice of an already-active listing would re-ping.
+    const prior = await getListing(id).catch(() => null);
     const listing = await updateListing(id, checked.user.id, {
       priceCents,
       status,
@@ -93,10 +103,29 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
       company,
       grade,
       certNumber,
+      cardId,
       attestTimestamp,
       timestampPhotoUrl,
     });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    if (status === "active" && prior?.status !== "active" && listing.cardId) {
+      await notifyWatchersForListing(
+        {
+          id: listing.id,
+          cardId: listing.cardId,
+          printSlug: listing.printSlug,
+          priceCents: listing.priceCents,
+          sellerName: listing.sellerName,
+          sellerId: listing.sellerId,
+          createdAt: listing.createdAt,
+          company: listing.company ?? null,
+          grade: listing.grade ?? null,
+          cardName: listing.card?.name ?? listing.cardId,
+          wear: listing.wear ?? null,
+        },
+        appOrigin(request),
+      ).catch(() => undefined);
+    }
     // "Winner didn't pay": a reserved auction released to ended cancels
     // any unpaid order on it (design Q5). Best-effort — the listing
     // change already landed, and a missing migration 009 is a no-op.

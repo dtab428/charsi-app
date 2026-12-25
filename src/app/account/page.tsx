@@ -15,6 +15,7 @@ import { listSharedServers, removeSharedServer } from "@/lib/seller-loop";
 import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
 import { feeFramingLine } from "@/lib/server-billing";
+import { getNotificationPreferences, saveNotificationPreferences, type NotificationPreferences } from "@/lib/notifications";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -51,6 +52,11 @@ const ANNOUNCE_NOTICES: Record<string, string> = {
   error: "That didn’t save right now.",
 };
 
+const NOTIFICATIONS_NOTICES: Record<string, string> = {
+  saved: "Notification settings saved.",
+  error: "Notifications live in the database, which isn’t configured yet.",
+};
+
 const SERVERS_NOTICES: Record<string, string> = {
   left: "Left that server on Charsi — its listings and other members are untouched.",
   removed: "Server removed — it is no longer scraped, its storefront is dark, and billing is cancelled.",
@@ -58,9 +64,9 @@ const SERVERS_NOTICES: Record<string, string> = {
   error: "That didn’t work right now.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; servers?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; servers?: string; notifications?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts, announce, servers } = (await searchParams) ?? {};
+  const { alerts, payouts, announce, servers, notifications } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -79,7 +85,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} />
         )}
       </main>
     </div>
@@ -114,6 +120,30 @@ async function saveAlertEmail(formData: FormData) {
     else throw error;
   }
   redirect(`/account?alerts=${outcome}`);
+}
+
+/** Save notification channel toggles + muted event kinds (slice 22). */
+async function saveNotificationPrefs(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?notifications=error");
+  const prefs: NotificationPreferences = {
+    discordDm: formData.get("discordDm") === "on",
+    email: formData.get("email") === "on",
+    // Browser push and SMS are not deliverable yet (part 2 / no
+    // sender) — the form disables those toggles, and the save refuses
+    // them here too, so a crafted request can't opt into a dead channel.
+    push: false,
+    sms: false,
+    mutedTypes: formData.getAll("muted").filter((value): value is string => typeof value === "string"),
+  };
+  try {
+    const saved = await saveNotificationPreferences(user.id, prefs);
+    redirect(`/account?notifications=${saved ? "saved" : "error"}`);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?notifications=error");
+    throw error;
+  }
 }
 
 /** Save the sales-announcement name consent (slice 10): off by default, the seller opts in. */
@@ -159,7 +189,7 @@ async function removeServer(formData: FormData) {
   }
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice, notificationsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null; notificationsNotice: string | null }) {
   const stripe = stripeStatus();
   let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
   let alertsUnconfigured = false;
@@ -175,6 +205,14 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
   let announceSellerName = false;
   try {
     announceSellerName = await getAnnounceSellerName(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
+  // Slice 22: notification channel toggles read as defaults until
+  // migration 035 is applied — DM on, everything else off.
+  let notificationPrefs = null as Awaited<ReturnType<typeof getNotificationPreferences>> | null;
+  try {
+    notificationPrefs = await getNotificationPreferences(userId);
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
@@ -418,6 +456,65 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
             </label>
             {alertsNotice ? <p className="text-sm text-[#ecd0ab]">{alertsNotice}</p> : null}
             <Button type="submit">Save alerts</Button>
+          </form>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Notifications</h3>
+        {notificationPrefs === null ? (
+          <p className="text-sm text-[#b3a694]">Notifications live in the database, which isn’t configured yet.</p>
+        ) : (
+          <form action={saveNotificationPrefs} className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">
+              Offers, bids, sales, orders, and ticket replies land in your notification feed (the bell in the header) and go out on the channels
+              below. Discord DMs are on by default; email is opt-in. The bell’s number is everything new since your last visit — opening the
+              bell or this page marks them seen. How fast: Charsi listings and Discord posts alert right away; eBay is checked every 15 minutes,
+              so eBay listings and sales can take a while to surface — eBay has no push feed, so instant eBay alerts aren’t possible. See the
+              full feed and your saved searches on the{" "}
+              <Link href="/notifications" className="text-[#ecd0ab] hover:underline">
+                notifications page
+              </Link>
+              .
+            </p>
+            <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+              <legend className="text-[#f3ecdf]">Where to send them</legend>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="discordDm" defaultChecked={notificationPrefs.discordDm} /> Discord DM from the Charsi bot
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="email" defaultChecked={notificationPrefs.email} /> Email — to the address saved under Listing alerts above
+              </label>
+              <label className="flex items-center gap-2 text-[#b3a694]">
+                <input type="checkbox" name="push" disabled /> Browser notifications — coming soon
+              </label>
+              <label className="flex items-center gap-2 text-[#b3a694]">
+                <input type="checkbox" name="sms" disabled /> Text message — coming soon, needs a sender
+              </label>
+            </fieldset>
+            <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+              <legend className="text-[#f3ecdf]">Quiet these (everything else still notifies)</legend>
+              {(
+                [
+                  ["offer_received", "Offers on my listings"],
+                  ["offer_accepted", "My offer was accepted"],
+                  ["offer_declined", "My offer was declined"],
+                  ["outbid", "I was outbid"],
+                  ["bid_received", "Bids on my auctions"],
+                  ["favorite_listing", "New listings for my wishlist"],
+                  ["favorite_sale", "Sales of cards on my wishlist"],
+                  ["saved_search_listing", "New listings for my saved searches"],
+                  ["saved_search_sale", "Sales for my saved searches"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="flex items-center gap-2">
+                  <input type="checkbox" name="muted" value={value} defaultChecked={notificationPrefs.mutedTypes.includes(value)} /> Mute {label}
+                </label>
+              ))}
+              <p className="text-xs text-[#b3a694]">Sales, order updates, and ticket replies can’t be muted — they’re the money-critical ones.</p>
+            </fieldset>
+            {notificationsNotice ? <p className="text-sm text-[#ecd0ab]">{notificationsNotice}</p> : null}
+            <Button type="submit">Save notifications</Button>
           </form>
         )}
       </section>

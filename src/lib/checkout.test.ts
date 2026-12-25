@@ -43,6 +43,7 @@ function makeListing(overrides: Partial<PublicListing> = {}): PublicListing {
     updatedAt: "2026-12-22T00:00:00.000Z",
     card: { id: "card-1", name: "Karen's Umbreon" } as unknown as PublicListing["card"],
     printLabel: "VS #091",
+    lotItems: null,
     ...overrides,
   };
 }

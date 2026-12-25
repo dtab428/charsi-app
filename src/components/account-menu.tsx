@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
+import { NotificationBell } from "@/components/notification-bell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
@@ -127,6 +128,9 @@ export function AccountMenu() {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <CurrencySelect />
+      {/* Slice 22: the bell lives in the header row on every width, so a
+          signed-in user sees unread notifications without opening a menu. */}
+      {known && me?.user ? <NotificationBell /> : null}
       {/* Desktop pill row (§38.1): unchanged links, hidden below md so the
           mobile header is one row. The About pill stays in this always-
           rendered nav, outside the sign-in conditional below. */}
