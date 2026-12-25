@@ -9,6 +9,7 @@ import { asPriceCents, hasOwnPhoto, parseLotItems } from "./marketplace";
 import { isProductType, type ProductDetails, type ProductType } from "./product-types";
 import { printLabel } from "./prints";
 import { checkDiscordDraftPublish, PublishBlockedError } from "./timestamp-photo";
+import { findSealedProduct, SEALED_PRINT_SLUG } from "./sealed";
 import { isWear } from "./wear";
 import type { CompsSnapshot, InquiryRow, ListingKind, ListingOrigin, ListingRow, ListingStatus, ListingType, LotItem, OfferRow, PublicListing } from "./marketplace";
 
@@ -799,11 +800,15 @@ export async function updateListing(
   // described a card that was never identified.
   const cardRequested = patch.cardId !== undefined;
   if (cardRequested && from !== "draft") return null;
-  if (cardRequested && !getCatalog().cards.some((entry) => entry.id === patch.cardId)) return null;
+  // A sealed product id is a valid pick too — same catalog id space
+  // as cards. A sealed pick resets the print to "sealed", not
+  // "normal": its one series is the sealed series.
+  const pickedCardId = patch.cardId;
+  if (cardRequested && pickedCardId !== undefined && !findSealedProduct(pickedCardId) && !getCatalog().cards.some((entry) => entry.id === pickedCardId)) return null;
   const editSets: { column: string; value: unknown }[] = [];
-  if (cardRequested) {
-    editSets.push({ column: "card_id", value: patch.cardId });
-    editSets.push({ column: "print_slug", value: "normal" });
+  if (cardRequested && pickedCardId !== undefined) {
+    editSets.push({ column: "card_id", value: pickedCardId });
+    editSets.push({ column: "print_slug", value: findSealedProduct(pickedCardId) ? SEALED_PRINT_SLUG : "normal" });
     editSets.push({ column: "kind", value: "raw" });
     editSets.push({ column: "wear", value: null });
     editSets.push({ column: "company", value: null });

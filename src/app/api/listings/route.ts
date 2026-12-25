@@ -2,10 +2,12 @@ import { getCatalog, toPublic } from "@/lib/catalog";
 import { asCertNumber } from "@/lib/cert";
 import { listCollection } from "@/lib/collection-store";
 import { parseGuildId, parseListingParams } from "@/lib/listing-filters";
+import { announceListing, listingFeedLabel } from "@/lib/listing-feed";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
 import { notifyWatchersForListing } from "@/lib/notifications";
+import { findSealedProduct } from "@/lib/sealed";
 import { appOrigin } from "@/lib/session";
 import type { ListingStatus } from "@/lib/marketplace";
 import { DEFAULT_AUCTION_DURATION_DAYS, asAuctionDurationDays } from "@/lib/auctions";
@@ -123,6 +125,19 @@ export async function POST(request: Request) {
         productDetails: parsed.details,
         origin: "manual",
       });
+      // New-listings feed (Dan Dec 24 ~11:52pm): post to every
+      // enabled server's listings-feed channel. announceListing
+      // never throws and never fails this request.
+      if (listing.status === "active") {
+        await announceListing({
+          cardLabel: listingFeedLabel(listing),
+          priceCents: listing.priceCents,
+          isAuction: listing.listingType === "auction",
+          sellerName: listing.sellerName,
+          listingUrl: listingUrl(listing.id),
+          photoUrl: listing.photos[0] ?? null,
+        });
+      }
       return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
     } catch (error) {
       return dbErrorResponse(error);
@@ -157,7 +172,7 @@ export async function POST(request: Request) {
     const entries = await listCollection(checked.user.id);
     const entry = entries.find((candidate) => candidate.id === entryId);
     if (!entry) return Response.json({ error: "That copy isn’t in your collection." }, { status: 404 });
-    if (!getCatalog().cards.some((card) => card.id === entry.cardId)) {
+    if (!getCatalog().cards.some((card) => card.id === entry.cardId) && !findSealedProduct(entry.cardId)) {
       return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
     }
     const photos = mergePhotos(uploaded, entry.slabPhotos ?? []);
@@ -228,6 +243,18 @@ export async function POST(request: Request) {
         },
         appOrigin(request),
       ).catch(() => undefined);
+    }
+    // New-listings feed (Dan Dec 24 ~11:52pm) — see the non-card
+    // path above: active listings only, never throws.
+    if (listing.status === "active") {
+      await announceListing({
+        cardLabel: listingFeedLabel(listing),
+        priceCents: listing.priceCents,
+        isAuction: listing.listingType === "auction",
+        sellerName: listing.sellerName,
+        listingUrl: listingUrl(listing.id),
+        photoUrl: listing.photos[0] ?? null,
+      });
     }
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {

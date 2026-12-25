@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMComponents, buildAlertDMContent, buildAlertDMEmbeds, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMComponents, buildAlertDMContent, buildAlertDMEmbeds, buildAlertDMLead, buildListingFeedEmbed, createGuildTextChannel, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -219,6 +219,39 @@ describe("sendDiscordDM", () => {
     assert.equal(result.ok, false);
     assert.equal(calls.length, 0);
   });
+
+  it("sends a human lead line as the message content, details underneath", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    openStatus = 200;
+    calls = [];
+    const result = await sendDiscordDM("123456789", buildAlertDMEmbeds([listing()]), undefined, "hey, this just showed up — Karen's Umbreon · Holo at $123.45");
+    assert.deepEqual(result, { configured: true, ok: true });
+    assert.equal(calls.length, 2);
+    const body = JSON.parse(calls[1]?.body ?? "{}") as { content?: string; embeds?: unknown[] };
+    assert.equal(body.content, "hey, this just showed up — Karen's Umbreon · Holo at $123.45");
+    assert.equal((body.embeds ?? []).length, 1);
+  });
+});
+
+describe("buildAlertDMLead", () => {
+  it("names the one listing and its price like a person telling you", () => {
+    const lead = buildAlertDMLead([listing()]);
+    assert.equal(lead, "hey, this just showed up — Karen's Umbreon · Holo at $123.45");
+  });
+
+  it("reads Best Offer for a priceless listing", () => {
+    const lead = buildAlertDMLead([listing({ priceCents: null })]);
+    assert.match(lead, /Best Offer/);
+  });
+
+  it("counts several new listings", () => {
+    const lead = buildAlertDMLead([listing(), listing(), listing()]);
+    assert.equal(lead, "hey, 3 new ones just showed up for your wishlist:");
+  });
+
+  it("is empty with no listings", () => {
+    assert.equal(buildAlertDMLead([]), "");
+  });
 });
 
 describe("sendChannelMessage", () => {
@@ -270,5 +303,120 @@ describe("sendChannelMessage", () => {
     const badId = await sendChannelMessage("not-a-channel", [{ title: "Drop live" }]);
     assert.equal(badId.ok, false);
     assert.equal(calls.length, 1);
+  });
+
+  it("sends plain text alongside embeds when content is given", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await sendChannelMessage("123456789", [{ title: "Pop count" }], undefined, "Karen's Umbreon PSA 8: 42 graded");
+    assert.deepEqual(result, { configured: true, ok: true });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]?.body ?? "", /Karen's Umbreon PSA 8: 42 graded/);
+  });
+
+  it("sends a content-only message with no embeds", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await sendChannelMessage("123456789", [], undefined, "hello");
+    assert.deepEqual(result, { configured: true, ok: true });
+    assert.match(calls[0]?.body ?? "", /"content":"hello"/);
+  });
+});
+
+describe("createGuildTextChannel", () => {
+  const realFetch = globalThis.fetch;
+  let calls: { url: string; body: string }[] = [];
+  let status = 200;
+
+  before(() => {
+    globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+      calls.push({ url: String(url), body: init?.body ?? "" });
+      return {
+        ok: status === 200,
+        status,
+        json: async () => (status === 200 ? { id: "987654321", name: "sales" } : { message: "Missing Access" }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("creates a text channel in the guild and returns its id", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await createGuildTextChannel("111222333", "sales", "What sold on Charsi");
+    assert.deepEqual(result, { configured: true, ok: true, channelId: "987654321" });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]?.url ?? "", /\/guilds\/111222333\/channels$/);
+    assert.match(calls[0]?.body ?? "", /"name":"sales"/);
+    assert.match(calls[0]?.body ?? "", /"type":0/);
+  });
+
+  it("reports unconfigured without a token and never fetches", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    calls = [];
+    const result = await createGuildTextChannel("111222333", "sales");
+    assert.deepEqual(result, { configured: false, ok: false });
+    assert.equal(calls.length, 0);
+  });
+
+  it("a 403 explains the bot needs Manage Channels", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 403;
+    calls = [];
+    const result = await createGuildTextChannel("111222333", "sales");
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /Manage Channels/);
+  });
+});
+
+describe("buildListingFeedEmbed", () => {
+  it("names the card, price, seller, and link", () => {
+    const embed = buildListingFeedEmbed({
+      cardLabel: "Karen's Umbreon PSA 8 · Holo",
+      priceCents: 50000,
+      isAuction: false,
+      sellerName: "Vexius",
+      listingUrl: "https://charsi-app.vercel.app/listings/listing-1",
+      photoUrl: "https://example.com/photo.jpg",
+    });
+    assert.equal(embed.title, "New on Charsi");
+    assert.match(embed.description ?? "", /Karen's Umbreon PSA 8 · Holo/);
+    assert.match(embed.description ?? "", /Listed at \$500\.00/);
+    assert.match(embed.description ?? "", /by Vexius/);
+    assert.equal(embed.url, "https://charsi-app.vercel.app/listings/listing-1");
+    assert.equal(embed.image?.url, "https://example.com/photo.jpg");
+    assert.equal(embed.color, 0xd4a574);
+  });
+
+  it("shows the starting bid for auctions", () => {
+    const embed = buildListingFeedEmbed({
+      cardLabel: "Charizard PSA 6",
+      priceCents: 100,
+      isAuction: true,
+      sellerName: "Vexius",
+      listingUrl: "https://charsi-app.vercel.app/listings/listing-2",
+      photoUrl: null,
+    });
+    assert.match(embed.description ?? "", /Starting bid \$1\.00/);
+    assert.equal(embed.image, undefined);
+  });
+
+  it("shows Best Offer for a priceless (NULL-price) listing", () => {
+    const embed = buildListingFeedEmbed({
+      cardLabel: "Karen's Umbreon PSA 8 · Holo",
+      priceCents: null,
+      isAuction: false,
+      sellerName: "Vexius",
+      listingUrl: "https://charsi-app.vercel.app/listings/listing-3",
+      photoUrl: null,
+    });
+    assert.match(embed.description ?? "", /Best Offer/);
   });
 });

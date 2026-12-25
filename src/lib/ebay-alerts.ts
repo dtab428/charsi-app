@@ -1,9 +1,10 @@
 import { toPublic, type IndexedCatalog } from "./catalog";
 import { dbQuery } from "./db";
-import { isFreshEbayListing, searchEbayNew } from "./ebay";
+import { isFreshEbayListing, searchEbayNew, searchEbayNewForSealed } from "./ebay";
 import type { AlertListing } from "./email";
 import type { Favorite } from "./favorites-store";
 import { printLabel } from "./prints";
+import { findSealedProduct } from "./sealed";
 import type { Listing } from "./types";
 
 /**
@@ -231,6 +232,19 @@ export async function findNewEbayListings(
   const candidates: EbayCandidate[] = [];
   let checked = 0;
   for (const favorite of favorites) {
+    // A sealed favorite searches eBay for the product, not a card —
+    // same 15-minute cadence, same freshness window, same dedupe.
+    const sealed = findSealedProduct(favorite.cardId);
+    if (sealed) {
+      const result = await searchEbayNewForSealed(sealed, since);
+      checked += 1;
+      if (!result.ok) continue;
+      await recordEbayCheck(userId, favorite.cardId, favorite.printSlug);
+      for (const listing of result.listings) {
+        candidates.push({ favorite, listing });
+      }
+      continue;
+    }
     const raw = catalog.cards.find((card) => card.id === favorite.cardId);
     if (!raw) continue;
     const result = await searchEbayNew(toPublic(catalog, raw), favorite.printSlug || null, since, favorite.grade);
@@ -254,8 +268,11 @@ export async function findNewEbayListings(
       // read "ひかるミュウ" because this used raw.name): toPublic
       // returns the catalog alias ("Shining Mew") for Japanese cards,
       // and the set alias ("CoroCoro Comic Promos") the same way.
+      // Sealed products have no catalog card — their name comes from
+      // the sealed catalog first (main, PR #94).
       const pub = raw ? toPublic(catalog, raw) : null;
-      const cardName = pub?.name ?? favorite.cardId;
+      const sealed = findSealedProduct(favorite.cardId);
+      const cardName = sealed?.name ?? pub?.name ?? favorite.cardId;
       // Rich identity (Dec 25, ~01:28am): set + number from the catalog,
       // the watched grade (the Browse search was already grade-filtered),
       // the eBay photo first with the catalog art as the fallback.
@@ -266,7 +283,7 @@ export async function findNewEbayListings(
         setNumber: pub?.number,
         gradeLabel: favorite.grade ? `${favorite.grade.company} ${favorite.grade.grade}` : undefined,
         thumbnailUrl: listing.image ?? pub?.small ?? undefined,
-        unresolved: raw ? undefined : true,
+        unresolved: raw || sealed ? undefined : true,
         listingTitle: listing.title,
       });
     }),

@@ -166,6 +166,24 @@ export function buildAlertDMComponents(listings: AlertListing[]): DiscordCompone
  * notes how many more there are. An unresolved card says so instead
  * of guessing a set or number.
  */
+/**
+ * Human voice for an alert DM (Dan, Dec 25 ~01:30am): the bot talks
+ * like a person telling you something just showed up, and the
+ * listing details (the embeds) sit underneath. One listing names
+ * it; several just count. A priceless draft reads "Best Offer" —
+ * the priceless rule (migration 031) says that is what it is.
+ */
+export function buildAlertDMLead(listings: AlertListing[]): string {
+  if (listings.length === 0) return "";
+  if (listings.length === 1) {
+    const listing = listings[0] as AlertListing;
+    const price = listing.priceCents !== null && listing.priceCents > 0 ? dollars(listing.priceCents) : "Best Offer";
+    const print = listing.printLabel ? ` · ${listing.printLabel}` : "";
+    return `hey, this just showed up — ${listing.cardName}${print} at ${price}`;
+  }
+  return `hey, ${listings.length} new ones just showed up for your wishlist:`;
+}
+
 export function buildAlertDMEmbeds(listings: AlertListing[]): DiscordEmbed[] {
   if (listings.length === 0) return [];
   const shown = listings.slice(0, 10);
@@ -206,21 +224,108 @@ function channelError(status: number): string {
  * announcements, welcome messages, the embed builder). Same
  * never-throw contract as sendDiscordDM — a failed post returns
  * { ok: false } and the caller decides what to tell the user.
+ * `content` is plain message text alongside the embeds (the gateway
+ * worker's natural-language replies ride on it); embeds-only callers
+ * pass nothing and behave exactly as before.
  */
-export async function sendChannelMessage(channelId: string, embeds: DiscordEmbed[], components?: DiscordComponent[]): Promise<DiscordSendResult> {
+export async function sendChannelMessage(
+  channelId: string,
+  embeds: DiscordEmbed[],
+  components?: DiscordComponent[],
+  content?: string,
+): Promise<DiscordSendResult> {
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!token) return { configured: false, ok: false };
   if (!/^[0-9]{5,25}$/.test(channelId)) return { configured: true, ok: false, error: "Not a Discord channel id." };
-  if (embeds.length === 0 && (components ?? []).length === 0) return { configured: true, ok: false, error: "Nothing to send." };
+  const text = content?.trim() ? content.trim().slice(0, 2000) : undefined;
+  if (embeds.length === 0 && (components ?? []).length === 0 && !text) return { configured: true, ok: false, error: "Nothing to send." };
   try {
     const send = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
       method: "POST",
       headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ embeds, ...(components ? { components } : {}) }),
+      body: JSON.stringify({ ...(text ? { content: text } : {}), embeds, ...(components ? { components } : {}) }),
       signal: AbortSignal.timeout(10000),
     });
     if (!send.ok) return { configured: true, ok: false, error: channelError(send.status) };
     return { configured: true, ok: true };
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+}
+
+/**
+ * Pure: the new-listing feed embed (Dan, Dec 24 ~11:52pm — the
+ * Charsi home server's #new-listings channel). Card + price always;
+ * auctions say "Starting bid", fixed listings say "Listed at". The
+ * seller's name is shown because the listing itself is public — the
+ * marketplace page names the seller too. The first photo rides
+ * along when the listing has one, so the feed reads like a card,
+ * not a line of text.
+ */
+export function buildListingFeedEmbed(input: {
+  cardLabel: string;
+  /** Null = Best Offer (migration 031): a priceless active listing still feeds, with no price. */
+  priceCents: number | null;
+  isAuction: boolean;
+  sellerName: string;
+  listingUrl: string;
+  photoUrl: string | null;
+}): DiscordEmbed {
+  const priceLine =
+    input.priceCents === null
+      ? "Best Offer"
+      : input.isAuction
+        ? `Starting bid ${dollars(input.priceCents)}`
+        : `Listed at ${dollars(input.priceCents)}`;
+  return {
+    title: "New on Charsi",
+    description: `${input.cardLabel} — ${priceLine}, listed by ${input.sellerName}.`,
+    url: input.listingUrl,
+    color: CHARSI_GOLD,
+    image: input.photoUrl ? { url: input.photoUrl } : undefined,
+  };
+}
+
+function createChannelError(status: number): string {
+  if (status === 403) return "Discord would not let the bot create a channel there (it needs Manage Channels).";
+  if (status === 404) return "Discord does not know that server.";
+  if (status === 429) return "Discord is rate-limiting channel creation right now.";
+  return "Discord did not create the channel.";
+}
+
+/**
+ * Create a public text channel in a guild (Charsi home-server
+ * setup, scripts/discord-setup-charsi-server.ts). Returns the new
+ * channel id, or { ok: false } with the reason — never throws. The
+ * bot needs Manage Channels in that guild; a 403 here is the normal
+ * signal it does not have it.
+ */
+export async function createGuildTextChannel(
+  guildId: string,
+  name: string,
+  topic?: string,
+): Promise<{ configured: boolean; ok: boolean; channelId?: string; error?: string }> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false };
+  if (!/^[0-9]{5,25}$/.test(guildId)) return { configured: true, ok: false, error: "Not a Discord server id." };
+  const cleanName = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (!cleanName) return { configured: true, ok: false, error: "Give the channel a name." };
+  try {
+    const created = await fetch(`${DISCORD_API}/guilds/${guildId}/channels`, {
+      method: "POST",
+      headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: cleanName, type: 0, ...(topic?.trim() ? { topic: topic.trim().slice(0, 1024) } : {}) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!created.ok) return { configured: true, ok: false, error: createChannelError(created.status) };
+    const channel = (await created.json()) as { id?: unknown };
+    if (typeof channel.id !== "string") return { configured: true, ok: false, error: "Discord did not return the new channel." };
+    return { configured: true, ok: true, channelId: channel.id };
   } catch {
     return { configured: true, ok: false, error: "Discord did not answer in time." };
   }
@@ -352,7 +457,8 @@ export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], comp
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!token) return { configured: false, ok: false };
   if (!/^[0-9]{5,25}$/.test(userId)) return { configured: true, ok: false, error: "Not a Discord user id." };
-  if (embeds.length === 0 && (components ?? []).length === 0 && !content?.trim()) return { configured: true, ok: false, error: "Nothing to send." };
+  const text = content?.trim() ? content.trim().slice(0, 2000) : "";
+  if (embeds.length === 0 && (components ?? []).length === 0 && !text) return { configured: true, ok: false, error: "Nothing to send." };
   const headers = { authorization: `Bot ${token}`, "content-type": "application/json" };
   try {
     const open = await fetch(`${DISCORD_API}/users/@me/channels`, {
@@ -367,7 +473,7 @@ export async function sendDiscordDM(userId: string, embeds: DiscordEmbed[], comp
     const send = await fetch(`${DISCORD_API}/channels/${channel.id}/messages`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ embeds, ...(components ? { components } : {}), ...(content?.trim() ? { content: content.trim() } : {}) }),
+      body: JSON.stringify({ embeds, ...(components ? { components } : {}), ...(text ? { content: text } : {}) }),
       signal: AbortSignal.timeout(10000),
     });
     if (!send.ok) return { configured: true, ok: false, error: discordError(send.status) };
