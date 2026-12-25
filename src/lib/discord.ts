@@ -54,6 +54,36 @@ export function discordConfigured(): boolean {
   return Boolean(process.env.DISCORD_BOT_TOKEN?.trim());
 }
 
+/**
+ * Best-effort display name for a Discord user id (server digests,
+ * slice 24): the global name when set, else the username. Returns
+ * null when the bot is not configured, the user does not exist, or
+ * Discord does not answer — never throws. The digest falls back to
+ * the stored author name, then the author id.
+ */
+export async function fetchDiscordUsername(userId: string): Promise<string | null> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return null;
+  if (!/^\d{17,20}$/.test(userId)) return null;
+  try {
+    const response = await fetch(`${DISCORD_API}/users/${userId}`, {
+      headers: { authorization: `Bot ${token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return null;
+    const user = (await response.json()) as { global_name?: unknown; username?: unknown };
+    const name =
+      typeof user.global_name === "string" && user.global_name.trim()
+        ? user.global_name.trim()
+        : typeof user.username === "string"
+          ? user.username
+          : "";
+    return name ? name.slice(0, 40) : null;
+  } catch {
+    return null;
+  }
+}
+
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }

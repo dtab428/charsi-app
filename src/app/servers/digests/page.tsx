@@ -4,17 +4,20 @@ import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { listStorefronts } from "@/lib/guild-config";
+import { formatPeriodRange, periodLabel } from "@/lib/server-digest";
+import { getLatestDigestAny } from "@/lib/server-digest-store";
 
 export const metadata: Metadata = { title: "Server digests · Charsi" };
 
 /**
  * Server digests — nav home (§38.4, §27 / slice 24).
  *
- * The digest itself is NOT built (slice 24, queued): this page is the
- * nav home the digest needs, listing every registered server with its
- * digest state marked honestly as coming, and a link into that server's
- * listings in the meantime. It must never present a digest that does
- * not exist.
+ * One row per registered server: its latest digest (daily, weekly or
+ * monthly — whichever generated most recently), with a link into the
+ * per-server digest page for the full text, highlights, archive and
+ * content search. A server with no digest yet says so honestly — a
+ * digest only exists once the server has posts or listings to
+ * summarize, and it never presents a digest that does not exist.
  */
 export default async function ServerDigestsPage() {
   let servers: Awaited<ReturnType<typeof listStorefronts>> = [];
@@ -26,6 +29,16 @@ export default async function ServerDigestsPage() {
     else throw error;
   }
 
+  const digests = new Map<string, Awaited<ReturnType<typeof getLatestDigestAny>>>();
+  if (!unconfigured) {
+    await Promise.all(
+      servers.map(async (server) => {
+        const digest = await getLatestDigestAny(server.guildId).catch(() => null);
+        digests.set(server.guildId, digest);
+      }),
+    );
+  }
+
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -33,7 +46,9 @@ export default async function ServerDigestsPage() {
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Server digests</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
-            The week in each server, in one digest — top listings, fresh posts, and what sold. Digests are coming with slice 24; until then, each server below links to its live listings.
+            The week in each server, in one digest — top listings, fresh posts, and what sold. Digests are generated
+            daily, weekly, and monthly from each server’s own posts, and every claim links back to the Discord
+            message behind it.
           </p>
         </div>
         {unconfigured ? (
@@ -47,19 +62,41 @@ export default async function ServerDigestsPage() {
           </p>
         ) : (
           <ul className="flex flex-col gap-4">
-            {servers.map((server) => (
-              <li key={server.guildId} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-serif text-xl leading-tight">{server.name}</span>
-                  <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">Digest coming — slice 24</span>
-                </div>
-                <p className="mt-2 text-sm">
-                  <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
-                    See this server’s listings →
-                  </Link>
-                </p>
-              </li>
-            ))}
+            {servers.map((server) => {
+              const digest = digests.get(server.guildId);
+              return (
+                <li key={server.guildId} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-serif text-xl leading-tight">{server.name}</span>
+                    {digest ? (
+                      <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">
+                        {periodLabel(digest.period)} · {formatPeriodRange(digest.periodStart, digest.periodEnd)}
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">
+                        No digest yet
+                      </span>
+                    )}
+                  </div>
+                  {digest ? (
+                    <p className="mt-2 line-clamp-3 text-sm text-[#d8cfc2]">{digest.summary}</p>
+                  ) : (
+                    <p className="mt-2 text-sm text-[#b3a694]">
+                      Nothing to summarize yet — the next digest appears once this server has posts or listings.
+                    </p>
+                  )}
+                  <p className="mt-2 text-sm">
+                    <Link href={`/servers/digests/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
+                      {digest ? "Read the digest →" : "See this server’s digest page →"}
+                    </Link>{" "}
+                    <span className="text-[#b3a694]">·</span>{" "}
+                    <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
+                      See this server’s listings →
+                    </Link>
+                  </p>
+                </li>
+              );
+            })}
           </ul>
         )}
       </main>

@@ -92,17 +92,19 @@ export async function recordImport(input: {
   guildId: string;
   channelId: string;
   authorId: string;
+  /** Display name for the digest + content search (slice 24, migration 032). */
+  authorName?: string | null;
   listingId: string | null;
   status: "draft" | "published" | "skipped" | "failed";
   messageText: string;
   /** Slice 8: the matched collection entry, when the draft was pre-filled from the author's collection. */
   collectionEntryId?: string | null;
 }): Promise<boolean> {
-  const values: unknown[] = [input.messageId, input.guildId, input.channelId, input.authorId, input.listingId, input.status, input.messageText];
+  const values: unknown[] = [input.messageId, input.guildId, input.channelId, input.authorId, input.authorName ?? null, input.listingId, input.status, input.messageText];
   try {
     const row = await dbOne<{ message_id: string }>(
-      `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text, collection_entry_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, author_name, listing_id, status, message_text, collection_entry_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (message_id) DO NOTHING
        RETURNING message_id`,
       [...values, input.collectionEntryId ?? null],
@@ -114,16 +116,31 @@ export async function recordImport(input: {
     // not applied): record without it so the dedupe still lands.
     try {
       const row = await dbOne<{ message_id: string }>(
-        `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, author_name, listing_id, status, message_text)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (message_id) DO NOTHING
          RETURNING message_id`,
         values,
       );
       return row !== null;
     } catch (retryError) {
-      if (isDbNotSetupError(retryError)) return false;
-      throw retryError;
+      if (!isDbNotSetupError(retryError)) throw retryError;
+      // The author_name column does not exist yet either (migration 032
+      // not applied): record without it; the digest falls back to the
+      // author id for these rows.
+      try {
+        const row = await dbOne<{ message_id: string }>(
+          `INSERT INTO discord_imports (message_id, guild_id, channel_id, author_id, listing_id, status, message_text)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (message_id) DO NOTHING
+           RETURNING message_id`,
+          [input.messageId, input.guildId, input.channelId, input.authorId, input.listingId, input.status, input.messageText],
+        );
+        return row !== null;
+      } catch (finalError) {
+        if (isDbNotSetupError(finalError)) return false;
+        throw finalError;
+      }
     }
   }
 }
