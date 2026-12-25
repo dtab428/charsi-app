@@ -26,9 +26,14 @@ export function gradeScope(grade: GradeInput): string {
   return `${company}-${gradeText}`;
 }
 
-/** Pure: the chart-selector label for a scope — 'raw' -> 'Raw', 'PSA-8' -> 'PSA 8'. */
+/** Pure: the chart-selector label for a scope — 'raw' -> 'Raw', 'PSA-8' -> 'PSA 8', 'sealed' -> 'Sealed'. */
 export function gradeScopeLabel(scope: string): string {
   if (scope === "raw") return "Raw";
+  // Sealed products are not a raw card and never grade — their own
+  // scope reads "Sealed" wherever a series label appears (sales list
+  // headings, price history). Without this the no-dash branch below
+  // would return the lowercase scope as-is.
+  if (scope === "sealed") return "Sealed";
   const dash = scope.indexOf("-");
   if (dash <= 0) return scope;
   return `${scope.slice(0, dash)} ${scope.slice(dash + 1)}`;
