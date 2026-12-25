@@ -109,3 +109,49 @@ test("listing sales: empty state when nothing is recorded", () => {
   assert.doesNotMatch(rendered, /Sold data by/);
   assert.doesNotMatch(rendered, /not a guaranteed price/);
 });
+
+test("listing sales: every recorded sale renders — no silent 10-row cap", () => {
+  // Dan Dec 25 ~2:22pm: the list is the sales, all of them. Twelve
+  // rows in, twelve rows out — the 11th and 12th must be visible, not
+  // silently cut.
+  const sales = Array.from({ length: 12 }, (_, index) =>
+    row({ itemId: `sale-${index}`, priceCents: 100000 + index * 10000, soldAt: `2026-12-${String(index + 1).padStart(2, "0")}T00:00:00Z` }),
+  );
+  const rendered = html({ scope: "PSA-8", summary: summary({ saleCount: 12 }), sales, priceCents: null });
+  assert.equal((rendered.match(/eBay auction —/g) ?? []).length, 12, "all twelve rows render");
+  assert.match(rendered, /eBay auction — \$2,100 — Dec 12, 2026/, "the 12th row is visible");
+  assert.match(rendered, /median · 12 sales/, "the count matches the rows shown");
+});
+
+test("listing sales: venue tabs when more than one venue, none for a single venue", () => {
+  // Dan Dec 25 ~2:28pm: the source filter lives on the table itself.
+  // Tabs carry counts and default to All; a single-venue list has
+  // nothing to filter, so no tabs render at all.
+  const multi = html({
+    scope: "PSA-8",
+    summary: summary(),
+    sales: [
+      row({ itemId: "e1", source: "ebay", marketplace: "ebay" }),
+      row({ itemId: "e2", source: "ebay", marketplace: "ebay", priceCents: 200000 }),
+      row({ itemId: "f1", source: "fanatics", marketplace: "fanatics", priceCents: 300000 }),
+    ],
+    priceCents: null,
+  });
+  assert.match(multi, /Filter sales by venue/);
+  assert.match(multi, /All · 3/);
+  assert.match(multi, /eBay · 2/);
+  assert.match(multi, /Fanatics · 1/);
+  const single = html({ scope: "PSA-8", summary: summary(), sales: [row({ itemId: "e1" })], priceCents: null });
+  assert.doesNotMatch(single, /Filter sales by venue/);
+});
+
+test("listing sales: discreet See on eBay footer link only when an href is passed", () => {
+  // Dan Dec 25 ~2:24pm: a small link out is fine in the module footer
+  // — never its own section, never a replacement for the rows.
+  const withLink = html({ scope: "PSA-8", summary: summary(), sales: [row()], priceCents: null, ebayHref: "https://www.ebay.com/sch/i.html?_nkw=test" });
+  assert.match(withLink, /See on eBay/);
+  assert.match(withLink, /_nkw=test/);
+  assert.match(withLink, /Sold data by SoldComps\.io/, "attribution stays beside it");
+  const withoutLink = html({ scope: "PSA-8", summary: summary(), sales: [row()], priceCents: null });
+  assert.doesNotMatch(withoutLink, /See on eBay/);
+});

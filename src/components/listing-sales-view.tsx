@@ -1,4 +1,7 @@
-import type { CompSummary } from "@/lib/comp-engine";
+"use client";
+
+import { useState } from "react";
+import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
 import { money } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
 import { dealForPrice, provenanceLabel, saleRowLabel } from "@/lib/market-value";
@@ -14,7 +17,9 @@ import type { PriceSaleRow } from "@/lib/price-history";
  *
  * The list is the primary view (Alt / PriceCharting): one row per
  * sale, source + sale type + price + date, newest first, with charts
- * alongside it on the card page, never instead of it.
+ * alongside it on the card page, never instead of it. Every recorded
+ * sale for the scope renders — never a silent cap: the count the
+ * summary carries is the count of rows shown.
  *
  * The % of market value for this listing's own price shows here too —
  * and it hides with the estimate: when the surviving sales disagree
@@ -27,13 +32,12 @@ export const NO_RECORDED_SALES_HEADING = "No sales recorded yet.";
 export const NO_RECORDED_SALES_BODY =
   "Charsi collects sales gradually, hottest cards first, so this card may simply not have been covered yet — that doesn't mean it never sells.";
 
-const MAX_SALES_SHOWN = 10;
-
 export function ListingSalesView({
   scope,
   summary,
   sales,
   priceCents,
+  ebayHref,
 }: {
   /** Grade scope the sales are for, e.g. "PSA-8" or "raw". */
   scope: string;
@@ -43,9 +47,27 @@ export function ListingSalesView({
   sales: PriceSaleRow[];
   /** This listing's live price, cents — the current bid on an auction. Null for a priceless listing. */
   priceCents: number | null;
+  /** Discreet link out to the same card+grade's sold listings on eBay,
+      rendered in the footer only — never its own section, never a
+      replacement for the rows. Null when the caller cannot build it. */
+  ebayHref?: string | null;
 }) {
   const label = gradeScopeLabel(scope);
-  const newestFirst = [...sales].reverse().slice(0, MAX_SALES_SHOWN);
+  const newestFirst = [...sales].reverse();
+  // Venue tabs (Dan Dec 25 ~2:28pm): the source filter left the top of
+  // the card page — it lives here now, on the table itself, so a reader
+  // can tab to just the eBay sales. Only when more than one venue is
+  // present; a single-venue list has nothing to filter, and the venue
+  // already rides on each row. Tabs carry counts; "All" is the default.
+  const venues: { venue: string; count: number }[] = [];
+  for (const sale of newestFirst) {
+    const venue = sourceLabel(sale.source);
+    const found = venues.find((entry) => entry.venue === venue);
+    if (found) found.count += 1;
+    else venues.push({ venue, count: 1 });
+  }
+  const [venue, setVenue] = useState<string | null>(null);
+  const shown = venue == null ? newestFirst : newestFirst.filter((sale) => sourceLabel(sale.source) === venue);
   const deal = dealForPrice(priceCents, summary);
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -79,29 +101,54 @@ export function ListingSalesView({
         </p>
       ) : null}
       {newestFirst.length > 0 ? (
-        <ul className="mt-3 flex flex-col gap-1.5">
-          {newestFirst.map((sale) => {
-            const provenance = provenanceLabel(sale.provenance);
-            const line = (
-              <>
-                <span className="text-sm text-[#f3ecdf]">{saleRowLabel(sale)}</span>
-                {sale.verified ? <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] text-[#bfe3b8]">✓ Verified</span> : null}
-                {provenance ? <span className="ml-2 text-xs text-[#b3a694]">{provenance}</span> : null}
-              </>
-            );
-            return (
-              <li key={sale.itemId} className="flex flex-wrap items-baseline gap-x-2">
-                {sale.url ? (
-                  <a href={sale.url} target="_blank" rel="noreferrer" className="hover:underline">
-                    {line}
-                  </a>
-                ) : (
-                  line
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          {venues.length > 1 ? (
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter sales by venue">
+              <button
+                type="button"
+                aria-pressed={venue == null}
+                onClick={() => setVenue(null)}
+                className={`rounded-full border px-2.5 py-1 text-xs ${venue == null ? "border-[#d4a574] bg-[#d4a574]/20 text-[#f3ecdf]" : "border-white/15 text-[#b3a694] hover:text-[#f3ecdf]"}`}
+              >
+                All · {newestFirst.length}
+              </button>
+              {venues.map((entry) => (
+                <button
+                  key={entry.venue}
+                  type="button"
+                  aria-pressed={venue === entry.venue}
+                  onClick={() => setVenue(entry.venue)}
+                  className={`rounded-full border px-2.5 py-1 text-xs ${venue === entry.venue ? "border-[#d4a574] bg-[#d4a574]/20 text-[#f3ecdf]" : "border-white/15 text-[#b3a694] hover:text-[#f3ecdf]"}`}
+                >
+                  {entry.venue} · {entry.count}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <ul className="mt-3 flex flex-col gap-1.5">
+            {shown.map((sale) => {
+              const provenance = provenanceLabel(sale.provenance);
+              const line = (
+                <>
+                  <span className="text-sm text-[#f3ecdf]">{saleRowLabel(sale)}</span>
+                  {sale.verified ? <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] text-[#bfe3b8]">✓ Verified</span> : null}
+                  {provenance ? <span className="ml-2 text-xs text-[#b3a694]">{provenance}</span> : null}
+                </>
+              );
+              return (
+                <li key={sale.itemId} className="flex flex-wrap items-baseline gap-x-2">
+                  {sale.url ? (
+                    <a href={sale.url} target="_blank" rel="noreferrer" className="hover:underline">
+                      {line}
+                    </a>
+                  ) : (
+                    line
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
       ) : (
         <>
           <p className="mt-1 text-sm leading-relaxed text-[#f3ecdf]">{NO_RECORDED_SALES_HEADING}</p>
@@ -114,6 +161,14 @@ export function ListingSalesView({
             <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
               Sold data by SoldComps.io
             </a>
+            {ebayHref ? (
+              <>
+                {" · "}
+                <a href={ebayHref} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                  See on eBay
+                </a>
+              </>
+            ) : null}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-[#b3a694]">Sold prices are what past listings ended at — not a guaranteed price.</p>
         </>

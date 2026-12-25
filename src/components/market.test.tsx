@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrencyProvider } from "./currency";
 import { DeskThumb, DeskNav } from "./desk";
-import { CardMarket, MarketStrip, RowView } from "./market";
+import { CardMarket, MarketFilters, MarketStrip, RowView } from "./market";
 import { PrintingPicker } from "./printing-picker";
 import { DEFAULT_FILTERS, type FeedSummary } from "../lib/feed";
 import type { ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "../lib/types";
@@ -73,13 +73,14 @@ function marketMarkup() {
   );
 }
 
-test("market lanes stack with Live now above Reference prices", () => {
+test("market lanes stack with Live now first and no Reference prices section", () => {
   const html = marketMarkup();
   const liveAt = html.indexOf("Live now");
-  const refAt = html.indexOf("Reference prices");
   assert.ok(liveAt > -1, "Live now section renders");
-  assert.ok(refAt > -1, "Reference prices section renders");
-  assert.ok(liveAt < refAt, "Live now comes first in the DOM");
+  // Dec 25: the Reference prices section is gone — the graded panel
+  // and the charts already carry those numbers, and the eBay link-out
+  // that lived there is a discreet footer link in the sales module.
+  assert.equal(html.indexOf("Reference prices"), -1, "Reference prices section does not render");
   // The feed carries no individual sale rows — market prices and links
   // out to sales are reference, so "Ended recently" has nothing to show
   // in the all-source view.
@@ -438,10 +439,11 @@ test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, an
   // The Dec 22 bug, end to end at component level: raw TCGplayer market
   // $1,900 refreshed May 18, 2026, no graded quote. The page must show
   // "—" for Market with the raw number cited inline (labelled raw,
-  // stale-dated), the TCGplayer row under "Reference prices" saying what
-  // it is, no "Ended recently" section (no sales rows), and eBay
+  // stale-dated), no "Ended recently" section (no sales rows), and eBay
   // click-throughs whose _nkw carries #16 and the PSA 8 grade words —
   // the same words as the lane query — never the 16/17 fraction.
+  // Dec 25: the Reference prices section is gone, so the TCGplayer row
+  // that used to live there no longer renders on the page at all.
   const espeon: PublicCard = {
     ...card,
     id: "pop5-16",
@@ -482,9 +484,7 @@ test("Gold Star Espeon PSA 8 page shows — for Market, the raw price inline, an
   assert.ok(html.includes("raw card $1,900"), "raw number cited inline, labelled raw");
   assert.ok(html.includes("stale since May 18, 2026"), "raw number carries its stale date");
   assert.ok(html.includes("Live rows are PSA 8 listings."), "notice lives in the strip");
-  assert.ok(html.includes("Reference prices"), "Reference prices section renders");
-  assert.ok(html.includes("TCGplayer market price"), "TCGplayer row says what it is");
-  assert.ok(html.includes("raw, Near Mint, from TCGplayer sales"), "TCGplayer row states scope and source");
+  assert.equal(html.indexOf("Reference prices"), -1, "Reference prices section is gone — no TCGplayer row on the page");
   assert.ok(!html.includes("not PSA 8"), "no grade disclaimer inside a TCGplayer-badged row");
   assert.equal(html.indexOf("Ended recently"), -1, "no sales rows, so no Ended recently section");
   assert.ok(html.includes("_nkw=Pokemon+Espeon+Gold+Star+POP+Series+5+%2316+PSA+8"), "eBay link queries #16 PSA 8 — the lane's words");
@@ -544,4 +544,60 @@ test("stat strip shows the comp estimate with its sale count, and the reason whe
   const hiddenHtml = renderToStaticMarkup(<MarketStrip summary={hidden} />);
   assert.ok(hiddenHtml.includes("Comp estimate"), "comp stat still renders when hidden");
   assert.ok(hiddenHtml.includes("Sales disagree — no comp estimate"), "the reason shows instead of a number");
+});
+
+test("stat strip hides the comp estimate when the graded panel carries it", () => {
+  // Dec 25 one-module rule: in the graded view the sales panel above
+  // shows the comp estimate with the sales list, so the strip must not
+  // show the same number a second time. Raw/all views keep the stat —
+  // there is no panel there.
+  const withComp: FeedSummary = { label: "PSA 8", liveRange: "$800–$1,500", liveCount: 3, market: "$690", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: "$1,000", compMarketNote: "5 recorded sales · median" };
+  const hiddenHtml = renderToStaticMarkup(<MarketStrip summary={withComp} hideComp />);
+  assert.doesNotMatch(hiddenHtml, /Comp estimate/, "no duplicate comp stat in the graded view");
+  assert.ok(hiddenHtml.includes("$800–$1,500"), "live range still shows");
+  const shownHtml = renderToStaticMarkup(<MarketStrip summary={withComp} />);
+  assert.ok(shownHtml.includes("Comp estimate"), "comp stat shows without hideComp");
+});
+
+test("market filters: card page hides the source filter, Desk keeps it", () => {
+  // Dan Dec 25 ~2:28pm: the source filter does not belong at the top
+  // of the card page. The Desk keeps it — it filters live lanes there.
+  const desk = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} />);
+  assert.ok(desk.includes("All sources"), "Desk shows the source filter");
+  assert.ok(desk.includes("TCGplayer"), "Desk shows the source options");
+  const cardPage = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} conditionLabel="Condition" showSource={false} />);
+  assert.ok(!cardPage.includes("All sources"), "card page has no source filter");
+  assert.ok(!cardPage.includes("TCGplayer"), "card page has no source options");
+  assert.ok(cardPage.includes("Condition"), "condition filter stays on the card page");
+  assert.ok(cardPage.includes("PSA"), "grade companies stay on the card page");
+});
+
+test("Ended recently is hidden in the graded view and kept in raw/all views", () => {
+  // Dec 25 one-module rule: in the graded view the sales live in the
+  // graded panel — the eBay link-out rows must not render a second
+  // sales section. In raw/all views there is no panel, so the section
+  // stays as the only per-sale evidence.
+  const withSales: PriceQuote = {
+    ...quote,
+    cardmarket: { trend: null, avg1: null, avg7: 41, avg30: null, low: null, currency: "EUR", updatedAt: null, url: null, holo: null },
+  };
+  const render = (filters: { source: "cardmarket"; condition: "PSA" | "all"; grade: string; wear: "any" }) =>
+    renderToStaticMarkup(
+      <CurrencyProvider>
+        <CardMarket
+          card={card}
+          modifiers={[]}
+          quote={withSales}
+          loading={false}
+          auctions={emptyLane}
+          buyNow={emptyLane}
+          pin={emptyPin}
+          onPin={() => undefined}
+          filters={filters}
+          variantKey={null}
+        />
+      </CurrencyProvider>,
+    );
+  assert.equal(render({ source: "cardmarket", condition: "PSA", grade: "8", wear: "any" }).indexOf("Ended recently"), -1, "graded view: no link-out sales section");
+  assert.ok(render({ source: "cardmarket", condition: "all", grade: "10", wear: "any" }).includes("Ended recently"), "raw/all view: section stays");
 });

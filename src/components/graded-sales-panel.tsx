@@ -42,11 +42,15 @@ export function GradedSalesPanel({
   printSlug,
   company,
   grade,
+  ebayHref,
 }: {
   cardId: string;
   printSlug: string | null;
   company: string;
   grade: string;
+  /** Discreet link out to this card+grade's sold listings on eBay,
+      rendered in the module footer only. */
+  ebayHref?: string | null;
 }) {
   const scope = gradeScope({ company, grade });
   const key = printKey(cardId, printSlug ?? "normal");
@@ -72,5 +76,5 @@ export function GradedSalesPanel({
       </section>
     );
   }
-  return <ListingSalesView scope={scope} summary={summary} sales={sales} priceCents={null} />;
+  return <ListingSalesView scope={scope} summary={summary} sales={sales} priceCents={null} ebayHref={ebayHref ?? null} />;
 }

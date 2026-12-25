@@ -122,16 +122,33 @@ export function ConditionControls({
   );
 }
 
-export function MarketFilters({ filters, onChange, conditionLabel = "All cards" }: { filters: Filters; onChange: (filters: Filters) => void; conditionLabel?: string }) {
+export function MarketFilters({
+  filters,
+  onChange,
+  conditionLabel = "All cards",
+  showSource = true,
+}: {
+  filters: Filters;
+  onChange: (filters: Filters) => void;
+  conditionLabel?: string;
+  /** The source filter (All sources / TCGplayer / Cardmarket / eBay)
+      lives on the Desk, where it filters live lanes. It does not
+      belong at the top of the card page (Dan Dec 25 ~2:28pm) — the
+      card page's one sales module carries the venue on each row
+      instead, with tabs when more than one venue is present. */
+  showSource?: boolean;
+}) {
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
-      <Group label="Source">
-        {SOURCES.map((source) => (
-          <Chip key={source.id} active={filters.source === source.id} onClick={() => onChange({ ...filters, source: source.id })}>
-            {source.label}
-          </Chip>
-        ))}
-      </Group>
+      {showSource ? (
+        <Group label="Source">
+          {SOURCES.map((source) => (
+            <Chip key={source.id} active={filters.source === source.id} onClick={() => onChange({ ...filters, source: source.id })}>
+              {source.label}
+            </Chip>
+          ))}
+        </Group>
+      ) : null}
       <ConditionControls
         label={conditionLabel}
         condition={filters.condition}
@@ -295,7 +312,7 @@ function Section({ title, rows, paginateStale }: { title: string; rows: FeedRow[
  * under it, or it does not render. The feed notice lives here in the
  * strip, not in a box below the feed.
  */
-export function MarketStrip({ summary, notice }: { summary: FeedSummary; notice?: string | null }) {
+export function MarketStrip({ summary, notice, hideComp }: { summary: FeedSummary; notice?: string | null; hideComp?: boolean }) {
   const stats: { label: string; value: string; caption: string | null }[] = [];
   if (summary.liveRange) stats.push({ label: "Live", value: summary.liveRange, caption: "eBay · live listings" });
   if (summary.liveCount != null) stats.push({ label: "Listings", value: String(summary.liveCount), caption: null });
@@ -303,8 +320,13 @@ export function MarketStrip({ summary, notice }: { summary: FeedSummary; notice?
   // Slice 18C (§34.7): the comp estimate — Charsi's own recorded
   // sales for this card+grade. A hidden estimate shows "—" with the
   // reason, never a number; no comp data at all leaves no stat.
-  if (summary.compMarket) stats.push({ label: "Comp estimate", value: summary.compMarket, caption: summary.compMarketNote ?? null });
-  else if (summary.compMarketNote) stats.push({ label: "Comp estimate", value: "—", caption: summary.compMarketNote });
+  // hideComp is the graded card-page view: the graded sales panel
+  // above carries the comp estimate with the sales list, so the strip
+  // does not show the same number a second time.
+  if (!hideComp) {
+    if (summary.compMarket) stats.push({ label: "Comp estimate", value: summary.compMarket, caption: summary.compMarketNote ?? null });
+    else if (summary.compMarketNote) stats.push({ label: "Comp estimate", value: "—", caption: summary.compMarketNote });
+  }
   const marketCaption = [summary.marketSource, summary.marketWhen].filter(Boolean).join(" · ") || null;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3" aria-label="Market summary">
@@ -511,19 +533,22 @@ export function CardMarket({
     <div className="mt-4 flex flex-col gap-4">
       {needsAsk && ask === undefined ? <FeedRowSkeleton label="Loading condition price" /> : null}
       {feed.summary ? (
-        <MarketStrip summary={feed.summary} notice={feed.notice} />
+        <MarketStrip summary={feed.summary} notice={feed.notice} hideComp={filters.condition !== "raw" && filters.condition !== "all"} />
       ) : feed.notice ? (
         <p className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs leading-relaxed text-[#b3a694]">{feed.notice}</p>
       ) : null}
       {/* One column, full card width, Live now first: the old two-column
           lanes split a half-width card again, leaving each lane about a
-          quarter of the page and truncating every row. "Ended recently"
-          is for sales only — market prices and links out to sales live
-          in "Reference prices" below it. */}
+          quarter of the page and truncating every row. In a graded view
+          the sales live in the graded panel above — the comp estimate
+          with the full recorded list — so "Ended recently" (eBay
+          link-outs) and "Reference prices" (feed numbers the panel and
+          the charts already carry) do not render there. In raw/all
+          views there is no graded panel, so "Ended recently" stays as
+          the only per-sale evidence. */}
       <div className="flex min-w-0 flex-col gap-5">
         <Section title="Live now" rows={feed.live} paginateStale />
-        <Section title="Ended recently" rows={feed.ended} />
-        <Section title="Reference prices" rows={feed.reference} />
+        {filters.condition === "raw" || filters.condition === "all" ? <Section title="Ended recently" rows={feed.ended} /> : null}
       </div>
       {!hideDetailsLink ? (
         <div>

@@ -143,7 +143,7 @@ function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/ap
     }
     onSaved(payload.entries);
     setOpen(false);
-    toast("Cert saved.");
+    toast.success("Cert saved.");
   }
 
   if (!open) {
@@ -473,7 +473,7 @@ function Holdings({
     const response = await fetch(`${endpoint}?id=${encodeURIComponent(entry.id)}`, { method: "DELETE" });
     if (response.ok) {
       setEntries(((await response.json()) as { entries: Entry[] }).entries);
-      toast(`${entry.card.name} removed.`);
+      toast.success(`${entry.card.name} removed.`);
     } else toast.error("That didn’t remove.");
   }
 

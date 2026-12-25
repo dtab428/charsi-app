@@ -240,6 +240,32 @@ test("graded view with no graded quote shows — for Market and cites the raw pr
   assert.doesNotMatch(result.notice ?? "", /market number above is the raw card/);
 });
 
+// Gold Star Espeon, PSA 8, WITH recorded sales (Dan Dec 25 ~2:22pm):
+// our own sales are primary — the free-feed "no price" language never
+// leads when the comp has rows, and the notice carries no free-feed
+// blame either. The raw $1,900 stays out of the hero entirely.
+test("graded view with recorded sales never leads with the free-feed no-price note", () => {
+  const quote = { ...makeQuote([variant("holofoil", 1900)]), updatedAt: "2026-05-18" };
+  const result = buildFeed({
+    card,
+    modifiers: [],
+    quote,
+    variantKey: null,
+    auctions: lane("empty", []),
+    buyNow: lane("empty", []),
+    pin: emptyPin,
+    filters: { source: "all", condition: "PSA", grade: "8", wear: "NM" },
+    comp: { medianCents: 1687500, estimateHidden: false, saleCount: 10, thinMarket: false },
+  });
+  assert.equal(result.summary?.label, "PSA 8");
+  assert.equal(result.summary?.market, null);
+  assert.equal(result.summary?.marketNote, null, "recorded sales exist, so no free-feed dead end");
+  assert.equal(result.summary?.compMarket, "$16,875");
+  assert.equal(result.summary?.compMarketNote, "10 recorded sales · median");
+  assert.equal(result.notice, "Live rows are PSA 8 listings.");
+  assert.doesNotMatch(result.notice ?? "", /free feeds/);
+});
+
 // An empty auction lane is a true empty lane, not a broken search
 // (Dec 22 follow-up): no PSA 8 Espeon Gold Star auction is live, so the
 // auction search returns 0 results. The feed must say so plainly and

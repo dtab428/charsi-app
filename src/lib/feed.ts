@@ -72,10 +72,13 @@ export type FeedSummary = {
       market price does: a raw number must never sit under a grade chip.
       See marketNote. */
   market: string | null;
-  /** The honest hero when the graded view has no graded quote: "No PSA 8
+  /** The honest hero when the graded view has no graded quote AND
+      Charsi has no recorded sales for the card+grade: "No PSA 8
       price in free feeds — raw card $1,900, stale since May 18, 2026".
       The UI renders "—" for Market with this text inline. Null when the
-      hero shows a real market price, or there is no raw number to cite. */
+      hero shows a real market price, when recorded sales exist (the
+      graded panel is the price answer then), or there is no raw number
+      to cite. */
   marketNote: string | null;
   /** Source of the market price, e.g. "Scrydex" / "TCGplayer". Null with no market price. */
   marketSource: string | null;
@@ -552,6 +555,12 @@ export function buildFeed(input: {
     const asked = finishTerm(printing?.key);
     const printingLabel = printing && asked ? ` · ${printing.label}` : "";
     const hits = (quote?.graded ?? []).filter((entry) => entry.company === grading.company && entry.grade === grading.grade);
+    // Charsi's own recorded sales are primary: when the comp has rows
+    // for this card+grade, the free-feed "no price" language never
+    // leads — the graded panel carries the comp estimate with the
+    // sales list, and the strip shows no dead end. The free-feed
+    // fallback below only speaks when nothing is recorded yet.
+    const hasRecordedSales = (input.comp?.saleCount ?? 0) > 0;
     if (filters.source === "all") {
       hits.forEach((entry, index) => {
         // A graded market quote is a market price, not a sale — reference.
@@ -626,14 +635,14 @@ export function buildFeed(input: {
     // The hero Market in a graded view is the GRADED quote only. A raw
     // market price never stands in for it: with no graded quote the hero
     // is "—" and the raw number is cited inline, labelled raw, with its
-    // date (see marketNote). The durable fix — a grade-scoped sold
-    // median from price_sales/price_history — is a named follow-up, not
-    // this change.
+    // date (see marketNote) — but only when Charsi has no recorded
+    // sales for this card+grade. With recorded sales the graded panel
+    // is the price answer and this note stays silent.
     if (hits.length > 0 && hits[0].market != null) {
       summaryMarket = { amount: hits[0].market, currency: hits[0].currency };
       summaryMarketSource = "Scrydex";
       summaryMarketWhen = freshnessLabel(quote?.updatedAt);
-    } else if (rawVariant?.market != null) {
+    } else if (rawVariant?.market != null && !hasRecordedSales) {
       const fresh = freshnessLabel(quote?.updatedAt);
       summaryMarketNote = `No ${grading.company} ${grading.grade} price in free feeds — raw card ${show(rawVariant.market, rawVariant.currency)}${fresh ? `, ${fresh.charAt(0).toLowerCase()}${fresh.slice(1)}` : ""}`;
     }
@@ -668,8 +677,10 @@ export function buildFeed(input: {
       // The no-graded-quote half of this notice moved into the strip as
       // marketNote (the "—" hero with the raw number cited inline); what
       // stays here is the live-rows scope, which the strip renders too.
+      // With recorded sales the free-feed blame never appears either —
+      // the notice is just the scope line.
       notice =
-        rawVariant?.market != null
+        rawVariant?.market != null || hasRecordedSales
           ? `Live rows are ${grading.company} ${grading.grade} listings.`
           : `No ${grading.company} ${grading.grade} sold price in the free feeds. Live rows are ${grading.company} ${grading.grade} listings.`;
     }
