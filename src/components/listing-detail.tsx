@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Copy, Gift, History, Loader2Icon, MessageCircle, Pencil, Save, Send, ShieldCheck, ShoppingBag, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Check, Copy, Gift, Loader2Icon, MessageCircle, Pencil, Save, Send, ShieldCheck, ShoppingBag, Trash2, Undo2, Upload, X } from "lucide-react";
 import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
@@ -253,36 +253,31 @@ function OfferItem({
           {offer.message ? <span className="block text-xs text-[#b3a694]">“{offer.message}”</span> : null}
         </span>
         <span className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => void loadHistory()}>
-            <History className="size-4 shrink-0" aria-hidden />
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadHistory()}>
             {historyOpen ? "Hide history" : "History"}
           </Button>
           {myTurn && actionsEnabled ? (
             <>
-              <Button type="button" size="sm" className="gap-1.5" disabled={busy} onClick={() => onDecide(offer, "accepted")}>
+              <Button type="button" size="sm" disabled={busy} onClick={() => onDecide(offer, "accepted")}>
                 {busy && deciding?.status === "accepted" ? (
                   <>
                     <Loader2Icon className="size-3.5 animate-spin" /> Accepting…
                   </>
                 ) : (
-                  <>
-                    <Check className="size-4 shrink-0" aria-hidden /> Accept
-                  </>
+                  "Accept"
                 )}
               </Button>
-              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => onDecide(offer, "declined")}>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDecide(offer, "declined")}>
                 {busy && deciding?.status === "declined" ? (
                   <>
                     <Loader2Icon className="size-3.5 animate-spin" /> Declining…
                   </>
                 ) : (
-                  <>
-                    <X className="size-4 shrink-0" aria-hidden /> Decline
-                  </>
+                  "Decline"
                 )}
               </Button>
-              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={busy || counterOpen} onClick={() => setCounterOpen(true)}>
-                <Undo2 className="size-4 shrink-0" aria-hidden /> Counter
+              <Button type="button" size="sm" variant="outline" disabled={busy || counterOpen} onClick={() => setCounterOpen(true)}>
+                Counter
               </Button>
             </>
           ) : null}
