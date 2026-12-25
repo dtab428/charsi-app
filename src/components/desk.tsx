@@ -539,7 +539,7 @@ export function Desk() {
 
   return (
     <div
-      className="min-h-full bg-[#14110e] text-[#f3ecdf]"
+      className="desk-enter min-h-full bg-[#14110e] text-[#f3ecdf]"
       onDragEnter={(event) => {
         if (![...event.dataTransfer.types].includes("Files")) return;
         event.preventDefault();
