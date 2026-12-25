@@ -261,7 +261,8 @@ export async function listListings(filters: {
   cardId?: string;
   printSlug?: string;
   sellerId?: string;
-  status?: ListingStatus | "all";
+  /** One status, "all", or a set — My Listings queries ["active", "reserved"], Drafts queries ["draft"]. */
+  status?: ListingStatus | "all" | ListingStatus[];
   /** Discord server id — only listings pulled from that server (migration 011). */
   guildId?: string;
   limit?: number;
@@ -276,7 +277,14 @@ export async function listListings(filters: {
   if (filters.cardId) push("card_id = ?", filters.cardId);
   if (filters.printSlug) push("print_slug = ?", filters.printSlug);
   if (filters.sellerId) push("seller_id = ?", filters.sellerId);
-  if (filters.status && filters.status !== "all") push("status = ?", filters.status);
+  if (filters.status && filters.status !== "all") {
+    if (Array.isArray(filters.status)) {
+      if (filters.status.length === 0) return [];
+      push("status = ANY(?)", filters.status);
+    } else {
+      push("status = ?", filters.status);
+    }
+  }
   if (filters.guildId) push("source_guild_id = ?", filters.guildId);
   const limit = Math.max(1, Math.min(50, filters.limit ?? 24));
   const offset = Math.max(0, filters.offset ?? 0);
@@ -981,6 +989,25 @@ export async function listOffers(listingId: string): Promise<OfferWithTurn[]> {
   });
 }
 
+export type OpenOffersSummary = { openCount: number; acceptedAmountCents: number | null };
+
+/** Open-offer counts per listing, for the cancel modal's copy — one query for many listings. */
+export async function listOpenOffersForListings(listingIds: string[]): Promise<Map<string, OpenOffersSummary>> {
+  const out = new Map<string, OpenOffersSummary>();
+  if (listingIds.length === 0) return out;
+  const rows = await dbQuery<{ listingId: string; status: string; amountCents: number }>(
+    `SELECT listing_id AS "listingId", status, amount_cents AS "amountCents" FROM offers WHERE listing_id = ANY($1) AND status IN ('open', 'accepted')`,
+    [listingIds],
+  );
+  for (const row of rows) {
+    const entry = out.get(row.listingId) ?? { openCount: 0, acceptedAmountCents: null };
+    if (row.status === "open") entry.openCount += 1;
+    else if (row.status === "accepted") entry.acceptedAmountCents = row.amountCents;
+    out.set(row.listingId, entry);
+  }
+  return out;
+}
+
 export async function listBuyerOffers(buyerId: string): Promise<OfferRow[]> {
   return dbQuery<OfferRow>(`SELECT ${OFFER_COLS} FROM offers WHERE buyer_id = $1 ORDER BY created_at DESC LIMIT 50`, [buyerId]);
 }
@@ -1084,6 +1111,73 @@ export async function decideOffer(
       await query("UPDATE listings SET status = 'reserved', reserved_by = $2, updated_at = now() WHERE id = $1", [listingId, decided.buyerId]);
     }
     return updated[0] as OfferRow;
+  });
+}
+
+/**
+ * Cancel-to-draft gate (Dec 25, 2026 — Dan): cancelling a listing moves
+ * it back to drafts instead of deleting it. The guards mirror the
+ * cancelled transitions in updateListing exactly: an active auction
+ * with bids cannot cancel; a reserved auction cannot cancel at all —
+ * only sold (seller confirms) or ended (winner didn't pay). Sold,
+ * cancelled, and ended listings never change. Pure, so the transition
+ * table is unit-testable without a database.
+ */
+export function canMoveListingToDraft(status: ListingStatus, listingType: string, hasBids: boolean): boolean {
+  if (status === "active") return !(listingType === "auction" && hasBids);
+  if (status === "reserved") return listingType !== "auction";
+  return false;
+}
+
+export type VoidedOffer = { id: string; buyerId: string; amountCents: number; status: string };
+
+/**
+ * Cancel a live listing back to draft (Dec 25, 2026 — Dan): cancel never
+ * deletes. The flip and the offer voiding happen in one transaction, so
+ * no offer can be accepted on a listing that just left the market. An
+ * accepted offer means a buyer may be mid-payment; voiding it is the
+ * only coherent outcome once the listing leaves the market, and the
+ * modal must name it. Returns null when the listing is missing, not
+ * theirs, or the change isn't allowed.
+ *
+ * NOTE: this is a dedicated function, not an updateListing transition —
+ * updateListing is not transactional (SELECT, then an UPDATE guarded on
+ * the old status), so voiding offers atomically with the flip needs its
+ * own dbTx. A second, non-atomic path to draft would strand offers.
+ */
+export async function cancelListingToDraft(
+  id: string,
+  sellerId: string,
+): Promise<{ listing: PublicListing; voidedOffers: VoidedOffer[] } | null> {
+  return dbTx(async (query) => {
+    const rows = await query<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 AND seller_id = $2 FOR UPDATE`, [id, sellerId]);
+    const current = rows[0];
+    if (!current) return null;
+    const from = current.status as ListingStatus;
+    const isAuction = current.listingType === "auction";
+    const hasBids = current.currentBidCents !== null;
+    if (!canMoveListingToDraft(from, current.listingType, hasBids)) return null;
+    const updated = await query<ListingRow>(
+      `UPDATE listings SET status = 'draft', updated_at = now() WHERE id = $1 AND status = $2 RETURNING ${LISTING_COLS}`,
+      [id, from],
+    );
+    const row = updated[0];
+    if (!row) return null;
+    // Void every live offer on the listing — open ones and an accepted
+    // one on a reserved listing — each with its own history step, so
+    // their buyers see why, not just "declined" (same pattern as
+    // decideOffer declining the other offers on accept).
+    const voided = await query<VoidedOffer>(
+      `UPDATE offers SET status = 'declined', updated_at = now() WHERE listing_id = $1 AND status IN ('open', 'accepted') RETURNING id, buyer_id AS "buyerId", amount_cents AS "amountCents", status`,
+      [id],
+    );
+    for (const offer of voided) {
+      await query(
+        `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, 'seller', 'declined', $3, '')`,
+        [offer.id, sellerId, offer.amountCents],
+      ).catch(() => undefined);
+    }
+    return { listing: toPublicListing(row), voidedOffers: voided };
   });
 }
 

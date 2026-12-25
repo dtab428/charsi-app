@@ -5,6 +5,7 @@ import { loadStripe, type Stripe } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { Button } from "@/components/ui/button";
 import { Check, CreditCard, Plus, Save, Trash2, X } from "lucide-react";
+import { ConfirmAction } from "@/components/confirm-action";
 import { paymentMethodLabel, type SavedPaymentMethod } from "@/lib/saved-payment-method-display";
 
 /**
@@ -57,6 +58,7 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 
   const stripe = useMemo(() => (publishableKey ? stripePromise(publishableKey) : null), [publishableKey]);
 
@@ -123,6 +125,7 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
     setError(null);
     const response = await fetch(`/api/payment-methods/${encodeURIComponent(paymentMethodId)}`, { method: "DELETE" });
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    setPendingRemove(null);
     if (!response.ok) {
       setError(payload?.error ?? "That card couldn’t be removed.");
       setBusy(false);
@@ -137,6 +140,7 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
   }
 
   const selected = cards.find((c) => c.stripePaymentMethodId === selectedId) ?? null;
+  const pendingCard = cards.find((c) => c.stripePaymentMethodId === pendingRemove) ?? null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -166,7 +170,7 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
                 </Button>
               ) : null}
               {mode === "manage" ? (
-                <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={busy} onClick={() => void removeCard(card.stripePaymentMethodId)}>
+                <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={busy} onClick={() => setPendingRemove(card.stripePaymentMethodId)}>
                   <Trash2 className="size-4 shrink-0" aria-hidden />
                   Remove
                 </Button>
@@ -215,6 +219,21 @@ export function PaymentMethodPicker({ publishableKey, initialCards, mode, submit
           {!selected ? <p className="text-xs text-[#b3a694]">Pick a saved card or add a new one — the free pilot needs a card on file before it starts.</p> : null}
         </>
       ) : null}
+
+      <ConfirmAction
+        open={pendingRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemove(null);
+        }}
+        title={`Remove ${pendingCard ? paymentMethodLabel(pendingCard) : "this card"}?`}
+        body="It won't be available for checkout anymore — you'd need to add it again to use it."
+        confirmLabel="Remove card"
+        cancelLabel="Keep card"
+        onConfirm={() => {
+          if (pendingRemove) void removeCard(pendingRemove);
+        }}
+        busy={busy}
+      />
     </div>
   );
 }

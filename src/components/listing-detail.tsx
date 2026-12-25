@@ -8,6 +8,7 @@ import { Check, Copy, Gift, Loader2Icon, MessageCircle, Pencil, Save, Send, Shie
 import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
+import { ConfirmAction } from "@/components/confirm-action";
 import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -486,6 +487,7 @@ export function ListingDetail({
   const [savingPhotos, setSavingPhotos] = useState(false);
   const [decidingOffer, setDecidingOffer] = useState<{ id: string; status: "accepted" | "declined" | "countered" } | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [pickingCardId, setPickingCardId] = useState<string | null>(null);
   // Unmatched draft (Dec 24): the import couldn't pin the post to a
   // card, so the seller picks one here before publishing.
@@ -932,16 +934,18 @@ export function ListingDetail({
     }
   }
 
+  /** Runs only from the confirm modal: a draft is discarded for real, a live listing is moved back to drafts (Dec 25, 2026 — Dan: cancel never deletes). */
   async function cancelListing() {
     setCancelling(true);
     try {
       const response = await fetch(`/api/listings/${listing.id}`, { method: "DELETE" });
       if (!response.ok) {
-        toast.error("That didn’t cancel.");
+        toast.error(listing.status === "draft" ? "That draft didn’t delete." : "That didn’t cancel.");
         return;
       }
-      toast.success("Listing cancelled.");
-      router.push("/listings");
+      setConfirmCancel(false);
+      toast.success(listing.status === "draft" ? "Draft deleted." : "Listing cancelled — moved back to your drafts.");
+      router.push("/account/drafts");
     } finally {
       setCancelling(false);
     }
@@ -1215,6 +1219,13 @@ export function ListingDetail({
 
   const forSale = listing.status === "active";
   const isDraft = listing.status === "draft";
+  // The cancel modal names live offers (Dec 25, 2026): open offers are
+  // declined and an accepted one is cancelled when the listing leaves
+  // the market. Offers are still loading when null — the server voids
+  // and notifies either way, so the lines just stay hidden until then.
+  const openOfferCount = offers?.filter((offer) => offer.status === "open").length ?? 0;
+  const acceptedOffer = offers?.find((offer) => offer.status === "accepted") ?? null;
+  const cancelLabel = `${listing.card?.name ?? listing.cardId} · ${listing.printLabel}`;
   // Slice 13: a drop sells one unit per claim, never through the
   // normal Buy-everything path or an offer.
   const isDrop = drop !== null;
@@ -1669,7 +1680,7 @@ export function ListingDetail({
                       <Upload className="size-4 shrink-0" aria-hidden />
                       {publishBusy ? "Publishing…" : "Publish listing"}
                     </Button>
-                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={() => void cancelListing()}>
+                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={() => setConfirmCancel(true)}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
@@ -1800,7 +1811,7 @@ export function ListingDetail({
                   <>
                     <div className="flex flex-wrap gap-2">
                       {canCancel ? (
-                        <Button type="button" size="sm" variant="destructive" className="gap-1.5" onClick={cancelListing}>
+                        <Button type="button" size="sm" variant="destructive" className="gap-1.5" onClick={() => setConfirmCancel(true)}>
                           <X className="size-4 shrink-0" aria-hidden />
                           Cancel auction
                         </Button>
@@ -1852,7 +1863,7 @@ export function ListingDetail({
                         </>
                       )}
                     </Button>
-                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={cancelListing}>
+                    <Button type="button" size="sm" variant="destructive" className="gap-1.5" disabled={cancelling} onClick={() => setConfirmCancel(true)}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
@@ -1873,6 +1884,39 @@ export function ListingDetail({
                 )}
                 {!isAuction && repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
               </div>
+
+              <ConfirmAction
+                open={confirmCancel}
+                onOpenChange={setConfirmCancel}
+                title={isDraft ? "Delete this draft?" : isAuction ? "Cancel this auction?" : `Cancel ${cancelLabel}?`}
+                body={
+                  isDraft ? (
+                    "It will be permanently deleted and can't be re-published."
+                  ) : (
+                    <>
+                      {isAuction ? "This auction" : "This listing"} will be cancelled and moved back to your drafts. You can re-publish it anytime, or
+                      delete it from drafts. It will no longer appear in My Listings.
+                      {acceptedOffer ? (
+                        <>
+                          {" "}
+                          An accepted offer for ${(acceptedOffer.amountCents / 100).toFixed(2)} will be cancelled and the buyer will be told.
+                        </>
+                      ) : openOfferCount > 0 ? (
+                        <>
+                          {" "}
+                          {openOfferCount === 1
+                            ? "1 open offer will be declined and the buyer will be told."
+                            : `${openOfferCount} open offers will be declined and each buyer will be told.`}
+                        </>
+                      ) : null}
+                    </>
+                  )
+                }
+                confirmLabel={isDraft ? "Delete draft" : "Move to drafts"}
+                cancelLabel={isDraft ? "Keep draft" : "Keep listing"}
+                onConfirm={() => void cancelListing()}
+                busy={cancelling}
+              />
 
               {isAuction && !isDraft ? <BidHistory bids={bids} startingBidCents={startingBidCents} /> : null}
 

@@ -6,11 +6,12 @@ import Link from "next/link";
  * Seller Dashboard and Support, which live outside /account. Rendered at
  * the top of every /account/* page so no area is more than one tap away.
  */
-export type AccountTabId = "settings" | "listings" | "orders";
+export type AccountTabId = "settings" | "listings" | "drafts" | "orders";
 
 const TABS: { id: AccountTabId | "seller" | "support"; href: string; label: string }[] = [
   { id: "settings", href: "/account", label: "Settings" },
   { id: "listings", href: "/account/listings", label: "My Listings" },
+  { id: "drafts", href: "/account/drafts", label: "Drafts" },
   { id: "orders", href: "/account/orders", label: "Order History" },
   { id: "seller", href: "/account/seller", label: "Seller Dashboard" },
   { id: "support", href: "/support/tickets", label: "Support" },

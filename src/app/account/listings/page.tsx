@@ -7,7 +7,7 @@ import { DatabaseSetupNotice } from "@/components/listings";
 import { ListingThumb } from "@/components/listing-thumb";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { finishOf, listingPrice, money } from "@/lib/format";
-import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
+import { listBuyerOffers, listListings, listOpenOffersForListings } from "@/lib/marketplace-store";
 import { currentUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "My Listings · Charsi" };
@@ -46,11 +46,16 @@ async function MyListingsBody({ userId }: { userId: string }) {
   let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
   let unconfigured = false;
   try {
-    [listings, offers] = await Promise.all([listListings({ sellerId: userId, status: "all", limit: 50 }), listBuyerOffers(userId)]);
+    // Live listings only (Dec 25, 2026 — Dan): drafts and cancelled
+    // listings live in Drafts, never here to pollute the active page.
+    [listings, offers] = await Promise.all([listListings({ sellerId: userId, status: ["active", "reserved"], limit: 50 }), listBuyerOffers(userId)]);
   } catch (error) {
     if (error instanceof DatabaseUnavailableError) unconfigured = true;
     else throw error;
   }
+  // Open-offer counts for the cancel modal's copy — one query for the
+  // page's listings, skipped when the database isn't configured.
+  const offerSummaries = listings ? await listOpenOffersForListings(listings.map((listing) => listing.id)) : new Map();
 
   return (
     <div className="flex flex-col gap-6">
@@ -79,10 +84,16 @@ async function MyListingsBody({ userId }: { userId: string }) {
                   </Link>{" "}
                   <span className="text-[#b3a694]">
                     {listingPrice(listing.priceCents)} · {listing.status}
-                    {listing.status === "draft" ? " — review to publish" : ""}
                   </span>
                 </span>
-                {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}
+                {listing.status === "active" || listing.status === "reserved" ? (
+                  <CancelListingButton
+                    listingId={listing.id}
+                    listingLabel={`${listing.card?.name ?? listing.cardId} · ${listing.printLabel}`}
+                    openOfferCount={offerSummaries.get(listing.id)?.openCount ?? 0}
+                    acceptedOfferCents={offerSummaries.get(listing.id)?.acceptedAmountCents ?? null}
+                  />
+                ) : null}
               </li>
             ))}
           </ul>

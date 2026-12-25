@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Plus, Trash2, X } from "lucide-react";
+import { ConfirmAction } from "@/components/confirm-action";
 
 /**
  * Developer tools — API keys + webhook endpoints (slice 16, spec
@@ -73,6 +74,10 @@ export function DeveloperTools() {
   const [newEndpointSecret, setNewEndpointSecret] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<string | null>(null);
+  const [pendingDeleteEndpoint, setPendingDeleteEndpoint] = useState<string | null>(null);
+  const pendingKey = keys.find((key) => key.id === pendingRevoke) ?? null;
+  const pendingEndpoint = endpoints.find((endpoint) => endpoint.id === pendingDeleteEndpoint) ?? null;
 
   // Load returns data; callers set state. (The mount effect below
   // sets state in the promise callback, which is the shape the
@@ -131,6 +136,7 @@ export function DeveloperTools() {
   async function revokeKey(id: string) {
     setError(null);
     const res = await fetch(`/api/v1/api-keys/${id}`, { method: "DELETE" });
+    setPendingRevoke(null);
     if (!res.ok) {
       const json = await readJson(res);
       setError(typeof json.error === "string" ? json.error : "That didn’t save right now.");
@@ -163,6 +169,7 @@ export function DeveloperTools() {
   async function deleteEndpoint(id: string) {
     setError(null);
     const res = await fetch(`/api/v1/webhook-endpoints/${id}`, { method: "DELETE" });
+    setPendingDeleteEndpoint(null);
     if (!res.ok) {
       const json = await readJson(res);
       setError(typeof json.error === "string" ? json.error : "That didn’t save right now.");
@@ -229,7 +236,7 @@ export function DeveloperTools() {
                   </p>
                 </div>
                 {key.revokedAt ? null : (
-                  <button type="button" onClick={() => void revokeKey(key.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                  <button type="button" onClick={() => setPendingRevoke(key.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
                     <X className="size-3.5 shrink-0" aria-hidden />
                     Revoke
                   </button>
@@ -280,7 +287,7 @@ export function DeveloperTools() {
                     {endpoint.guildId ? ` · server ${endpoint.guildId}` : ""}
                   </p>
                 </div>
-                <button type="button" onClick={() => void deleteEndpoint(endpoint.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
+                <button type="button" onClick={() => setPendingDeleteEndpoint(endpoint.id)} className="inline-flex items-center gap-1 self-start rounded-lg border border-red-400/40 px-3 py-1 text-xs text-red-200 hover:bg-red-400/10 sm:self-auto">
                   <Trash2 className="size-3.5 shrink-0" aria-hidden />
                   Delete
                 </button>
@@ -289,6 +296,37 @@ export function DeveloperTools() {
           </ul>
         )}
       </section>
+
+      <ConfirmAction
+        open={pendingRevoke !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRevoke(null);
+        }}
+        title={`Revoke ${pendingKey ? pendingKey.name : "this key"}?`}
+        body="The key stops working immediately — anything using it will start failing, and it can't be un-revoked."
+        confirmLabel="Revoke key"
+        cancelLabel="Keep key"
+        onConfirm={() => {
+          if (pendingRevoke) void revokeKey(pendingRevoke);
+        }}
+      />
+      <ConfirmAction
+        open={pendingDeleteEndpoint !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteEndpoint(null);
+        }}
+        title="Delete this endpoint?"
+        body={
+          pendingEndpoint
+            ? `${pendingEndpoint.url} will stop receiving events, and its secret is gone too — you'd need to register the endpoint again.`
+            : "This endpoint will stop receiving events."
+        }
+        confirmLabel="Delete endpoint"
+        cancelLabel="Keep endpoint"
+        onConfirm={() => {
+          if (pendingDeleteEndpoint) void deleteEndpoint(pendingDeleteEndpoint);
+        }}
+      />
     </div>
   );
 }

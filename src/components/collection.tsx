@@ -8,6 +8,7 @@ import { PokeballIcon, SwordIcon } from "@/components/charsi-icons";
 import { Slab } from "@/components/slab";
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Pressable } from "@/components/ui/ripple";
 import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
@@ -361,6 +362,7 @@ function Holdings({
   signin: string;
 }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<Entry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [setName, setSetName] = useState("");
@@ -485,6 +487,7 @@ function Holdings({
   }
 
   async function remove(entry: Entry) {
+    setPendingRemove(null);
     const response = await fetch(`${endpoint}?id=${encodeURIComponent(entry.id)}`, { method: "DELETE" });
     if (response.ok) {
       setEntries(((await response.json()) as { entries: Entry[] }).entries);
@@ -576,7 +579,7 @@ function Holdings({
                     comp={entry.kind === "graded" ? comps[gradedCompKey(entry) ?? ""] : undefined}
                     compsLoaded={compsLoaded}
                     onQuantity={change}
-                    onRemove={remove}
+                    onRemove={setPendingRemove}
                     onSaved={setEntries}
                     endpoint={endpoint}
                     listable={endpoint === "/api/collection"}
@@ -587,6 +590,26 @@ function Holdings({
             )}
           </>
         )}
+
+        <ConfirmAction
+          open={pendingRemove !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingRemove(null);
+          }}
+          title={pendingRemove ? `Remove ${pendingRemove.card.name} from your ${isWishlist ? "wishlist" : "collection"}?` : "Remove this card?"}
+          body={
+            pendingRemove
+              ? pendingRemove.kind === "graded"
+                ? `You'll need to add it again — with its ${pendingRemove.company} ${pendingRemove.grade} grade and quantity — if you want it back.`
+                : "You'll need to add it again — with its quantity — if you want it back."
+              : "You'll need to add it again if you want it back."
+          }
+          confirmLabel="Remove it"
+          cancelLabel="Keep it"
+          onConfirm={() => {
+            if (pendingRemove) void remove(pendingRemove);
+          }}
+        />
       </main>
     </div>
   );

@@ -1,7 +1,7 @@
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
-import { getListing, updateListing } from "@/lib/marketplace-store";
-import { notifyWatchersForListing } from "@/lib/notifications";
+import { cancelListingToDraft, getListing, updateListing } from "@/lib/marketplace-store";
+import { emitNotification, notifyWatchersForListing } from "@/lib/notifications";
 import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
@@ -178,15 +178,56 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   }
 }
 
-/** Cancelling is a soft delete: the listing stays in the database as cancelled. */
+/**
+ * Cancelling a listing moves it back to drafts (Dec 25, 2026 — Dan):
+ * cancel never deletes. The seller re-publishes from drafts, or deletes
+ * it there for real. A draft is discarded instead — it was never live,
+ * so there is nothing to park. The listing stays in the database either
+ * way; only its status changes. Cancelling a live listing voids its open
+ * offers (and an accepted one on a reserved listing) and tells each
+ * buyer why; a reserved listing's unpaid order is released like the
+ * "Winner didn't pay" path, or the buyer keeps an order they can never
+ * pay — checkout refuses a drafted listing.
+ */
 export async function DELETE(request: Request, { params }: { params: Params }) {
   const { id } = await params;
   const checked = await guardWrite(request, "listings");
   if ("response" in checked) return checked.response;
   try {
-    const listing = await updateListing(id, checked.user.id, { status: "cancelled" });
-    if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
-    return Response.json({ listing }, { headers: noStore });
+    const prior = await getListing(id);
+    if (!prior || prior.sellerId !== checked.user.id) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    if (prior.status === "draft") {
+      const listing = await updateListing(id, checked.user.id, { status: "cancelled" });
+      if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+      return Response.json({ listing, voidedOffers: [] }, { headers: noStore });
+    }
+    const result = await cancelListingToDraft(id, checked.user.id);
+    if (!result) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    const { listing, voidedOffers } = result;
+    if (prior.status === "reserved") await cancelOrdersForListing(id).catch(() => undefined);
+    // Best-effort — the cancel already landed. Each voided buyer hears
+    // why their offer is gone, not just "declined".
+    const origin = appOrigin(request);
+    const cardLabel = `${listing.card?.name ?? listing.cardId}${listing.printLabel ? ` · ${listing.printLabel}` : ""}`;
+    for (const offer of voidedOffers) {
+      const amount = `$${(offer.amountCents / 100).toFixed(2)}`;
+      await emitNotification(
+        {
+          userId: offer.buyerId,
+          type: "offer_declined",
+          title: `Your ${amount} offer was declined`,
+          body:
+            offer.status === "accepted"
+              ? `The seller cancelled their listing on ${cardLabel}, so your accepted ${amount} offer was cancelled.`
+              : `The seller cancelled their listing on ${cardLabel}, so your ${amount} offer was declined.`,
+          link: `/listings/${id}`,
+          refType: "offer",
+          refId: offer.id,
+        },
+        origin,
+      ).catch(() => undefined);
+    }
+    return Response.json({ listing, voidedOffers }, { headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
   }
