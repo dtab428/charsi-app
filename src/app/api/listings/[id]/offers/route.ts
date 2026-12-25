@@ -82,6 +82,7 @@ export async function POST(request: Request, { params }: { params: Params }) {
     // Best-effort — the offer is already recorded, and the seller
     // still sees it when they sign in.
     let sellerNotified = false;
+    let delivery: { bell: boolean; discordDm: boolean; email: boolean; notSetup: boolean; degraded: boolean; dmError: string | null } | null = null;
     if (sellerUnregistered) {
       const origin = appOrigin(request);
       const result = await notifySellerOfInterest({
@@ -117,10 +118,18 @@ export async function POST(request: Request, { params }: { params: Params }) {
           refId: offer.id,
         },
         appOrigin(request),
-      ).catch(() => ({ created: false, notSetup: false, delivered: { discordDm: false, email: false } }));
+      ).catch(() => ({ created: false, notSetup: false, degraded: false, dmError: undefined as string | undefined, delivered: { discordDm: false, email: false } }));
       sellerNotified = emitted.created && (emitted.delivered.discordDm || emitted.delivered.email);
+      delivery = {
+        bell: emitted.created,
+        discordDm: emitted.created && emitted.delivered.discordDm,
+        email: emitted.created && emitted.delivered.email,
+        notSetup: emitted.notSetup === true,
+        degraded: emitted.degraded === true,
+        dmError: emitted.dmError ?? null,
+      };
     }
-    return Response.json({ offer, sellerNotified }, { status: 201, headers: noStore });
+    return Response.json({ offer, sellerNotified, delivery }, { status: 201, headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
   }

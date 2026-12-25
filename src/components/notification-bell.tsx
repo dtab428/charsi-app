@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { exactDateTime, relativeTimeLabel } from "@/lib/format";
 import type { NotificationRow } from "@/lib/notifications";
 
 /**
@@ -151,6 +152,9 @@ export function NotificationBell() {
                     <span className="min-w-0">
                       <span className="block text-sm text-[#f3ecdf]">{item.title}</span>
                       {item.body ? <span className="block text-xs text-[#b3a694]">{item.body}</span> : null}
+                      <time dateTime={item.createdAt} title={exactDateTime(item.createdAt)} className="block text-[11px] text-[#b3a694]/70">
+                        {relativeTimeLabel(item.createdAt)}
+                      </time>
                     </span>
                   </Link>
                 </li>

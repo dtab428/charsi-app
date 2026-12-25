@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
+import { MessagesNav } from "@/components/messages-nav";
 import { NotificationBell } from "@/components/notification-bell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -151,6 +152,9 @@ export function AccountMenu() {
       {/* Slice 22: the bell lives in the header row on every width, so a
           signed-in user sees unread notifications without opening a menu. */}
       {known && me?.user ? <NotificationBell /> : null}
+      {/* Dec 25 messaging build: the messages button sits next to the
+          bell — same gold unread pill, same 60s poll. */}
+      {known && me?.user ? <MessagesNav /> : null}
       {/* Mobile header avatar (Dan, Dec 25): the signed-in user's avatar
           sits in the top nav row too, next to the hamburger — the menu's
           top copy stays. Desktop already shows avatar + name in the row
