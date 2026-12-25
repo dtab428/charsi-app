@@ -353,10 +353,24 @@ export async function updateOrderStatus(
     if (extra.stripeChargeId !== undefined) push("stripe_charge_id", extra.stripeChargeId);
     if (extra.refundRequested !== undefined) push("refund_requested", extra.refundRequested);
     if (extra.refundReason !== undefined) push("refund_reason", extra.refundReason);
-    return await dbOne<{ id: string; status: OrderStatus }>(
+    const updated = await dbOne<{ id: string; status: OrderStatus }>(
       `UPDATE orders SET ${sets.join(", ")} WHERE id = $1 AND status = $${params.length + 1} RETURNING id, status`,
       [...params, current.status],
     );
+    if (updated && to === "shipped") {
+      // Delivery watch (migration 036): stamp when the seller marked
+      // it shipped, so lateness can be measured from the ship date
+      // when the carrier gives no ETA. Best-effort — a pre-036
+      // database has no such column, and the update must never fail
+      // the shipment itself.
+      try {
+        await dbQuery(`UPDATE orders SET shipped_at = now() WHERE id = $1 AND shipped_at IS NULL`, [id]);
+      } catch {
+        // Pre-036 database: no shipped_at column, the watch falls back
+        // to updated_at.
+      }
+    }
+    return updated;
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return null;
     throw error;

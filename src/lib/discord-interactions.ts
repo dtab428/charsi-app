@@ -235,6 +235,26 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     options: [
       { name: "message", description: "What's wrong? e.g. my order never arrived", type: 3, required: true },
       { name: "listing", description: "Listing link or id, when the ticket is about a listing", type: 3, required: false },
+      // Migration 036: an order id pre-fills the ticket with the exact
+      // order (card, grade, buyer, seller, price, tracking), and a
+      // category routes it through the right funnel. Re-register the
+      // commands after this ships — registration is a manual script
+      // run (scripts/discord-register-commands.ts), in flight
+      // elsewhere; until it runs, Discord still offers the old options.
+      { name: "order", description: "Order id, when the ticket is about an order — pre-fills the ticket", type: 3, required: false },
+      {
+        name: "category",
+        description: "What kind of order problem is this?",
+        type: 3,
+        required: false,
+        choices: [
+          { name: "Order not received", value: "not_received" },
+          { name: "Order taking too long", value: "taking_too_long" },
+          { name: "Order not as described", value: "not_as_described" },
+          { name: "Item arrived damaged", value: "damaged" },
+          { name: "Wrong item received", value: "wrong_item" },
+        ],
+      },
     ],
   },
 ];
@@ -252,6 +272,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   starts: string | undefined;
   message: string;
   listing: string | undefined;
+  order: string | undefined;
+  category: string | undefined;
 } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
@@ -267,6 +289,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const starts = get("starts");
   const message = get("message");
   const listing = get("listing");
+  const order = get("order");
+  const category = get("category");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
@@ -280,6 +304,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
     starts: typeof starts === "string" ? starts : undefined,
     message: typeof message === "string" ? message : "",
     listing: typeof listing === "string" ? listing : undefined,
+    order: typeof order === "string" ? order : undefined,
+    category: typeof category === "string" ? category : undefined,
   };
 }
 

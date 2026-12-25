@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
 import { MAX_MESSAGE } from "./marketplace";
+import { isTicketCategory, parseOrderSnapshot, type OrderSnapshot, type TicketCategory } from "./ticket-categories";
 
 /**
  * Support tickets (slice 10, spec §15.4 + §16.2). The queue, not the
@@ -28,8 +29,10 @@ import { MAX_MESSAGE } from "./marketplace";
  * assign, reply, close — goes through exactly one store method
  * here, and every caller (Discord /ticket, the /ask ticket button,
  * POST /api/tickets, the support page) funnels through those four.
- * Slice 22 wires notification-row emission into these four methods
- * only. No notifications table exists yet; nothing here writes one.
+ * Slice 22's notification wiring lives in the callers, not the
+ * store: a reply from someone other than the reporter emits a
+ * ticket_reply notification (POST /api/tickets/[id] and the page's
+ * reply action both do it; migration 035 owns the table).
  */
 
 export type TicketStatus = "open" | "assigned" | "closed";
@@ -51,6 +54,12 @@ export type Ticket = {
   updatedAt: string;
   closedAt: string | null;
   replyCount: number;
+  /** Funnel category (migration 036). Null for pre-036 tickets and tickets not about an order problem. */
+  category: TicketCategory | null;
+  /** Order facts frozen at ticket time (migration 036). Null when the ticket is not order-linked. */
+  orderSnapshot: OrderSnapshot | null;
+  /** Evidence photo URLs (ticket_photos, migration 036). Populated by get(); list results leave it empty. */
+  photoUrls: string[];
 };
 
 export type TicketReply = {
@@ -71,11 +80,19 @@ export type TicketStore = {
     listingId?: string | null;
     orderId?: string | null;
     source: TicketSource;
+    category?: TicketCategory | null;
+    orderSnapshot?: OrderSnapshot | null;
+    /** Evidence photo URLs to attach at creation (Vercel Blob URLs). */
+    photoUrls?: string[];
   }) => Promise<Ticket>;
   get: (id: string) => Promise<Ticket | null>;
   listForQueue: (status?: TicketStatus | "all") => Promise<Ticket[]>;
   listForUser: (userId: string) => Promise<Ticket[]>;
   listReplies: (ticketId: string) => Promise<TicketReply[]>;
+  /** Evidence photos on a ticket, oldest first. Empty when migration 036 is not applied. */
+  listPhotos: (ticketId: string) => Promise<string[]>;
+  /** Attach evidence photo URLs to an open ticket. Returns false when the ticket is closed or 036 is not applied. */
+  addPhotos: (ticketId: string, urls: string[]) => Promise<boolean>;
   assign: (id: string, assigneeId: string | null, assigneeName: string | null) => Promise<Ticket | null>;
   reply: (ticketId: string, authorId: string, authorName: string, message: string) => Promise<TicketReply | null>;
   close: (id: string) => Promise<Ticket | null>;
@@ -165,6 +182,8 @@ type TicketDbRow = {
   updatedAt: Date;
   closedAt: Date | null;
   reply_count?: string;
+  category?: string | null;
+  order_snapshot?: unknown;
 };
 
 const TICKET_COLS = [
@@ -183,6 +202,9 @@ const TICKET_COLS = [
   'updated_at AS "updatedAt"',
   'closed_at AS "closedAt"',
 ].join(", ");
+
+/** The 036 columns, selected only when they exist — a pre-036 database answers without them. */
+const TICKET_COLS_036 = `${TICKET_COLS}, category, order_snapshot AS "order_snapshot"`;
 
 function toTicket(row: TicketDbRow): Ticket {
   const iso = (value: Date | string | null): string | null =>
@@ -203,6 +225,11 @@ function toTicket(row: TicketDbRow): Ticket {
     updatedAt: iso(row.updatedAt) ?? "",
     closedAt: iso(row.closedAt),
     replyCount: row.reply_count != null ? Number(row.reply_count) || 0 : 0,
+    category: isTicketCategory(row.category) ? row.category : null,
+    orderSnapshot: parseOrderSnapshot(row.order_snapshot),
+    // Photos ride on get()/listPhotos, not on the row — list results
+    // leave this empty (see the Ticket type note).
+    photoUrls: [],
   };
 }
 
@@ -221,26 +248,76 @@ function withReplyCount(select: string): string {
   return `SELECT ${select}, (SELECT COUNT(*) FROM ticket_replies r WHERE r.ticket_id = t.id) AS reply_count FROM tickets t`;
 }
 
+/** Evidence photo URLs for a ticket, oldest first. Empty when migration 036 is not applied. */
+async function dbListPhotos(ticketId: string): Promise<string[]> {
+  try {
+    const rows = await dbQuery<{ url: string }>(`SELECT url FROM ticket_photos WHERE ticket_id = $1 ORDER BY created_at ASC`, [ticketId]);
+    return rows.map((row) => row.url);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
 export const defaultTicketStore: TicketStore = {
   async create(input) {
-    const row = await dbOne<TicketDbRow>(
-      `INSERT INTO tickets (reporter_id, reporter_name, subject, message, listing_id, order_id, source)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING ${TICKET_COLS}`,
-      [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, input.orderId ?? null, input.source],
-    );
+    const category = isTicketCategory(input.category) ? input.category : null;
+    const snapshot = input.orderSnapshot ?? null;
+    const photoUrls = (input.photoUrls ?? []).filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4);
+    let row: TicketDbRow | null;
+    try {
+      row = await dbOne<TicketDbRow>(
+        `INSERT INTO tickets (reporter_id, reporter_name, subject, message, listing_id, order_id, source, category, order_snapshot)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING ${TICKET_COLS_036}`,
+        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, input.orderId ?? null, input.source, category, snapshot ? JSON.stringify(snapshot) : null],
+      );
+    } catch (error) {
+      if (!isDbNotSetupError(error)) throw error;
+      // Pre-036 database: the ticket still opens, just without its
+      // category and order snapshot — same fallback as migration 033.
+      row = await dbOne<TicketDbRow>(
+        `INSERT INTO tickets (reporter_id, reporter_name, subject, message, listing_id, order_id, source)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING ${TICKET_COLS}`,
+        [input.reporterId, input.reporterName, input.subject, input.message, input.listingId ?? null, input.orderId ?? null, input.source],
+      );
+    }
     if (!row) throw new Error("Ticket was not created.");
-    return { ...toTicket(row), replyCount: 0 };
+    const ticket = { ...toTicket(row), replyCount: 0 };
+    if (photoUrls.length > 0) {
+      // Best-effort: a pre-036 database has no ticket_photos table,
+      // so the photos are dropped and the ticket still opens.
+      try {
+        for (const url of photoUrls) {
+          await dbQuery(`INSERT INTO ticket_photos (ticket_id, url) VALUES ($1, $2)`, [ticket.id, url]);
+        }
+        ticket.photoUrls = photoUrls;
+      } catch (error) {
+        if (!isDbNotSetupError(error)) throw error;
+      }
+    }
+    return ticket;
   },
 
   async get(id) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
     try {
-      const row = await dbOne<TicketDbRow>(`${withReplyCount(TICKET_COLS)} WHERE t.id = $1`, [id]);
-      return row ? toTicket(row) : null;
+      const row = await dbOne<TicketDbRow>(`${withReplyCount(TICKET_COLS_036)} WHERE t.id = $1`, [id]);
+      if (!row) return null;
+      const ticket = toTicket(row);
+      ticket.photoUrls = await dbListPhotos(id);
+      return ticket;
     } catch (error) {
-      if (isDbNotSetupError(error)) return null;
-      throw error;
+      if (!isDbNotSetupError(error)) throw error;
+      // Pre-036 database: read without the new columns.
+      try {
+        const row = await dbOne<TicketDbRow>(`${withReplyCount(TICKET_COLS)} WHERE t.id = $1`, [id]);
+        return row ? toTicket(row) : null;
+      } catch (fallbackError) {
+        if (isDbNotSetupError(fallbackError)) return null;
+        throw fallbackError;
+      }
     }
   },
 
@@ -248,21 +325,27 @@ export const defaultTicketStore: TicketStore = {
     try {
       const where = status === "all" ? "" : " WHERE t.status = $1";
       const params = status === "all" ? [] : [status];
-      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS)}${where} ORDER BY t.created_at DESC LIMIT 100`, params);
+      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS_036)}${where} ORDER BY t.created_at DESC LIMIT 100`, params);
       return rows.map(toTicket);
     } catch (error) {
-      if (isDbNotSetupError(error)) return [];
-      throw error;
+      if (!isDbNotSetupError(error)) throw error;
+      // Pre-036 database: list without the new columns.
+      const where = status === "all" ? "" : " WHERE t.status = $1";
+      const params = status === "all" ? [] : [status];
+      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS)}${where} ORDER BY t.created_at DESC LIMIT 100`, params);
+      return rows.map(toTicket);
     }
   },
 
   async listForUser(userId) {
     try {
-      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS)} WHERE t.reporter_id = $1 ORDER BY t.created_at DESC LIMIT 50`, [userId]);
+      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS_036)} WHERE t.reporter_id = $1 ORDER BY t.created_at DESC LIMIT 50`, [userId]);
       return rows.map(toTicket);
     } catch (error) {
-      if (isDbNotSetupError(error)) return [];
-      throw error;
+      if (!isDbNotSetupError(error)) throw error;
+      // Pre-036 database: list without the new columns.
+      const rows = await dbQuery<TicketDbRow>(`${withReplyCount(TICKET_COLS)} WHERE t.reporter_id = $1 ORDER BY t.created_at DESC LIMIT 50`, [userId]);
+      return rows.map(toTicket);
     }
   },
 
@@ -275,6 +358,26 @@ export const defaultTicketStore: TicketStore = {
       return rows.map(toReply);
     } catch (error) {
       if (isDbNotSetupError(error)) return [];
+      throw error;
+    }
+  },
+
+  async listPhotos(ticketId) {
+    return dbListPhotos(ticketId);
+  },
+
+  async addPhotos(ticketId, urls) {
+    const clean = urls.filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4);
+    if (clean.length === 0) return false;
+    try {
+      const ticket = await dbOne<{ status: string }>(`SELECT status FROM tickets WHERE id = $1`, [ticketId]);
+      if (!ticket || ticket.status === "closed") return false;
+      for (const url of clean) {
+        await dbQuery(`INSERT INTO ticket_photos (ticket_id, url) VALUES ($1, $2)`, [ticketId, url]);
+      }
+      return true;
+    } catch (error) {
+      if (isDbNotSetupError(error)) return false;
       throw error;
     }
   },
@@ -348,6 +451,9 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
         updatedAt: now(),
         closedAt: null,
         replyCount: 0,
+        category: isTicketCategory(input.category) ? input.category : null,
+        orderSnapshot: input.orderSnapshot ?? null,
+        photoUrls: (input.photoUrls ?? []).filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4),
       };
       tickets.set(ticket.id, ticket);
       replies.set(ticket.id, []);
@@ -365,6 +471,18 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
     },
     async listReplies(ticketId) {
       return [...(replies.get(ticketId) ?? [])];
+    },
+    async listPhotos(ticketId) {
+      return [...(tickets.get(ticketId)?.photoUrls ?? [])];
+    },
+    async addPhotos(ticketId, urls) {
+      const ticket = tickets.get(ticketId);
+      if (!ticket || ticket.status === "closed") return false;
+      const clean = urls.filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4);
+      if (clean.length === 0) return false;
+      ticket.photoUrls = [...ticket.photoUrls, ...clean].slice(0, 4);
+      ticket.updatedAt = now();
+      return true;
     },
     async assign(id, assigneeId, assigneeName) {
       const ticket = tickets.get(id);

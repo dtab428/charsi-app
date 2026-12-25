@@ -3,16 +3,35 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { TicketOrderForm } from "@/components/ticket-order-form";
+import { TicketPhotoForm } from "@/components/ticket-photo-form";
+import { carrierTrackingUrl, detectCarrier, trackingStatusLabel, type TrackingStatusValue } from "@/lib/carriers";
 import { buildAnnouncementEmbed, sendChannelMessage } from "@/lib/discord";
 import { getGuildConfig, listDiscordServers } from "@/lib/discord-scrape-store";
 import { getListing } from "@/lib/marketplace-store";
+import { emitNotification } from "@/lib/notifications";
 import { getOrderRow } from "@/lib/order-store";
+import { snapshotForOrder } from "@/lib/order-ticket";
+import { getOrderById } from "@/lib/orders";
 import { currentUser } from "@/lib/session";
+import { defaultSiteOrigin } from "@/lib/auction-notify";
+import { sendTicketDM } from "@/lib/ticket-discord";
+import {
+  buildOrderSnapshot,
+  formatTicketPrefill,
+  isTicketCategory,
+  orderTicketSubject,
+  TICKET_CATEGORIES,
+  ticketCategoryHint,
+  ticketCategoryLabel,
+  ticketCategoryNeedsPhotos,
+  ticketFunnelPrompts,
+} from "@/lib/ticket-categories";
 import { defaultTicketStore, parseTicketMessage, ticketStatusLabel } from "@/lib/tickets";
 
 export const metadata: Metadata = { title: "Support tickets · Charsi" };
 
-type Search = Promise<{ id?: string; status?: string; notice?: string }>;
+type Search = Promise<{ id?: string; status?: string; notice?: string; order?: string }>;
 
 const NOTICES: Record<string, string> = {
   replied: "Reply sent.",
@@ -21,8 +40,84 @@ const NOTICES: Record<string, string> = {
   announced: "Announcement posted.",
   "announce-failed": "Discord didn’t accept that announcement.",
   "no-channel": "That server has no announcements channel configured.",
+  created: "Ticket opened — support already has your order, card, price, and tracking.",
+  "created-dm-failed": "Ticket opened. The Discord DM didn’t go through (the bot may not be able to DM you) — the ticket is on the site either way.",
   error: "That didn’t save right now.",
 };
+
+/**
+ * Open a pre-filled ticket from an order (migration 036): the ticket
+ * is generated already filled with the exact order — card, grade,
+ * buyer, seller, price, dates, carrier, tracking + live tracking
+ * status — and the funnel category routes it to the right questions.
+ * The reporter just picks a category and writes what happened. With
+ * "Also send this to me in Discord", the bot DMs the ticket already
+ * formatted (best-effort — a failed DM never blocks the ticket).
+ */
+async function createOrderTicket(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  const orderId = String(formData.get("orderId") ?? "");
+  if (!user || !orderId) redirect("/support/tickets?notice=error");
+  const rawCategory = formData.get("category");
+  const category = isTicketCategory(rawCategory) ? rawCategory : null;
+  const message = parseTicketMessage(formData.get("message"));
+  if (!category || !message) redirect(`/support/tickets?order=${orderId}&notice=error`);
+  const photoUrls = formData
+    .getAll("photoUrls")
+    .filter((url): url is string => typeof url === "string" && url.startsWith("https://"))
+    .slice(0, 4);
+  const built = await snapshotForOrder(orderId, user.id).catch(() => null);
+  let orderSnapshot = built?.snapshot ?? null;
+  if (!orderSnapshot) {
+    // Demo (seed) orders have no DB row — pre-fill from the seed's
+    // own fields, with an honest "unknown" tracking status.
+    const seed = await getOrderById(orderId, user.id);
+    if (!seed) redirect(`/support/tickets?order=${orderId}&notice=error`);
+    orderSnapshot = buildOrderSnapshot(
+      {
+        id: seed.id,
+        cardName: seed.cardName,
+        printLabel: seed.printLabel,
+        condition: seed.condition,
+        priceCents: seed.priceCents,
+        date: seed.date,
+        status: seed.status,
+        buyerName: seed.buyer,
+        sellerName: seed.seller,
+        carrier: seed.shipping.carrier,
+        trackingNumber: seed.shipping.trackingNumber,
+      },
+      {
+        status: "unknown",
+        estimatedDelivery: null,
+        lastEvent: null,
+        source: "none",
+        trackingUrl: carrierTrackingUrl(detectCarrier(seed.shipping.trackingNumber), seed.shipping.trackingNumber),
+      },
+    );
+  }
+  const ticket = await defaultTicketStore.create({
+    reporterId: user.id,
+    reporterName: user.name,
+    subject: orderTicketSubject(orderSnapshot, category),
+    message: formatTicketPrefill(orderSnapshot, category, message),
+    listingId: null,
+    orderId,
+    source: "web",
+    category,
+    orderSnapshot,
+    photoUrls,
+  });
+  let notice = "created";
+  if (formData.get("discordDm") === "yes") {
+    // No Request in a server action — the production origin (or
+    // APP_URL) is what the DM's ticket link needs.
+    const sent = await sendTicketDM(user.id, ticket, defaultSiteOrigin()).catch(() => ({ configured: false, ok: false }));
+    if (!sent.ok) notice = "created-dm-failed";
+  }
+  redirect(`/support/tickets?id=${ticket.id}&notice=${notice}`);
+}
 
 /** Reply to a ticket — reporter following up, or an admin. Manual only; no auto-replies in this slice. */
 async function replyToTicket(formData: FormData) {
@@ -36,7 +131,26 @@ async function replyToTicket(formData: FormData) {
   if (!ticket || !message) redirect(`/support/tickets?id=${id}&notice=error`);
   const allowed = admin || ticket.reporterId === user.id;
   if (!allowed || ticket.status === "closed") redirect(`/support/tickets?id=${id}&notice=error`);
-  await defaultTicketStore.reply(id, user.id, user.name, message);
+  const reply = await defaultTicketStore.reply(id, user.id, user.name, message);
+  if (!reply) redirect(`/support/tickets?id=${id}&notice=error`);
+  // Slice 22: a reply from someone else pings the reporter — the
+  // reporter replying to their own ticket notifies nobody. Best-effort.
+  // (Same wiring as POST /api/tickets/[id]; server actions have no
+  // Request, so the origin comes from defaultSiteOrigin().)
+  if (user.id !== ticket.reporterId) {
+    await emitNotification(
+      {
+        userId: ticket.reporterId,
+        type: "ticket_reply",
+        title: `Reply on your ticket: ${ticket.subject}`,
+        body: `${user.name} replied: “${message.slice(0, 200)}${message.length > 200 ? "…" : ""}”`,
+        link: `/support/tickets/${id}`,
+        refType: "ticket",
+        refId: id,
+      },
+      defaultSiteOrigin(),
+    ).catch(() => undefined);
+  }
   redirect(`/support/tickets?id=${id}&notice=replied`);
 }
 
@@ -83,7 +197,7 @@ async function postAnnouncement(formData: FormData) {
 }
 
 export default async function SupportTicketsPage({ searchParams }: { searchParams?: Search }) {
-  const { id, status, notice } = (await searchParams) ?? {};
+  const { id, status, notice, order } = (await searchParams) ?? {};
   const user = await currentUser();
   return (
     <div className="min-h-screen">
@@ -101,12 +215,94 @@ export default async function SupportTicketsPage({ searchParams }: { searchParam
             <p className="text-[#f3ecdf]">Sign in with Discord to see your tickets.</p>
             <AccountMenu />
           </div>
+        ) : order ? (
+          <OrderTicketSection orderId={order} userId={user.id} />
         ) : id ? (
           <TicketDetail ticketId={id} userId={user.id} />
         ) : (
           <TicketQueue userId={user.id} status={status ?? "all"} />
         )}
       </main>
+    </div>
+  );
+}
+
+/** The "Get help with this order" landing: the order, pre-filled, with the category funnel. */
+async function OrderTicketSection({ orderId, userId }: { orderId: string; userId: string }) {
+  const built = await snapshotForOrder(orderId, userId).catch(() => null);
+  const seed = built ? null : await getOrderById(orderId, userId);
+  if (!built && !seed) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <p className="text-sm text-[#f3ecdf]">No order like that — or it isn’t yours.</p>
+        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+          Back to tickets
+        </Link>
+      </section>
+    );
+  }
+  const snapshot = built?.snapshot;
+  const tracking = snapshot
+    ? { label: trackingStatusLabel(snapshot.trackingStatus as TrackingStatusValue), url: snapshot.trackingUrl }
+    : { label: "Unknown", url: null };
+  const summary = snapshot
+    ? {
+        cardName: snapshot.cardName,
+        printLabel: snapshot.printLabel,
+        condition: snapshot.condition,
+        priceCents: snapshot.priceCents,
+        date: snapshot.orderDate,
+        status: snapshot.status,
+        carrier: snapshot.carrier,
+        trackingNumber: snapshot.trackingNumber,
+        trackingStatusLabel: tracking.label,
+        trackingUrl: tracking.url,
+        deliveryStatus: snapshot.deliveryStatus,
+      }
+    : seed
+      ? {
+          cardName: seed.cardName,
+          printLabel: seed.printLabel,
+          condition: seed.condition,
+          priceCents: seed.priceCents,
+          date: seed.date,
+          status: seed.status,
+          carrier: seed.shipping.carrier,
+          trackingNumber: seed.shipping.trackingNumber,
+          trackingStatusLabel: "Unknown",
+          trackingUrl: null,
+          deliveryStatus: seed.status === "shipped" ? "Shipped — not delivered yet" : `Order is ${seed.status}`,
+        }
+      : null;
+  if (!summary) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <p className="text-sm text-[#f3ecdf]">That order couldn’t be read right now.</p>
+        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+          Back to tickets
+        </Link>
+      </section>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-[#b3a694]">
+        <Link href={`/account/orders/${orderId}`} className="text-[#ecd0ab] hover:underline">
+          ← Back to the order
+        </Link>
+      </p>
+      <TicketOrderForm
+        orderId={orderId}
+        summary={summary}
+        categories={TICKET_CATEGORIES.map((category) => ({
+          id: category,
+          label: ticketCategoryLabel(category),
+          hint: ticketCategoryHint(category),
+          prompts: ticketFunnelPrompts(category),
+          needsPhotos: ticketCategoryNeedsPhotos(category),
+        }))}
+        createAction={createOrderTicket}
+      />
     </div>
   );
 }
@@ -141,7 +337,8 @@ async function TicketQueue({ userId, status }: { userId: string; status: string 
             {tickets.map((ticket) => (
               <li key={ticket.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
                 <Link href={`/support/tickets?id=${ticket.id}`} className="text-[#f3ecdf] hover:underline">
-                  [{ticketStatusLabel(ticket.status)}] {ticket.reporterName}: {ticket.message.length > 80 ? `${ticket.message.slice(0, 79)}…` : ticket.message}
+                  [{ticketStatusLabel(ticket.status)}]{ticket.category ? ` [${ticketCategoryLabel(ticket.category)}]` : ""} {ticket.reporterName}:{" "}
+                  {ticket.message.length > 80 ? `${ticket.message.slice(0, 79)}…` : ticket.message}
                 </Link>
                 <span className="text-[#b3a694]">
                   {ticket.replyCount} {ticket.replyCount === 1 ? "reply" : "replies"}
@@ -236,6 +433,65 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
           <span className="text-[#b3a694]">{ticket.reporterName} · </span>
           {ticket.message}
         </p>
+        {ticket.category ? (
+          <p className="mt-2 text-sm">
+            <span className="rounded-full border border-[#d4a574] px-2 py-0.5 text-[#ecd0ab]">{ticketCategoryLabel(ticket.category)}</span>
+          </p>
+        ) : null}
+        {ticket.orderSnapshot ? (
+          <div className="mt-3 rounded-xl border border-white/10 bg-[#14110e] p-3 text-sm">
+            <p className="text-[#f3ecdf]">
+              {ticket.orderSnapshot.cardName}
+              {ticket.orderSnapshot.printLabel ? ` · ${ticket.orderSnapshot.printLabel}` : ""}
+              {ticket.orderSnapshot.condition ? ` · ${ticket.orderSnapshot.condition}` : ""} — ${(ticket.orderSnapshot.priceCents / 100).toFixed(2)}
+            </p>
+            <p className="mt-1 text-[#b3a694]">
+              Ordered {ticket.orderSnapshot.orderDate} · {ticket.orderSnapshot.deliveryStatus}
+            </p>
+            <p className="mt-1 text-[#b3a694]">
+              Buyer: {ticket.orderSnapshot.buyerName} · Seller: {ticket.orderSnapshot.sellerName}
+            </p>
+            {ticket.orderSnapshot.trackingNumber ? (
+              <p className="mt-1 text-[#b3a694]">
+                {ticket.orderSnapshot.carrier ?? "Carrier not recorded"} · tracking {ticket.orderSnapshot.trackingNumber} ·{" "}
+                {trackingStatusLabel(
+                  ticket.orderSnapshot.trackingStatus as TrackingStatusValue,
+                )}
+                {ticket.orderSnapshot.trackingStatusSource === "none" ? " (no carrier lookup configured)" : ""}
+                {ticket.orderSnapshot.estimatedDelivery ? ` · estimated ${ticket.orderSnapshot.estimatedDelivery}` : ""}
+                {ticket.orderSnapshot.trackingUrl ? (
+                  <>
+                    {" · "}
+                    <a href={ticket.orderSnapshot.trackingUrl} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+                      Track it
+                    </a>
+                  </>
+                ) : null}
+              </p>
+            ) : (
+              <p className="mt-1 text-[#b3a694]">No carrier or tracking recorded for this order.</p>
+            )}
+            <p className="mt-1 text-[#b3a694]">
+              <Link href={`/account/orders/${ticket.orderSnapshot.orderId}`} className="text-[#ecd0ab] hover:underline">
+                View order
+              </Link>
+            </p>
+          </div>
+        ) : null}
+        {ticket.photoUrls.length > 0 ? (
+          <div className="mt-3">
+            <p className="text-sm text-[#b3a694]">Photos of the item as received:</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {ticket.photoUrls.map((url) => (
+                <a key={url} href={url} target="_blank" rel="noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt="Item as received" className="h-24 w-24 rounded-xl border border-white/15 object-cover" />
+                </a>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {ticket.status !== "closed" && (admin || ticket.reporterId === userId) ? <TicketPhotoForm ticketId={ticket.id} /> : null}
         {ticket.listingId ? (
           <p className="mt-2 text-sm text-[#b3a694]">
             Listing:{" "}

@@ -39,6 +39,9 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
     updatedAt: "2026-12-22T00:00:00.000Z",
     closedAt: null,
     replyCount: 0,
+    category: null,
+    orderSnapshot: null,
+    photoUrls: [],
     ...overrides,
   };
 }
@@ -154,5 +157,66 @@ describe("memoryTicketStore", () => {
     assert.equal((await store.listForQueue("open")).length, 1);
     assert.equal((await store.listForQueue("closed")).length, 1);
     assert.equal((await store.listForQueue("all")).length, 2);
+  });
+
+  it("keeps the funnel category, order snapshot and photos on a ticket", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const snapshot = {
+      orderId: "00000000-0000-4000-8000-000000000001",
+      cardName: "Charizard ex",
+      printLabel: null,
+      condition: "PSA 9",
+      priceCents: 120000,
+      orderDate: "2026-12-20",
+      status: "shipped",
+      buyerName: "Dan",
+      sellerName: "ash",
+      carrier: "USPS",
+      trackingNumber: "9400111899562968765432",
+      trackingStatus: "unknown",
+      trackingStatusSource: "none",
+      estimatedDelivery: null,
+      trackingUrl: null,
+      deliveryStatus: "Shipped — not delivered yet",
+    };
+    const created = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "Order not as described — Charizard ex",
+      message: "The card has a crease.",
+      orderId: snapshot.orderId,
+      source: "web",
+      category: "not_as_described",
+      orderSnapshot: snapshot,
+      photoUrls: ["https://example.com/photo1.jpg", "not-a-url"],
+    });
+    assert.equal(created.category, "not_as_described");
+    assert.deepEqual(created.orderSnapshot, snapshot);
+    // Only https URLs are kept, at most 4.
+    assert.deepEqual(created.photoUrls, ["https://example.com/photo1.jpg"]);
+    const read = await store.get(created.id);
+    assert.equal(read?.category, "not_as_described");
+    assert.equal(read?.orderSnapshot?.cardName, "Charizard ex");
+
+    // Photos attach to an open ticket, never to a closed one.
+    assert.equal(await store.addPhotos(created.id, ["https://example.com/photo2.jpg"]), true);
+    assert.deepEqual(await store.listPhotos(created.id), ["https://example.com/photo1.jpg", "https://example.com/photo2.jpg"]);
+    await store.close(created.id);
+    assert.equal(await store.addPhotos(created.id, ["https://example.com/photo3.jpg"]), false);
+    assert.deepEqual(await store.listPhotos(created.id), ["https://example.com/photo1.jpg", "https://example.com/photo2.jpg"]);
+  });
+
+  it("drops an invalid category instead of storing it", async () => {
+    const store = memoryTicketStore([ADMIN]);
+    const created = await store.create({
+      reporterId: REPORTER,
+      reporterName: "Dan",
+      subject: "",
+      message: "help",
+      source: "web",
+      // @ts-expect-error — an invalid category must not be storable.
+      category: "refund",
+    });
+    assert.equal(created.category, null);
   });
 });
