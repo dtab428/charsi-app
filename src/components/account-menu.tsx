@@ -84,6 +84,23 @@ export function useSigninNotice() {
   }, []);
 }
 
+// The one sign-in button, used by the header's auth block AND by the
+// signed-out notice on pages (My Listings, orders, account, seller
+// dashboard, tickets, list-a-copy, giveaways, collection). Pages used to
+// render <AccountMenu /> in that notice — the whole header nav cluster,
+// hamburger pill included — so on mobile a signed-out visitor saw the
+// pill inside the page instead of a sign-in button, and no working
+// sign-in link at all (the menu's auth block server-renders a skeleton
+// until /api/me resolves). The pill belongs only in the header: never
+// render AccountMenu inside page content.
+export function SignInButton() {
+  return (
+    <Pressable href="/api/auth/discord" sameTab className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">
+      Sign in with Discord
+    </Pressable>
+  );
+}
+
 export function AccountMenu() {
   const { me, known, setMe } = useMe();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -123,11 +140,7 @@ export function AccountMenu() {
       );
     }
     if (known) {
-      return (
-        <Pressable href="/api/auth/discord" sameTab className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">
-          Sign in with Discord
-        </Pressable>
-      );
+      return <SignInButton />;
     }
     return <Skeleton className="h-8 w-40 rounded-full bg-white/10" aria-hidden />;
   }

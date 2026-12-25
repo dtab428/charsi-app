@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
+import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CardPicture } from "@/components/card-picture";
 import { TicketStatusIcon } from "@/components/ticket-status-icon";
@@ -46,7 +46,7 @@ export default async function OrderHistoryPage({ searchParams }: { searchParams?
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your orders.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : (
           <OrderHistoryBody userId={user.id} samplesParam={params?.samples} />
