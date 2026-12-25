@@ -17,6 +17,7 @@ import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
 import { feeFramingLine } from "@/lib/server-billing";
 import { getNotificationPreferences, saveNotificationPreferences, type NotificationPreferences } from "@/lib/notifications";
+import { connectAccount, getConnectedAccount, listConnectedAccounts, SOCIAL_PROVIDERS, unlinkAccount, verifyAccount, type SocialProvider } from "@/lib/social-accounts";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -58,6 +59,19 @@ const NOTIFICATIONS_NOTICES: Record<string, string> = {
   error: "Notifications live in the database, which isn’t configured yet.",
 };
 
+const SOCIAL_NOTICES: Record<string, string> = {
+  connected: "Connected — post the claim code on that account, then hit Verify.",
+  verified: "Verified. Charsi now knows that account is yours.",
+  "needs-review": "Charsi can't check that platform itself yet — your claim goes to Dan for review.",
+  "code-not-found": "The claim code isn't in your profile description yet — add it, then try again.",
+  "not-found": "Charsi couldn't find that account on the platform — check the handle.",
+  "needs-key": "Reddit verification needs the Reddit app connected first — until then, Dan reviews your claim.",
+  unlinked: "Account unlinked.",
+  invalid: "That doesn't look like a handle for that platform.",
+  taken: "That account is already connected to another Charsi user — if it is yours, talk to Dan.",
+  error: "Connected accounts need the database update (migration 046) before they can be saved.",
+};
+
 const SERVERS_NOTICES: Record<string, string> = {
   left: "Left that server on Charsi — its listings and other members are untouched.",
   removed: "Server removed — it is no longer scraped, its storefront is dark, and billing is cancelled.",
@@ -65,9 +79,9 @@ const SERVERS_NOTICES: Record<string, string> = {
   error: "That didn’t work right now.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; servers?: string; notifications?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string; servers?: string; notifications?: string; socials?: string }> }) {
   const user = await currentUser();
-  const { alerts, payouts, announce, servers, notifications } = (await searchParams) ?? {};
+  const { alerts, payouts, announce, servers, notifications, socials } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -86,7 +100,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />
         )}
       </main>
     </div>
@@ -147,6 +161,65 @@ async function saveNotificationPrefs(formData: FormData) {
   }
 }
 
+/** Connect a social account (spec §36.2): handle + claim code issued, verification is the next step. */
+async function connectSocialAccount(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?socials=error");
+  const provider = String(formData.get("provider") ?? "");
+  const handle = String(formData.get("handle") ?? "");
+  if (!SOCIAL_PROVIDERS.some((p) => p.id === provider) || !handle) redirect("/account?socials=invalid");
+  try {
+    const result = await connectAccount(user.id, provider as SocialProvider, handle);
+    if ("error" in result) {
+      redirect(`/account?socials=${result.error.includes("another Charsi user") ? "taken" : result.error.includes("migration 046") ? "error" : "invalid"}`);
+    }
+    redirect("/account?socials=connected");
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?socials=error");
+    throw error;
+  }
+}
+
+/** Verify a connected account: checks the claim code where a public read exists. */
+async function verifySocialAccount(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?socials=error");
+  const provider = String(formData.get("provider") ?? "");
+  const handle = String(formData.get("handle") ?? "");
+  if (!SOCIAL_PROVIDERS.some((p) => p.id === provider) || !handle) redirect("/account?socials=invalid");
+  try {
+    const account = await getConnectedAccount(user.id, provider as SocialProvider, handle);
+    if (!account) redirect("/account?socials=error");
+    const result = await verifyAccount(user.id, account.id);
+    if ("error" in result) redirect(`/account?socials=${result.reason ?? "error"}`);
+    redirect("/account?socials=verified");
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?socials=error");
+    throw error;
+  }
+}
+
+/** Unlink one of the caller's own connected accounts. */
+async function unlinkSocialAccount(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account?socials=error");
+  const provider = String(formData.get("provider") ?? "");
+  const handle = String(formData.get("handle") ?? "");
+  if (!SOCIAL_PROVIDERS.some((p) => p.id === provider) || !handle) redirect("/account?socials=invalid");
+  try {
+    const account = await getConnectedAccount(user.id, provider as SocialProvider, handle);
+    if (!account) redirect("/account?socials=error");
+    const removed = await unlinkAccount(user.id, account.id);
+    redirect(`/account?socials=${removed ? "unlinked" : "error"}`);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account?socials=error");
+    throw error;
+  }
+}
+
 /** Save the sales-announcement name consent (slice 10): off by default, the seller opts in. */
 async function saveAnnouncementConsent(formData: FormData) {
   "use server";
@@ -190,7 +263,7 @@ async function removeServer(formData: FormData) {
   }
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice, notificationsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null; notificationsNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice, notificationsNotice, socialsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null; notificationsNotice: string | null; socialsNotice: string | null }) {
   const stripe = stripeStatus();
   let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
   let alertsUnconfigured = false;
@@ -229,6 +302,14 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
   const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
+  // Spec §36.2: connected social accounts. Empty until migration 046
+  // is applied — never an error page.
+  let connectedAccounts: Awaited<ReturnType<typeof listConnectedAccounts>> = [];
+  try {
+    connectedAccounts = await listConnectedAccounts(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
   // Payouts (migration 009): reads as "not set up" when the table isn't
   // there yet, never an error page.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
@@ -436,6 +517,82 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
             <Button type="submit">Verify me as a seller</Button>
           </form>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Connected accounts</h3>
+        <p className="text-sm text-[#b3a694]">
+          Link the accounts you sell under — Reddit, Instagram, X, Facebook, eBay. When Charsi spots one of your posts on those places, it
+          can become a draft listing under your account. Posts from sellers who aren&apos;t on Charsi never become listings — they sit in the{" "}
+          <Link href="/claims" className="text-[#ecd0ab] underline">claim queue</Link> until the seller claims them.
+        </p>
+        {socialsNotice ? <p className="mt-2 text-sm text-[#ecd0ab]">{socialsNotice}</p> : null}
+        {connectedAccounts.length > 0 ? (
+          <ul className="mt-3 flex flex-col gap-3">
+            {connectedAccounts.map((account) => (
+              <li key={account.id} className="flex flex-col gap-2 rounded-xl border border-white/10 p-3">
+                <p className="text-sm text-[#f3ecdf]">
+                  {SOCIAL_PROVIDERS.find((p) => p.id === account.provider)?.label ?? account.provider} · {account.displayHandle}{" "}
+                  <span className="text-[#b3a694]">— {account.status === "verified" ? "verified" : account.status === "failed" ? "check failed" : "pending verification"}</span>
+                </p>
+                {account.status !== "verified" ? (
+                  <>
+                    <p className="text-sm text-[#b3a694]">
+                      Post this code where that account can be checked ({SOCIAL_PROVIDERS.find((p) => p.id === account.provider)?.verifyNote}), then hit Verify.
+                    </p>
+                    <p className="text-sm font-mono text-[#ecd0ab]">{account.claimCode}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <form action={verifySocialAccount}>
+                        <input type="hidden" name="provider" value={account.provider} />
+                        <input type="hidden" name="handle" value={account.handle} />
+                        <Button type="submit">Verify</Button>
+                      </form>
+                      <form action={unlinkSocialAccount}>
+                        <input type="hidden" name="provider" value={account.provider} />
+                        <input type="hidden" name="handle" value={account.handle} />
+                        <Button type="submit" variant="secondary">Unlink</Button>
+                      </form>
+                    </div>
+                  </>
+                ) : (
+                  <form action={unlinkSocialAccount}>
+                    <input type="hidden" name="provider" value={account.provider} />
+                    <input type="hidden" name="handle" value={account.handle} />
+                    <Button type="submit" variant="secondary">Unlink</Button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-[#b3a694]">No accounts connected yet.</p>
+        )}
+        <form action={connectSocialAccount} className="mt-3 flex flex-col items-start gap-3">
+          <div className="flex w-full max-w-sm flex-col gap-2 sm:flex-row">
+            <label className="flex flex-1 flex-col gap-1 text-sm text-[#f3ecdf]">
+              Platform
+              <select name="provider" defaultValue="reddit" className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]">
+                {SOCIAL_PROVIDERS.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-1 flex-col gap-1 text-sm text-[#f3ecdf]">
+              Handle
+              <input
+                type="text"
+                name="handle"
+                required
+                placeholder="your handle"
+                className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]"
+              />
+            </label>
+          </div>
+          <Button type="submit">Connect account</Button>
+          <p className="text-xs text-[#b3a694]">No passwords, no OAuth tokens — Charsi never asks for your login. Verification is a code you post publicly on that account.</p>
+        </form>
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

@@ -50,7 +50,9 @@ export type NotificationType =
   | "favorite_listing"
   | "favorite_sale"
   | "saved_search_listing"
-  | "saved_search_sale";
+  | "saved_search_sale"
+  | "claim_available"
+  | "claim_confirmed";
 
 export type NotificationRow = {
   id: string;
