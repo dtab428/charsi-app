@@ -12,9 +12,25 @@ type CurrencyValue = {
   table: FxTable | null;
   format: (amount: number | null | undefined, source: string) => string;
   present: (amount: number, source: string) => { amount: number; currency: string };
+  dual: (amount: number | null | undefined, source: string) => string;
 };
 
 const CurrencyContext = createContext<CurrencyValue | null>(null);
+
+// Dual display (Dan, Dec 25): checkout always charges in USD — Charsi
+// lists in US dollars only (createListing hard-codes 'USD', the eBay
+// import rejects non-USD, Stripe charges listing.currency) — so a
+// listing price shows USD first and the preferred-currency equivalent
+// in parentheses: "$1,200 (≈ €1,104)". The ≈ marks the ECB reference
+// rate as an estimate; the buyer's bank does the real conversion.
+// Same currency, or no rate yet, falls back to the plain USD price.
+export function dualPrice(amount: number | null | undefined, source: string, currency: CurrencyCode, table: FxTable | null): string {
+  if (amount == null || !Number.isFinite(amount)) return "—";
+  if (currency === source) return money(amount, source);
+  const converted = convert(amount, source, currency, table);
+  if (converted == null) return money(amount, source);
+  return `${money(amount, source)} (≈ ${money(converted, currency)})`;
+}
 
 const currencyListeners = new Set<() => void>();
 
@@ -84,7 +100,8 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     },
     [currency, table],
   );
-  const value = useMemo(() => ({ currency, setCurrency, table, format, present }), [currency, setCurrency, table, format, present]);
+  const dual = useCallback((amount: number | null | undefined, source: string) => dualPrice(amount, source, currency, table), [currency, table]);
+  const value = useMemo(() => ({ currency, setCurrency, table, format, present, dual }), [currency, setCurrency, table, format, present, dual]);
   return <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>;
 }
 
@@ -94,15 +111,19 @@ export function useCurrency(): CurrencyValue {
   return value;
 }
 
-export function CurrencySelect() {
+export function CurrencySelect({ label }: { label?: string } = {}) {
   const { currency, setCurrency, table } = useCurrency();
   const dated = table?.date ? `European Central Bank rate for ${table.date}.` : "European Central Bank rate, loading.";
+  // Display preference only — checkout always charges in USD (see
+  // dualPrice above), so the switcher must never read as a promise
+  // about what currency a purchase is charged in.
+  const title = `Display currency — checkout always charges in USD. ${dated}`;
   return (
     <label className="inline-flex items-center gap-1.5 text-sm text-[#f3ecdf]">
-      <span className="sr-only">Currency</span>
+      {label ? <span>{label}</span> : <span className="sr-only">Display currency</span>}
       <select
-        aria-label="Currency"
-        title={dated}
+        aria-label="Display currency"
+        title={title}
         value={currency}
         onChange={(event) => setCurrency(currencyCode(event.target.value))}
         className="h-8 rounded-full border border-white/15 bg-transparent px-2 text-sm"

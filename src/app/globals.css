@@ -413,7 +413,6 @@
     transform: translateY(0);
   }
 }
-
 /* Toast prominence (Dec 25) — the "Price updated." toast blended into the
  * page: popover #241f1a on background #14110e with a 12%-opacity border.
  * Toasts now carry a hard shadow so they lift off the page, and success
@@ -464,5 +463,46 @@
 
   .toast-check-path {
     stroke-dashoffset: 0;
+  }
+}
+
+/* Header notification bell (slice 22): CSS anchor positioning.
+ *
+ * The bell button carries `anchor-name: --notification-bell`; the
+ * panel hangs below it, its left edge clamped with max() so it can
+ * never run off the viewport edge. That clamp is the point: on a
+ * 390px phone the bell sits mid-header, so a plain right-aligned
+ * panel (the old `absolute right-0`, 358px wide) ran off the left
+ * edge — title and empty-state text clipped (Dan's Dec 25
+ * screenshot). `position-area` flips alone cannot fix that: the
+ * panel is wider than the space on either side of the bell, so both
+ * the left- and right-aligned placements overflow. The max() clamp
+ * is what guarantees it stays in view, on mobile and desktop alike
+ * (same placement rule on both widths — no mobile-only hack).
+ *
+ * Support: Chrome 125+, Safari 26+, Firefox 147+ (Baseline since
+ * Jan 2026). Older browsers ignore the @supports block and get the
+ * fallback: viewport-right-anchored, same on every width, never
+ * clipped. The panel is `position: fixed` in both cases; the sticky
+ * header (full-width, top-0, backdrop-blur) is its containing block,
+ * so header coordinates and viewport coordinates coincide here.
+ */
+.notification-bell-anchor {
+  anchor-name: --notification-bell;
+}
+
+.notification-bell-panel {
+  position: fixed;
+  top: 3.5rem;
+  right: 1rem;
+  width: min(24rem, calc(100vw - 2rem));
+}
+
+@supports (position-anchor: --notification-bell) {
+  .notification-bell-panel {
+    position-anchor: --notification-bell;
+    top: calc(anchor(bottom) + 0.5rem);
+    right: auto;
+    left: max(1rem, calc(anchor(right) - 24rem));
   }
 }

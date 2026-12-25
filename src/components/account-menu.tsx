@@ -138,6 +138,26 @@ export function AccountMenu() {
       {/* Slice 22: the bell lives in the header row on every width, so a
           signed-in user sees unread notifications without opening a menu. */}
       {known && me?.user ? <NotificationBell /> : null}
+      {/* Mobile header avatar (Dan, Dec 25): the signed-in user's avatar
+          sits in the top nav row too, next to the hamburger — the menu's
+          top copy stays. Desktop already shows avatar + name in the row
+          (authBlock below), so this copy is mobile-only. The name is
+          capped and truncated with an ellipsis, and the link can shrink
+          (min-w-0), so a long username can never crowd the row — the
+          avatar stays visible and the name just shortens. */}
+      {known && me?.user ? (
+        <Link href={sellerHref(me.user.id)} className="flex min-w-0 items-center gap-1.5 md:hidden" aria-label={`${me.user.name}'s seller profile`}>
+          {me.user.avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={me.user.avatar} alt="" width={32} height={32} className="size-8 shrink-0 rounded-full" />
+          ) : (
+            <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#2e2620] text-sm font-medium text-[#f3ecdf]">
+              {me.user.name.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="max-w-24 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
+        </Link>
+      ) : null}
       {/* Desktop pill row (§38.1): unchanged links, hidden below md so the
           mobile header is one row. The About pill stays in this always-
           rendered nav, outside the sign-in conditional below. */}
@@ -149,20 +169,38 @@ export function AccountMenu() {
           </Pressable>
         ))}
       </nav>
-      {/* Mobile: one hamburger button, nothing else in the row — the whole
-          nav lives in the panel below, which is one tap away. */}
+      {/* Mobile: one hamburger pill, nothing else in the row — the whole
+          nav lives in the panel below, which is one tap away. The word
+          "Menu" is gone (Dan, Dec 25): three bars that animate into an X
+          when open take less real estate and everyone knows what they
+          are. Bar centers sit 5px apart (2px bar + 3px gap), so the open
+          state shifts the outer bars ±5px and rotates them 45°. */}
       <button
         type="button"
-        className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10 md:hidden"
+        className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 hover:bg-white/10 md:hidden"
+        aria-label={menuOpen ? "Close menu" : "Menu"}
         aria-expanded={menuOpen}
         aria-controls="site-menu"
         onClick={() => setMenuOpen((open) => !open)}
       >
-        {menuOpen ? "Close menu" : "Menu"}
+        <span className="flex flex-col items-center gap-[3px]" aria-hidden>
+          <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "translate-y-[5px] rotate-45" : ""}`} />
+          <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "opacity-0" : ""}`} />
+          <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "-translate-y-[5px] -rotate-45" : ""}`} />
+        </span>
       </button>
       <div className="hidden items-center gap-2 md:flex">{authBlock(false)}</div>
       {menuOpen ? (
-        <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-4rem)] flex-col items-start gap-4 overflow-y-auto border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+        <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-var(--site-header-height,9rem))] flex-col items-start gap-4 overflow-y-auto rounded-b-2xl border border-white/15 bg-[#2e2620] px-4 pt-3 pb-3 shadow-2xl shadow-black/60 md:hidden" onClick={() => setMenuOpen(false)}>
+          {/* Mobile menu panel (Dec 25 contrast fix): a distinct surface,
+              not the page background — the old bg-[#14110e] was identical
+              to the page behind it, so the panel had no visible edge and
+              the hero content under it looked clipped instead of covered.
+              #2e2620 is clearly lighter, with a visible border, rounded
+              bottom, and a heavy shadow so it reads as a sheet on top of
+              the page. max-h uses the measured header height, so the
+              panel bottom never passes the viewport bottom even when the
+              header wraps — the last item is never cut off. */}
           <div className="w-full border-b border-white/10 pb-3">{authBlock(true)}</div>
           {MENU_SECTIONS.map((section) => (
             <div key={section.heading} className="w-full">

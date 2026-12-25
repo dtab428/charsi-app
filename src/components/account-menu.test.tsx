@@ -61,9 +61,59 @@ test("header has a hamburger menu button, closed by default", () => {
   const rendered = html();
   assert.match(rendered, /aria-expanded="false"/);
   assert.match(rendered, /aria-controls="site-menu"/);
-  assert.match(rendered, />Menu</);
+  // Dan, Dec 25: the word "Menu" is gone — the button is three bars
+  // that animate into an X when open. The accessible name carries it.
+  assert.match(rendered, /aria-label="Menu"/);
+  assert.ok(!rendered.includes(">Menu<"), "menu button must not show the word Menu");
+  assert.ok(!rendered.includes(">Close menu<"), "menu button must not show the words Close menu");
+  const bars = rendered.match(/h-\[2px\]/g) ?? [];
+  assert.equal(bars.length, 3, "hamburger must render three bars");
   // The menu panel is not rendered until the button opens it.
   assert.ok(!rendered.includes('id="site-menu"'), "menu panel must not render while closed");
+});
+
+test("hamburger bars animate into an X when the menu opens", () => {
+  // The open state is client-side, so this is a source check: the outer
+  // bars shift ±5px (bar centers are 5px apart: 2px bar + 3px gap) and
+  // rotate 45°, the middle bar fades out.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("translate-y-[5px] rotate-45"), "top bar must shift down and rotate into the X");
+  assert.ok(source.includes("opacity-0"), "middle bar must fade out when open");
+  assert.ok(source.includes("-translate-y-[5px] -rotate-45"), "bottom bar must shift up and rotate into the X");
+});
+
+test("header row shows the signed-in user's avatar next to the hamburger", () => {
+  // Dan, Dec 25: the avatar belongs in the top nav too, not just at
+  // the top of the mobile menu. The header row is server-rendered
+  // before /api/me resolves, so this is a source check: a signed-in
+  // only avatar link sits in the row after the bell and before the
+  // hamburger button, mobile-only (desktop already shows avatar +
+  // name in the row via authBlock).
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const bellAt = source.indexOf("<NotificationBell />");
+  const avatarAt = source.indexOf("aria-label={`${me.user.name}'s seller profile`}", bellAt);
+  const buttonAt = source.indexOf('aria-controls="site-menu"', bellAt);
+  assert.ok(bellAt > 0, "bell missing from header row");
+  assert.ok(avatarAt > 0, "header avatar link missing from header row");
+  assert.ok(buttonAt > 0, "hamburger button missing from header row");
+  assert.ok(bellAt < avatarAt && avatarAt < buttonAt, "header avatar must sit after the bell and before the hamburger");
+  const avatarTag = source.slice(source.lastIndexOf("{known && me?.user ?", avatarAt), avatarAt + 200);
+  assert.ok(avatarTag.includes("md:hidden"), "header avatar is mobile-only — desktop already shows it in the row");
+});
+
+test("header avatar truncates a long username with an ellipsis", () => {
+  // Dan, Dec 25 ~03:31am: a super-long username must not crowd the
+  // header — it truncates. The link can shrink (min-w-0) and the name
+  // span is capped, so the avatar stays visible and the name shortens.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const bellAt = source.indexOf("<NotificationBell />");
+  const avatarAt = source.indexOf("aria-label={`${me.user.name}'s seller profile`}", bellAt);
+  assert.ok(avatarAt > 0, "header avatar link missing from header row");
+  // The link's classes sit before the aria-label in the JSX, so the
+  // block starts at the conditional that opens the avatar link.
+  const block = source.slice(source.lastIndexOf("{known && me?.user ?", avatarAt), avatarAt + 1200);
+  assert.ok(block.includes("min-w-0"), "header avatar link must be allowed to shrink");
+  assert.ok(block.includes("max-w-24 truncate"), "header username must be capped and truncated with an ellipsis");
 });
 
 test("hamburger menu holds every link — desktop pills are the short list", () => {
@@ -95,4 +145,24 @@ test("mobile menu puts the avatar/auth block at the top, above the nav sections"
   assert.ok(authAt > 0, "auth block missing from menu panel");
   assert.ok(sectionsAt > 0, "grouped sections missing from menu panel");
   assert.ok(authAt < sectionsAt, "avatar/auth block must sit above the nav sections in the mobile menu");
+});
+
+test("mobile menu panel is a distinct surface with a viewport-capped height", () => {
+  // Dan, Dec 25: the open menu's bg matched the page behind it, so the
+  // panel had no visible edge and the content under it looked clipped.
+  // The panel must be a clearly lighter surface with a visible border,
+  // rounded bottom, and a heavy shadow — and its height must be capped
+  // at the viewport minus the measured header, so the last item is
+  // never cut off below the fold.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const panelAt = source.indexOf('id="site-menu"');
+  assert.ok(panelAt > 0, "menu panel missing from account-menu source");
+  const panelTag = source.slice(panelAt, source.indexOf(">", panelAt));
+  assert.ok(panelTag.includes("bg-[#2e2620]"), "menu panel must use a clearly lighter surface than the page");
+  assert.ok(!panelTag.includes("bg-[#14110e]"), "menu panel must not reuse the page background");
+  assert.ok(panelTag.includes("border border-white/15"), "menu panel must have a visible border");
+  assert.ok(panelTag.includes("rounded-b-2xl"), "menu panel must have a rounded bottom edge");
+  assert.ok(panelTag.includes("shadow-2xl"), "menu panel must lift off the page with a heavy shadow");
+  assert.ok(panelTag.includes("max-h-[calc(100dvh-var(--site-header-height,9rem))]"), "menu height must be capped at the viewport minus the measured header");
+  assert.ok(panelTag.includes("overflow-y-auto"), "menu must scroll within the viewport when its content is taller");
 });

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
+import { CurrencySelect } from "@/components/currency";
 import { PayoutsSection } from "@/components/payouts-section";
 import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
@@ -437,6 +438,22 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
           </Link>{" "}
           — revenue, coupons, your referral link, and giveaways.
         </p>
+      </section>
+
+      {/* Display currency (Dan, Dec 25): the persistent home for the
+          preference — the header switcher stays, but this is where it
+          lives as a setting. It only changes how prices are shown:
+          listing pages show USD first with the equivalent in
+          parentheses, and checkout always charges in USD. Saved in the
+          browser (localStorage), so it follows this device, not the
+          account — cross-device persistence is a known gap, not a bug
+          to silently paper over. */}
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Display currency</h3>
+        <p className="text-sm text-[#b3a694]">Checkout always charges in US dollars — this only changes how prices are shown. Listing prices show the equivalent in your currency in parentheses next to the USD price.</p>
+        <div className="mt-3">
+          <CurrencySelect label="Display currency" />
+        </div>
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
