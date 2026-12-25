@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { COMPANIES, GRADES, type Company } from "@/lib/feed";
 import { GradeWheel, GraderLogo } from "@/components/grade-picker";
 import { preparePhotoFile } from "@/lib/photo-compress";
+import { LISTING_PHOTO_INPUT_ACCEPT } from "@/lib/listing-photos";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
@@ -208,7 +209,7 @@ export function AddToCollection({
                       {ocrState === "reading" ? "Reading…" : "Read from a slab photo"}
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp"
+                        accept={LISTING_PHOTO_INPUT_ACCEPT}
                         className="sr-only"
                         onChange={(event) => {
                           const file = event.target.files?.[0];

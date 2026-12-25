@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isListingPhotoFile, photoExtension, photoListError, remainingPhotoSlots } from "./listing-photos";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, photoExtension, photoListError, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "./listing-photos";
 
 describe("photoExtension", () => {
   it("sniffs JPEG, PNG, and WebP off the first bytes and rejects anything else", () => {
@@ -50,5 +50,20 @@ describe("remainingPhotoSlots", () => {
     assert.equal(remainingPhotoSlots(4), 2);
     assert.equal(remainingPhotoSlots(6), 0);
     assert.equal(remainingPhotoSlots(9), 0);
+  });
+});
+
+describe("LISTING_PHOTO_INPUT_ACCEPT", () => {
+  it("lets iPhone HEIC/HEIF into the picker — the compressor converts them, the stored types stay JPEG/PNG/WebP", () => {
+    assert.ok(LISTING_PHOTO_INPUT_ACCEPT.includes("image/heic"));
+    assert.ok(LISTING_PHOTO_INPUT_ACCEPT.includes("image/heif"));
+    assert.ok(LISTING_PHOTO_INPUT_ACCEPT.includes("image/jpeg"));
+    // A raw HEIC is still not a valid stored photo until converted.
+    assert.equal(isListingPhotoFile({ size: 100_000, type: "image/heic" }), false);
+  });
+
+  it("the unconvertible message never blames the 700 KB cap", () => {
+    assert.ok(UNCONVERTIBLE_PHOTO_ERROR.length > 0);
+    assert.ok(!UNCONVERTIBLE_PHOTO_ERROR.includes("700 KB"));
   });
 });
