@@ -1,11 +1,11 @@
 import { serverInitial } from "@/lib/guild-config";
 
 /**
- * A server's avatar: its icon image when one resolves (custom branding
- * icon, else the server's real Discord guild icon), else a letter tile
- * with the first letter of the name — so a server without an icon never
- * renders as just a bare name. Callers pass the sizing: the /servers
- * directory uses h-10 w-10, the storefront h-16 w-16.
+ * A server's avatar: its real Discord guild icon when one resolves, else a
+ * custom branding icon, else a letter tile with the first letter of the
+ * name — so a server without an icon never renders as just a bare name.
+ * Callers pass the sizing: the /servers directory uses h-10 w-10, the
+ * storefront h-16 w-16.
  */
 export function ServerIcon({ name, iconUrl, className }: { name: string; iconUrl: string | null; className: string }) {
   if (iconUrl) {

@@ -269,16 +269,22 @@ export function serverInitial(name: string): string {
 }
 
 /**
- * The icon a storefront shows: the custom branding icon when one was set,
- * else the server's real Discord guild icon, fetched live so a server that
- * changes its icon picks it up without re-enlisting (the seeded test server
- * never got a branding icon, so this is what puts its avatar on /servers).
- * Returns null when neither exists — the caller renders a letter tile from
- * serverInitial(). A slow or failing Discord read falls back to null after
- * 3s instead of stalling the page.
+ * The icon a storefront shows (Dan, Dec 25): the server's REAL Discord
+ * avatar first — the picture the owner picked for their server in Discord,
+ * the one users recognize — then a custom branding icon, and a letter tile
+ * only when the server has no avatar at all. Never a generic stock icon.
+ *
+ * Order: (1) the live Discord guild icon, fetched so a server that changes
+ * its avatar picks it up without re-enlisting; (2) branding.iconUrl, but
+ * only when it is a real custom icon — a branding URL pointing at this
+ * guild's Discord CDN slot is an enlistment-time snapshot, and when the
+ * guild read proves the server has no icon that snapshot is stale, so it
+ * is skipped (when the read itself fails the snapshot may still be live,
+ * so it is kept); (3) null — the caller renders a letter tile from
+ * serverInitial(). A slow or failing Discord read falls back after 3s
+ * instead of stalling the page.
  */
-export async function resolveStorefrontIconUrl(config: Pick<GuildConfig, "guildId" | "branding">): Promise<string | null> {
-  if (config.branding.iconUrl) return config.branding.iconUrl;
+export async function resolveStorefrontIconUrl(config: Pick<GuildConfig, "guildId"> & { branding: GuildBranding | null }): Promise<string | null> {
   const guild = await Promise.race([
     fetchGuild(config.guildId),
     new Promise<null>((resolve) => {
@@ -286,7 +292,11 @@ export async function resolveStorefrontIconUrl(config: Pick<GuildConfig, "guildI
       timer.unref?.();
     }),
   ]);
-  return guildIconUrl(config.guildId, guild?.icon ?? null);
+  const discordIcon = guildIconUrl(config.guildId, guild?.icon ?? null);
+  if (discordIcon) return discordIcon;
+  const brandingIcon = config.branding?.iconUrl ?? null;
+  if (guild && brandingIcon?.startsWith(`https://cdn.discordapp.com/icons/${config.guildId}/`)) return null;
+  return brandingIcon;
 }
 
 /** Pure: when the free pilot ends, or null when the server is not on a pilot. */
