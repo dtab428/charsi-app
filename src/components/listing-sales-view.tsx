@@ -6,6 +6,7 @@ import { money } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
 import { dealForPrice, provenanceLabel, saleRowLabel } from "@/lib/market-value";
 import type { PriceSaleRow } from "@/lib/price-history";
+import { Tooltip } from "./tooltip";
 
 /**
  * Recent sales, pure presentational half (slice 18C, spec §34.7): data
@@ -27,7 +28,7 @@ import type { PriceSaleRow } from "@/lib/price-history";
  * band either, only the range and the reason.
  */
 
-/** The honest no-data line, verbatim wherever a card+grade has no recorded sales yet (Dan Dec 25 ~04:27am). One source — the sales lists, the card-page graded panel, and the collection tiles all render this same copy. Never blame a feed, never say a graded copy can't be valued. */
+/** The honest no-data line, verbatim wherever a card+grade has no recorded sales yet (Dan Dec 25 ~04:27am). One source — the sales lists, the card-page graded panel, and the collection tiles all render this same copy. Never blame a feed, never say a graded copy can't be valued. The heading is the whole visible line (Dan Dec 25 ~3:11pm — the paragraph is too much on every card); the body lives one tap/hover away in a tooltip. */
 export const NO_RECORDED_SALES_HEADING = "No sales recorded yet.";
 export const NO_RECORDED_SALES_BODY =
   "Charsi collects sales gradually, hottest cards first, so this card may simply not have been covered yet — that doesn't mean it never sells.";
@@ -150,10 +151,9 @@ export function ListingSalesView({
           </ul>
         </>
       ) : (
-        <>
-          <p className="mt-1 text-sm leading-relaxed text-[#f3ecdf]">{NO_RECORDED_SALES_HEADING}</p>
-          <p className="mt-1 text-sm leading-relaxed text-[#b3a694]">{NO_RECORDED_SALES_BODY}</p>
-        </>
+        <p className="mt-1 text-sm leading-relaxed text-[#f3ecdf]">
+          {NO_RECORDED_SALES_HEADING} <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
+        </p>
       )}
       {newestFirst.length > 0 ? (
         <>

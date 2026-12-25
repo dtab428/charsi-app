@@ -101,8 +101,12 @@ test("listing sales: no % for a priceless listing, and a verified badge + proven
 test("listing sales: empty state when nothing is recorded", () => {
   const rendered = html({ scope: "raw", summary: null, sales: [], priceCents: 5000 });
   assert.match(rendered, /No sales recorded yet\./);
-  assert.match(rendered, /Charsi collects sales gradually, hottest cards first/);
-  assert.match(rendered, /may simply not have been covered yet — that doesn&#x27;t mean it never sells/);
+  // Dan Dec 25 ~3:11pm: the paragraph is too much on every card — the
+  // heading is the whole visible line, the explanation lives in a
+  // tooltip (tap on mobile, hover on desktop).
+  assert.match(rendered, /Why no sales yet\?/);
+  assert.doesNotMatch(rendered, /Charsi collects sales gradually, hottest cards first/);
+  assert.doesNotMatch(rendered, /may simply not have been covered yet — that doesn&#x27;t mean it never sells/);
   assert.doesNotMatch(rendered, /% of market value/);
   // No rows, no attribution: nothing was sourced from SoldComps.
   assert.doesNotMatch(rendered, /SoldComps/);

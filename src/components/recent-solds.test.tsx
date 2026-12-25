@@ -22,11 +22,15 @@ function html(props: Parameters<typeof RecentSoldsView>[0]): string {
   return renderToStaticMarkup(<RecentSoldsView {...props} />);
 }
 
-test("recent solds: empty state explains collection is gradual, and shows no SoldComps attribution", () => {
+test("recent solds: empty state is just the heading plus a tooltip, and shows no SoldComps attribution", () => {
   const rendered = html({ printKey: "ex10-111::normal", row: null });
   assert.match(rendered, /No sales recorded yet\./);
-  assert.match(rendered, /Charsi collects sales gradually, hottest cards first/);
-  assert.match(rendered, /may simply not have been covered yet — that doesn&#x27;t mean it never sells/);
+  // Dan Dec 25 ~3:11pm: the paragraph is too much on every card — the
+  // heading is the whole visible line, the explanation lives in a
+  // tooltip (tap on mobile, hover on desktop).
+  assert.match(rendered, /Why no sales yet\?/);
+  assert.doesNotMatch(rendered, /Charsi collects sales gradually, hottest cards first/);
+  assert.doesNotMatch(rendered, /may simply not have been covered yet — that doesn&#x27;t mean it never sells/);
   assert.doesNotMatch(rendered, /SoldComps/);
   assert.doesNotMatch(rendered, /Sold data by/);
   assert.doesNotMatch(rendered, /not a guaranteed price/);
