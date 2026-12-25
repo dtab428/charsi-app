@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 import {
   cancelServerSubscription,
   createServerSubscription,
+  firstChargeDateLabel,
   saleBreakdown,
   saleBreakdownLine,
   StripeNotTestModeError,
+  SubscriptionNeedsCardError,
   SUBSCRIPTION_MONTHLY_CENTS,
   SUBSCRIPTION_TRIAL_DAYS,
 } from "./server-subscription";
@@ -44,6 +46,13 @@ describe("saleBreakdown", () => {
     assert.match(line, /seller pays/);
     assert.doesNotMatch(line, /just 2%/);
     assert.doesNotMatch(line, /still open/);
+  });
+
+  it("firstChargeDateLabel is 30 days out, as Month D, YYYY", () => {
+    const label = firstChargeDateLabel();
+    assert.match(label, /^[A-Z][a-z]+ \d{1,2}, \d{4}$/);
+    const expected = new Date(Date.now() + SUBSCRIPTION_TRIAL_DAYS * 24 * 60 * 60 * 1000);
+    assert.equal(label, expected.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }));
   });
 });
 
@@ -89,7 +98,7 @@ describe("createServerSubscription", () => {
     }
   });
 
-  it("creates customer + price + trialing subscription with guild metadata, then stores the ids", async () => {
+  it("creates price + trialing subscription on the user's existing customer, with the card as default", async () => {
     process.env.STRIPE_SECRET_KEY = "sk_test_onboarding_fake";
     try {
       const seen: Record<string, unknown>[] = [];
@@ -108,28 +117,73 @@ describe("createServerSubscription", () => {
           },
         },
         subscriptions: {
-          create: async (params: { customer: string; trial_period_days: number; metadata: Record<string, string> }) => {
-            seen.push({ kind: "subscription", customer: params.customer, trial: params.trial_period_days, metadata: params.metadata });
+          create: async (params: { customer: string; trial_period_days: number; default_payment_method?: string; metadata: Record<string, string> }) => {
+            seen.push({ kind: "subscription", customer: params.customer, trial: params.trial_period_days, paymentMethod: params.default_payment_method, metadata: params.metadata });
             return { id: "sub_new", status: "trialing" };
           },
           update: async () => ({ id: "sub_new", status: "active", cancel_at_period_end: false, cancel_at: null, current_period_end: null }),
         },
       };
       const result = await createServerSubscription(
-        { guildId: "111", ownerId: "999", guildName: "Test" },
+        { guildId: "111", ownerId: "999", guildName: "Test", paymentMethodId: "pm_123" },
         {
           stripeClient: fake,
           readStored: async () => null,
           storeIds: async (_guildId, ids) => { stored.push(ids); },
+          getCustomerId: async () => "cus_existing",
         },
       );
-      assert.deepEqual(result, { customerId: "cus_new", subscriptionId: "sub_new", created: true });
+      assert.deepEqual(result, { customerId: "cus_existing", subscriptionId: "sub_new", created: true });
       assert.equal(SUBSCRIPTION_TRIAL_DAYS, 30);
       assert.equal(SUBSCRIPTION_MONTHLY_CENTS, 1900);
-      assert.deepEqual(seen[0], { kind: "customer", metadata: { guild_id: "111", owner_id: "999" } });
-      assert.deepEqual(seen[1], { kind: "price", amount: 1900, interval: "month" });
-      assert.deepEqual(seen[2], { kind: "subscription", customer: "cus_new", trial: 30, metadata: { guild_id: "111" } });
-      assert.deepEqual(stored, [{ customerId: "cus_new", subscriptionId: "sub_new" }]);
+      // The user's existing customer is reused — no fresh customer is created.
+      assert.deepEqual(seen[0], { kind: "price", amount: 1900, interval: "month" });
+      assert.deepEqual(seen[1], { kind: "subscription", customer: "cus_existing", trial: 30, paymentMethod: "pm_123", metadata: { guild_id: "111" } });
+      assert.deepEqual(stored, [{ customerId: "cus_existing", subscriptionId: "sub_new" }]);
+    } finally {
+      delete process.env.STRIPE_SECRET_KEY;
+    }
+  });
+
+  it("refuses to create a subscription with no card on file — the trial still takes a card", async () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_onboarding_fake";
+    try {
+      const calls: string[] = [];
+      const fake = {
+        customers: { create: async () => { calls.push("customer"); return { id: "cus_x" }; } },
+        prices: { create: async () => { calls.push("price"); return { id: "price_x" }; } },
+        subscriptions: { create: async () => { calls.push("subscription"); return { id: "sub_x", status: "trialing" }; }, update: async () => { calls.push("update"); return { id: "sub_x", status: "active", cancel_at_period_end: false, cancel_at: null, current_period_end: null }; } },
+      };
+      await assert.rejects(
+        createServerSubscription({ guildId: "111", ownerId: "999", guildName: "Test" }, { stripeClient: fake, readStored: async () => null }),
+        (error: unknown) => error instanceof SubscriptionNeedsCardError,
+      );
+      assert.deepEqual(calls, []);
+    } finally {
+      delete process.env.STRIPE_SECRET_KEY;
+    }
+  });
+
+  it("falls back to a fresh customer when the user's customer lookup returns null", async () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_onboarding_fake";
+    try {
+      const seen: string[] = [];
+      const fake = {
+        customers: {
+          create: async () => { seen.push("customer"); return { id: "cus_new" }; },
+        },
+        prices: { create: async () => { seen.push("price"); return { id: "price_new" }; } },
+        subscriptions: {
+          create: async () => { seen.push("subscription"); return { id: "sub_new", status: "trialing" }; },
+          update: async () => ({ id: "sub_new", status: "active", cancel_at_period_end: false, cancel_at: null, current_period_end: null }),
+        },
+      };
+      const result = await createServerSubscription(
+        { guildId: "111", ownerId: "999", guildName: "Test", paymentMethodId: "pm_123" },
+        { stripeClient: fake, readStored: async () => null, storeIds: async () => {}, getCustomerId: async () => null },
+      );
+      assert.deepEqual(result, { customerId: "cus_new", subscriptionId: "sub_new", created: true });
+      assert.deepEqual(seen, ["customer", "price", "subscription"]);
     } finally {
       delete process.env.STRIPE_SECRET_KEY;
     }

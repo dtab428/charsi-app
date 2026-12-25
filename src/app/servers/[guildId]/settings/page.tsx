@@ -2,13 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { PaymentMethodPicker } from "@/components/payment-method-picker";
 import { BillingModeBadge } from "@/components/billing-mode-badge";
 import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
 import { fetchGuildMember } from "@/lib/discord-guild";
 import { billingLabel, canManageServer, getGuildConfig, listMonitoredChannels } from "@/lib/guild-config";
+import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
 import { currentUser } from "@/lib/session";
-import { stripeStatus } from "@/lib/stripe";
+import { stripePublishableKey, stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Storefront settings · Charsi" };
 
@@ -21,8 +23,11 @@ const LABEL = "mb-1 block text-xs font-medium tracking-wide text-[#b3a694] upper
  * — later, not here. Plan & billing lives here too (migration 039):
  * the owner can cancel the $19/month plan at the end of its paid
  * period, with a confirm step that says plainly what happens next.
- * Removing the server (unenlist, from the account page) is the
- * separate, immediate path — it ends the plan at once.
+ * The Cancel plan action is unmissable — a full-width danger button,
+ * not a small link (Dan Dec 25, ~03:50am). Saved cards live here
+ * too (migration 043): add, remove, set default. Removing the
+ * server (unenlist, from the account page) is the separate,
+ * immediate path — it ends the plan at once.
  */
 export default async function StorefrontSettingsPage({
   params,
@@ -41,6 +46,12 @@ export default async function StorefrontSettingsPage({
   const canManage = user ? canManageServer(user.id, config, member?.roles ?? null) : false;
   const channels = canManage ? await listMonitoredChannels(guildId).catch(() => []) : [];
   const backfillRuns: BackfillRun[] = canManage ? await listBackfillRuns(guildId).catch(() => []) : [];
+  // Saved cards for the Plan & billing section (migration 043).
+  let savedCards: SavedPaymentMethod[] = [];
+  if (canManage && user) {
+    savedCards = await listSavedPaymentMethods(user.id).catch(() => []);
+  }
+  const publishableKey = stripePublishableKey();
   const saved = query.saved === "1";
   const error = typeof query.error === "string" ? query.error : null;
   const cancelled = query.cancelled === "1";
@@ -109,6 +120,14 @@ export default async function StorefrontSettingsPage({
                   Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
                 </Tooltip>
               </p>
+              <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+                <h3 className="text-sm font-medium text-[#ecd0ab]">Payment method</h3>
+                <p className="text-sm text-[#b3a694]">
+                  The card on file for this plan — it is charged $19/month from the end of the trial, and it is the card the
+                  subscription renews on. Charsi never sees the number, only the last 4 digits.
+                </p>
+                <PaymentMethodPicker publishableKey={publishableKey} initialCards={savedCards} mode="manage" />
+              </div>
               {config.billingStatus === "active" || config.billingStatus === "past_due" ? (
                 confirmCancel ? (
                   <div className="rounded-xl border border-white/10 p-3">
@@ -129,12 +148,15 @@ export default async function StorefrontSettingsPage({
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm">
-                    <Link href={`/servers/${config.guildId}/settings?cancel=confirm`} className="text-[#ecd0ab] hover:underline">
+                  <div className="flex flex-col gap-1 border-t border-white/10 pt-3">
+                    <Link
+                      href={`/servers/${config.guildId}/settings?cancel=confirm`}
+                      className="rounded-lg border border-red-400/70 px-3 py-2.5 text-center text-sm font-medium text-red-300 hover:bg-red-400/10"
+                    >
                       Cancel plan
                     </Link>
-                    <span className="text-[#b3a694]"> — your storefront stays live until the end of the current paid period.</span>
-                  </p>
+                    <p className="text-center text-xs text-[#b3a694]">Your storefront stays live until the end of the current paid period.</p>
+                  </div>
                 )
               ) : null}
               {config.billingStatus === "canceling" ? (

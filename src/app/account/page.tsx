@@ -8,7 +8,7 @@ import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, resolveStorefrontIconUrl, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
-import { getBankLast4, getConnectAccount } from "@/lib/connect";
+import { getBankLast4, getConnectAccount, refreshConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
 import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
@@ -44,7 +44,7 @@ const BADGE_NOTICES: Record<string, string> = {
 
 
 const PAYOUT_NOTICES: Record<string, string> = {
-  done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
+  done: "Thanks — payout setup is complete on Stripe’s side. We just checked with Stripe, so the status below is current.",
   refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
 };
 
@@ -101,7 +101,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <AccountMenu />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} payoutsParam={payouts ?? null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} notificationsNotice={notifications ? (NOTIFICATIONS_NOTICES[notifications] ?? null) : null} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />
         )}
       </main>
     </div>
@@ -272,7 +272,7 @@ async function removeServer(formData: FormData) {
   }
 }
 
-async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, announceNotice, notificationsNotice, socialsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null; notificationsNotice: string | null; socialsNotice: string | null }) {
+async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payoutsParam, announceNotice, notificationsNotice, socialsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; payoutsParam: string | null; announceNotice: string | null; notificationsNotice: string | null; socialsNotice: string | null }) {
   const stripe = stripeStatus();
   let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
   let alertsUnconfigured = false;
@@ -321,9 +321,22 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
   }
   // Payouts (migration 009): reads as "not set up" when the table isn't
   // there yet, never an error page.
+  //
+  // The "didn't save" fix (Dan Dec 25, 2026): the section used to render
+  // only from the cached connect_accounts row, which is updated by the
+  // account.updated webhook or the manual Refresh button — so after
+  // finishing Stripe's hosted onboarding and landing back on
+  // /account?payouts=done, the page still said "Payout setup isn't
+  // finished yet" and looked like nothing saved. On that landing (and
+  // on ?payouts=refresh) the flags are now re-read from Stripe first,
+  // so the section shows the true state immediately. refreshConnectAccount
+  // never throws for a Stripe failure — it returns the cached row.
   let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
   try {
-    const connect = await getConnectAccount(userId);
+    const connect =
+      payoutsParam === "done" || payoutsParam === "refresh"
+        ? await refreshConnectAccount(userId).catch(() => getConnectAccount(userId))
+        : await getConnectAccount(userId);
     if (connect) {
       const bankLast4 = connect.onboardingStatus === "ready" ? await getBankLast4(userId) : null;
       payoutsInitial = {

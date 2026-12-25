@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
+import { PaymentMethodPicker } from "@/components/payment-method-picker";
 import { BillingModeBadge } from "@/components/billing-mode-badge";
 import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
@@ -19,9 +20,10 @@ import {
   type GuildConfig,
 } from "@/lib/guild-config";
 import { getServerBilling } from "@/lib/server-billing";
-import { saleBreakdownLine } from "@/lib/server-subscription";
+import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
+import { firstChargeDateLabel, saleBreakdownLine } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
-import { stripeStatus } from "@/lib/stripe";
+import { stripePublishableKey, stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Add your server · Charsi" };
 
@@ -38,10 +40,14 @@ const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscri
  * slice 25's landing-page "Add Charsi to your server" CTA points at.
  * The route already existed (slice 11, PR #29); this slice reworks
  * the thin manual-id form into the stepped flow:
- *   1. Sign in with Discord (the account that owns the server).
+ *   1. Sign in with Discord.
  *   2. Pick a server from the user's own guilds — the snapshot taken
  *      at sign-in, owner or Manage Server only, each row labelled
- *      Owner or Manager in plain sight.
+ *      Owner or Manager in plain sight. Anyone in the server can
+ *      enlist it (stakeholder model, Dec 25): whoever enlists and
+ *      pays becomes the stakeholder, and only the stakeholder can
+ *      manage or remove it — the bot-add step still needs someone
+ *      with Manage Server.
  *   3. Authorize the bot into that server, pick categories, and opt
  *      in the sell/trade channels (the DB row is the opt-in, §15.5 —
  *      a channel with no row is never read). Channels that look like
@@ -51,12 +57,16 @@ const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscri
  *   4. Start the free 30-day pilot and set up the $19/month Stripe
  *      subscription — full price math on the page, never "just 2%",
  *      never "paid by the server" (the server owner pays only the
- *      $19/mo). In test mode the setup runs against Stripe test
- *      keys; in pre-launch production (no live keys yet) it registers
- *      the plan for after the pilot instead — no live payment until
- *      live keys exist. Either way the page looks the same: the mode
- *      shows only as a small badge (+ red border in test mode), never
- *      as an "unavailable" wall. Secondary detail lives in tooltips.
+ *      $19/mo). The trial still takes a card (Dan Dec 25): pick a
+ *      saved card or add a new one before the trial starts — nothing
+ *      is charged until the first charge date, and billing starts
+ *      automatically then unless cancelled. In test mode the setup
+ *      runs against Stripe test keys; in pre-launch production (no
+ *      live keys yet) it registers the plan for after the pilot
+ *      instead — no live payment until live keys exist. Either way
+ *      the page looks the same: the mode shows only as a small badge
+ *      (+ red border in test mode), never as an "unavailable" wall.
+ *      Secondary detail lives in tooltips.
  *
  * Server-driven steps via ?step= / ?guild=: no client state, and the
  * header + account page link straight in ("Add your server").
@@ -130,6 +140,15 @@ export default async function JoinServerPage({
   const hasSubscription = Boolean(billing?.stripeSubscriptionId);
   const registered = Boolean(billing?.subscriptionRequestedAt);
   const pilotDays = pickedEnlisted ? pilotDaysRemaining(pickedEnlisted) : null;
+  // Step 4 data: the caller's saved cards + the publishable key the
+  // card picker needs. The trial still takes a card, so the first
+  // charge date (today + 30 days) is shown on the page.
+  let savedCards: SavedPaymentMethod[] = [];
+  if (user && step === 4) {
+    savedCards = await listSavedPaymentMethods(user.id).catch(() => []);
+  }
+  const publishableKey = stripePublishableKey();
+  const firstChargeDate = firstChargeDateLabel();
   // The billing card keeps its shape in every mode; test mode only
   // adds the red border (BillingModeBadge carries the label).
   const billingCardClass = stripe === "test" ? "rounded-2xl border border-red-400/60 bg-[#1c1814] p-4" : CARD;
@@ -233,8 +252,8 @@ export default async function JoinServerPage({
                         </p>
                         <p className="mt-0.5 text-xs text-[#b3a694]">
                           {guild.owner
-                            ? "Your server — you own it, so you can enlist it."
-                            : "You manage this server, but you don't own it — only its owner can enlist it."}
+                            ? "Your server — you can enlist it."
+                            : "You manage this server — anyone in the server can enlist it. Whoever enlists and pays becomes the stakeholder: only they can manage or remove it."}
                           {enlisted ? ` Enlisted — ${billingLabel(enlisted)}.` : ""}
                         </p>
                       </div>
@@ -274,7 +293,7 @@ export default async function JoinServerPage({
                   Continue
                 </button>
               </div>
-              <p className="text-xs text-[#b3a694]">Right-click the server in Discord with Developer Mode on → Copy Server ID. Ownership is still checked with Discord at enlistment.</p>
+              <p className="text-xs text-[#b3a694]">Right-click the server in Discord with Developer Mode on → Copy Server ID. Anyone in the server can enlist it; the bot-add step still needs someone with Manage Server.</p>
             </form>
           </section>
         ) : step === 3 ? (
@@ -286,7 +305,7 @@ export default async function JoinServerPage({
                   <>
                     <span className="text-[#f3ecdf]">{picked.name || guildParam}</span>{" "}
                     <span className={picked.owner ? BADGE_OWNER : BADGE_MANAGER}>{guildRoleLabel(picked)}</span>{" "}
-                    {picked.owner ? "— your server." : "— you manage this server. Only its owner can enlist it; the enlist step checks ownership with Discord."}
+                    {picked.owner ? "— your server." : "— you manage this server. Anyone in the server can enlist it; whoever enlists and pays becomes the stakeholder."}
                   </>
                 ) : (
                   <>
@@ -442,8 +461,13 @@ export default async function JoinServerPage({
                 <div className={CARD}>
                   <p className="text-sm text-[#f3ecdf]">Subscription set up — the $19/month subscription is in place (30-day trial, then ${monthlyDollars}/month).</p>
                   <p className="mt-2 text-sm text-[#b3a694]">
+                    Manage the card on file from{" "}
+                    <Link href={`/servers/${guildParam}/settings`} className="text-[#ecd0ab] hover:underline">
+                      the storefront settings
+                    </Link>
+                    {" — or "}
                     <Link href={`/servers/join?step=done&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
-                      Finish →
+                      finish →
                     </Link>
                   </p>
                 </div>
@@ -460,14 +484,16 @@ export default async function JoinServerPage({
                 </div>
               ) : (
                 <form method="post" action={`/api/servers/${guildParam}/subscription`} className={`flex flex-col gap-3 ${CARD}`}>
+                  <p className="text-sm text-[#f3ecdf]">
+                    The free 30-day pilot needs a card on file before it starts — pick a saved card or add a new one below.
+                  </p>
                   <p className="text-sm text-[#b3a694]">
                     {stripe === "test"
-                      ? "Set up the subscription now so billing continues when the pilot ends — nothing is charged during the 30-day trial."
+                      ? `Nothing is charged until ${firstChargeDate}. Billing starts automatically then — $19/month — unless you cancel before.`
                       : "Set up the plan now so billing starts when the pilot ends — no live payment until live keys are connected."}
                   </p>
-                  <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
-                    Start the free pilot + set up the $19/month subscription
-                  </button>
+                  {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
+                  <PaymentMethodPicker publishableKey={publishableKey} initialCards={savedCards} mode="pick" />
                 </form>
               )
             ) : (

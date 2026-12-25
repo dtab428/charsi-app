@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { getCatalog } from "./catalog";
+import { suggestItems } from "./searchable";
+
+const catalog = getCatalog();
+
+describe("suggestItems — Desk autocomplete (Dec 25)", () => {
+  test("moonbreon suggests Umbreon VMAX, with the nickname shown", () => {
+    const [first] = suggestItems(catalog, "moonbreon");
+    assert.ok(first);
+    assert.equal(first.kind, "card");
+    assert.equal(first.id, "swsh7-215");
+    assert.equal(first.name, "Umbreon VMAX");
+    assert.equal(first.aliasMatched, "Moonbreon");
+  });
+
+  test("a typo of the nickname still suggests the card", () => {
+    const [first] = suggestItems(catalog, "moonbrean");
+    assert.ok(first);
+    assert.equal(first.id, "swsh7-215");
+    assert.equal(first.aliasMatched, "Moonbreon");
+  });
+
+  test("bubble mew suggests the Paldean Fates Mew ex", () => {
+    const [first] = suggestItems(catalog, "bubble mew");
+    assert.ok(first);
+    assert.equal(first.id, "sv4pt5-232");
+    assert.equal(first.aliasMatched, "Bubble Mew");
+  });
+
+  test("qualifiers are stripped before matching: PSA 8 Karen's Umbreon", () => {
+    const [first] = suggestItems(catalog, "PSA 8 Karen's Umbreon");
+    assert.ok(first);
+    assert.equal(first.id, "ja-VS1-091");
+    assert.equal(first.name, "Karen's Umbreon");
+  });
+
+  test("near mint charizard suggests Charizards, with set and number", () => {
+    const results = suggestItems(catalog, "near mint charizard");
+    assert.ok(results.length > 0);
+    assert.ok(results.length <= 8);
+    for (const result of results) {
+      assert.match(result.name, /Charizard/);
+      assert.ok(result.setName.length > 0);
+      assert.ok(result.number.length > 0);
+    }
+  });
+
+  test("partial typing still finds the card: 'chari' → Charizard", () => {
+    const results = suggestItems(catalog, "chari");
+    assert.ok(results.length > 0);
+    assert.ok(results.some((result) => result.name.includes("Charizard")));
+  });
+
+  test("a set word disambiguates: umbreon evolving skies lifts the Evolving Skies prints to the top", () => {
+    const results = suggestItems(catalog, "umbreon evolving skies");
+    assert.ok(results.length > 0);
+    // The set words lift the six Evolving Skies Umbreons (V 94/188/189,
+    // VMAX 95/214/215) above every other Umbreon — the user picks the
+    // print (V, VMAX, or the Moonbreon).
+    const top = results.slice(0, 6);
+    assert.ok(top.every((result) => result.setName === "Evolving Skies"));
+    assert.ok(top.some((result) => result.id === "swsh7-215"));
+  });
+
+  test("nothing matches gibberish, a bare grade, or an empty query", () => {
+    assert.deepEqual(suggestItems(catalog, "xyzqqq"), []);
+    assert.deepEqual(suggestItems(catalog, "psa 8"), []);
+    assert.deepEqual(suggestItems(catalog, ""), []);
+    assert.deepEqual(suggestItems(catalog, "   "), []);
+  });
+
+  test("sealed seam: a sealed item ranks in the same list when one is passed in", () => {
+    const results = suggestItems(catalog, "evolving skies booster box", undefined, [
+      { id: "sealed-1", name: "Evolving Skies Booster Box", setName: "Evolving Skies" },
+    ]);
+    const sealed = results.find((result) => result.kind === "sealed");
+    assert.ok(sealed);
+    assert.equal(sealed.id, "sealed-1");
+    assert.equal(sealed.name, "Evolving Skies Booster Box");
+    // ...and with no sealed items passed, the same query is cards only.
+    assert.equal(suggestItems(catalog, "evolving skies booster box").some((result) => result.kind === "sealed"), false);
+  });
+});
