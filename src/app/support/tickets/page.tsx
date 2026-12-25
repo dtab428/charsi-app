@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { BugReportForm } from "@/components/bug-report-form";
 import { TicketOrderForm } from "@/components/ticket-order-form";
 import { TicketPhotoForm } from "@/components/ticket-photo-form";
+import { TicketStatusIcon } from "@/components/ticket-status-icon";
 import { carrierTrackingUrl, detectCarrier, trackingStatusLabel, type TrackingStatusValue } from "@/lib/carriers";
 import { buildAnnouncementEmbed, sendChannelMessage } from "@/lib/discord";
 import { getGuildConfig, listDiscordServers } from "@/lib/discord-scrape-store";
@@ -43,6 +44,7 @@ const NOTICES: Record<string, string> = {
   "announce-failed": "Discord didn’t accept that announcement.",
   "no-channel": "That server has no announcements channel configured.",
   created: "Ticket opened — support already has your order, card, price, and tracking.",
+  "already-open": "You already have an open ticket for this order — add to that one instead of opening another.",
   "created-dm-failed": "Ticket opened. The Discord DM didn’t go through (the bot may not be able to DM you) — the ticket is on the site either way.",
   "bug-created": "Bug report filed — Dan’s been pinged and will look at it.",
   "bug-created-dm-failed": "Bug report filed. The ping to Dan didn’t go through — the ticket is in the queue on the site either way.",
@@ -65,6 +67,12 @@ async function createOrderTicket(formData: FormData) {
   const user = await currentUser();
   const orderId = String(formData.get("orderId") ?? "");
   if (!user || !orderId) redirect("/support/tickets?notice=error");
+  // One open ticket per order: a second create for the same order
+  // lands on the ticket that's already open instead of opening
+  // another one. (The button and the form are hidden once one is
+  // open — this is the server-side backstop for a direct POST.)
+  const existing = await defaultTicketStore.findOpenForOrder(orderId, user.id).catch(() => null);
+  if (existing) redirect(`/support/tickets?id=${existing.id}&notice=already-open`);
   const rawCategory = formData.get("category");
   const category = isTicketCategory(rawCategory) ? rawCategory : null;
   const message = parseTicketMessage(formData.get("message"));
@@ -333,6 +341,38 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
       </section>
     );
   }
+  // One open ticket per order: when one is already open, the form
+  // never renders — the reporter adds to the open ticket instead.
+  // A closed ticket does not block a new one.
+  const openTicket = await defaultTicketStore.findOpenForOrder(orderId, userId).catch(() => null);
+  if (openTicket) {
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-[#b3a694]">
+          <Link href={`/account/orders/${orderId}`} className="text-[#ecd0ab] hover:underline">
+            ← Back to the order
+          </Link>
+        </p>
+        <section className="flex flex-col items-start gap-3 rounded-2xl border border-[#d4a574]/50 bg-[#1c1814]/80 p-4">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-[#f3ecdf]">
+            <TicketStatusIcon status={openTicket.status} />
+            Support ticket open
+          </h3>
+          <p className="text-sm text-[#b3a694]">
+            {openTicket.subject ? `${openTicket.subject} — ` : ""}
+            {openTicket.message.length > 120 ? `${openTicket.message.slice(0, 119)}…` : openTicket.message}
+          </p>
+          <p className="text-sm text-[#b3a694]">Everything about this order gets resolved in that one ticket — add your update there instead of opening another.</p>
+          <Link
+            href={`/support/tickets?id=${openTicket.id}`}
+            className="rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e] hover:bg-[#ecd0ab]"
+          >
+            View your open ticket →
+          </Link>
+        </section>
+      </div>
+    );
+  }
   const snapshot = built?.snapshot;
   const tracking = snapshot
     ? { label: trackingStatusLabel(snapshot.trackingStatus as TrackingStatusValue), url: snapshot.trackingUrl }
@@ -422,8 +462,9 @@ async function TicketQueue({ userId, status }: { userId: string; status: string 
               <Link
                 key={filter}
                 href={`/support/tickets?status=${filter}`}
-                className={`rounded-full border px-3 py-1 ${status === filter || (status === "all" && filter === "all") ? "border-[#d4a574] text-[#ecd0ab]" : "border-white/15 text-[#b3a694]"}`}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1 ${status === filter || (status === "all" && filter === "all") ? "border-[#d4a574] text-[#ecd0ab]" : "border-white/15 text-[#b3a694]"}`}
               >
+                {filter === "all" ? null : <TicketStatusIcon status={filter} className="h-3.5 w-3.5 shrink-0" />}
                 {filter === "all" ? "All" : ticketStatusLabel(filter)}
               </Link>
             ))}
@@ -434,14 +475,23 @@ async function TicketQueue({ userId, status }: { userId: string; status: string 
         ) : (
           <ul className="flex flex-col gap-3">
             {tickets.map((ticket) => (
-              <li key={ticket.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                <Link href={`/support/tickets?id=${ticket.id}`} className="text-[#f3ecdf] hover:underline">
-                  [{ticketStatusLabel(ticket.status)}]{ticket.category ? ` [${ticketCategoryLabel(ticket.category)}]` : ""} {ticket.reporterName}:{" "}
-                  {ticket.message.length > 80 ? `${ticket.message.slice(0, 79)}…` : ticket.message}
-                </Link>
-                <span className="text-[#b3a694]">
-                  {ticket.replyCount} {ticket.replyCount === 1 ? "reply" : "replies"}
-                  {ticket.assigneeName ? ` · ${ticket.assigneeName}` : ""}
+              <li key={ticket.id} className="flex items-start gap-2 text-sm">
+                <span className="mt-0.5">
+                  <TicketStatusIcon status={ticket.status} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <Link href={`/support/tickets?id=${ticket.id}`} className="block truncate text-[#f3ecdf] hover:underline">
+                    {ticket.reporterName}: {ticket.message.length > 80 ? `${ticket.message.slice(0, 79)}…` : ticket.message}
+                  </Link>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#b3a694]">
+                    {ticket.category ? (
+                      <span className="rounded-full border border-white/15 px-2 py-0.5 text-[#ecd0ab]">{ticketCategoryLabel(ticket.category)}</span>
+                    ) : null}
+                    <span>
+                      {ticket.replyCount} {ticket.replyCount === 1 ? "reply" : "replies"}
+                    </span>
+                    {ticket.assigneeName ? <span>· {ticket.assigneeName}</span> : null}
+                  </span>
                 </span>
               </li>
             ))}
@@ -520,9 +570,11 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
   return (
     <div className="flex flex-col gap-6">
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
-            Ticket · {ticketStatusLabel(ticket.status)}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
+            <TicketStatusIcon status={ticket.status} />
+            Ticket
+            <span className="sr-only">{ticketStatusLabel(ticket.status)}</span>
           </h3>
           <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
             Back to tickets
@@ -579,7 +631,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
         ) : null}
         {ticket.photoUrls.length > 0 ? (
           <div className="mt-3">
-            <p className="text-sm text-[#b3a694]">Photos of the item as received:</p>
+            <p className="text-sm text-[#b3a694]">Photos:</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {ticket.photoUrls.map((url) => (
                 <a key={url} href={url} target="_blank" rel="noreferrer">
@@ -599,8 +651,18 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
             </Link>
           </p>
         ) : null}
-        {ticket.assigneeName ? <p className="mt-2 text-sm text-[#b3a694]">Assigned to {ticket.assigneeName}</p> : null}
-        {ticket.closedAt ? <p className="mt-2 text-sm text-[#b3a694]">Closed {new Date(ticket.closedAt).toLocaleDateString("en-US")}</p> : null}
+        {ticket.assigneeName ? (
+          <p className="mt-2 flex items-center gap-1.5 text-sm text-[#b3a694]">
+            <TicketStatusIcon status="assigned" className="h-3.5 w-3.5 shrink-0" />
+            {ticket.assigneeName}
+          </p>
+        ) : null}
+        {ticket.closedAt ? (
+          <p className="mt-2 flex items-center gap-1.5 text-sm text-[#b3a694]">
+            <TicketStatusIcon status="closed" className="h-3.5 w-3.5 shrink-0" />
+            {new Date(ticket.closedAt).toLocaleDateString("en-US")}
+          </p>
+        ) : null}
       </section>
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Replies</h3>

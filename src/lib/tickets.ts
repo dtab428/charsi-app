@@ -93,6 +93,23 @@ export type TicketStore = {
   listPhotos: (ticketId: string) => Promise<string[]>;
   /** Attach evidence photo URLs to an open ticket. Returns false when the ticket is closed or 036 is not applied. */
   addPhotos: (ticketId: string, urls: string[]) => Promise<boolean>;
+  /**
+   * The open ticket a reporter already has for an order — the one
+   * open ticket per order rule (Dec 25): a second ticket for the
+   * same order is never created, the reporter adds to this one
+   * instead. "Open" means status open or assigned; a closed ticket
+   * never blocks a new one. Matches the order_id link AND the
+   * order_snapshot's orderId — demo (seed) orders are stored
+   * unlinked (order_id is a UUID column, "demo-1001" is not one),
+   * so only the snapshot carries their id. Null when there is none.
+   */
+  findOpenForOrder: (orderId: string, reporterId: string) => Promise<Ticket | null>;
+  /**
+   * Same rule for a ticket about a card/listing with no order:
+   * one open ticket per reporter per listing. Null when there is
+   * none. General tickets (no order, no listing) never dedupe.
+   */
+  findOpenForListing: (listingId: string, reporterId: string) => Promise<Ticket | null>;
   assign: (id: string, assigneeId: string | null, assigneeName: string | null) => Promise<Ticket | null>;
   reply: (ticketId: string, authorId: string, authorName: string, message: string) => Promise<TicketReply | null>;
   close: (id: string) => Promise<Ticket | null>;
@@ -277,6 +294,19 @@ async function dbListPhotos(ticketId: string): Promise<string[]> {
 
 export const defaultTicketStore: TicketStore = {
   async create(input) {
+    // One open ticket per order (or per listing, when there is no
+    // order) — the backstop for the rule, so even a caller that
+    // forgets to check first can never create a duplicate. The
+    // callers still check first themselves, because the user-facing
+    // answer ("you already have an open ticket — here it is") lives
+    // there, not here. A closed ticket never blocks a new one.
+    if (input.orderId) {
+      const existing = await defaultTicketStore.findOpenForOrder(input.orderId, input.reporterId);
+      if (existing) return existing;
+    } else if (input.listingId) {
+      const existing = await defaultTicketStore.findOpenForListing(input.listingId, input.reporterId);
+      if (existing) return existing;
+    }
     const category = isTicketCategory(input.category) ? input.category : null;
     const snapshot = input.orderSnapshot ?? null;
     const orderId = normalizeTicketOrderId(input.orderId);
@@ -383,6 +413,50 @@ export const defaultTicketStore: TicketStore = {
     return dbListPhotos(ticketId);
   },
 
+  async findOpenForOrder(orderId, reporterId) {
+    // A demo id must never reach the order_id comparison — the
+    // column is UUID and "demo-1001" throws 22P02 (the PR #78 bug
+    // class). Real UUIDs match on the link OR the snapshot; demo
+    // ids match on the snapshot only.
+    const uuid = normalizeTicketOrderId(orderId);
+    const withSnapshot = async () =>
+      dbOne<TicketDbRow>(
+        uuid
+          ? `${withReplyCount(TICKET_COLS_036)} WHERE t.reporter_id = $2 AND t.status IN ('open', 'assigned') AND (t.order_id = $1 OR t.order_snapshot ->> 'orderId' = $1) ORDER BY t.created_at DESC LIMIT 1`
+          : `${withReplyCount(TICKET_COLS_036)} WHERE t.reporter_id = $2 AND t.status IN ('open', 'assigned') AND t.order_snapshot ->> 'orderId' = $1 ORDER BY t.created_at DESC LIMIT 1`,
+        [orderId, reporterId],
+      );
+    try {
+      const row = await withSnapshot();
+      return row ? toTicket(row) : null;
+    } catch (error) {
+      if (!isDbNotSetupError(error)) throw error;
+      // Pre-036 database: no order_snapshot column. A real order
+      // still matches on its link; a demo order can never match
+      // (its ticket was stored unlinked, with no snapshot).
+      if (!uuid) return null;
+      const row = await dbOne<TicketDbRow>(
+        `${withReplyCount(TICKET_COLS)} WHERE t.reporter_id = $2 AND t.status IN ('open', 'assigned') AND t.order_id = $1 ORDER BY t.created_at DESC LIMIT 1`,
+        [orderId, reporterId],
+      );
+      return row ? toTicket(row) : null;
+    }
+  },
+
+  async findOpenForListing(listingId, reporterId) {
+    const row = await dbOne<TicketDbRow>(
+      `${withReplyCount(TICKET_COLS_036)} WHERE t.reporter_id = $2 AND t.status IN ('open', 'assigned') AND t.listing_id = $1 ORDER BY t.created_at DESC LIMIT 1`,
+      [listingId, reporterId],
+    ).catch(async (error) => {
+      if (!isDbNotSetupError(error)) throw error;
+      return dbOne<TicketDbRow>(
+        `${withReplyCount(TICKET_COLS)} WHERE t.reporter_id = $2 AND t.status IN ('open', 'assigned') AND t.listing_id = $1 ORDER BY t.created_at DESC LIMIT 1`,
+        [listingId, reporterId],
+      );
+    });
+    return row ? toTicket(row) : null;
+  },
+
   async addPhotos(ticketId, urls) {
     const clean = urls.filter((url) => typeof url === "string" && url.startsWith("https://")).slice(0, 4);
     if (clean.length === 0) return false;
@@ -450,8 +524,17 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
   const replies = new Map<string, TicketReply[]>();
   const adminSet = new Set(admins);
   const now = () => new Date().toISOString();
-  return {
+  const store: TicketStore = {
     async create(input) {
+      // Same backstop as the DB store: one open ticket per order
+      // (or per listing, when there is no order).
+      if (input.orderId) {
+        const existing = await store.findOpenForOrder(input.orderId, input.reporterId);
+        if (existing) return existing;
+      } else if (input.listingId) {
+        const existing = await store.findOpenForListing(input.listingId, input.reporterId);
+        if (existing) return existing;
+      }
       const ticket: Ticket = {
         id: crypto.randomUUID(),
         reporterId: input.reporterId,
@@ -492,6 +575,23 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
     async listPhotos(ticketId) {
       return [...(tickets.get(ticketId)?.photoUrls ?? [])];
     },
+    async findOpenForOrder(orderId, reporterId) {
+      const open = [...tickets.values()]
+        .filter(
+          (ticket) =>
+            ticket.reporterId === reporterId &&
+            ticket.status !== "closed" &&
+            (ticket.orderId === orderId || ticket.orderSnapshot?.orderId === orderId),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return open[0] ?? null;
+    },
+    async findOpenForListing(listingId, reporterId) {
+      const open = [...tickets.values()]
+        .filter((ticket) => ticket.reporterId === reporterId && ticket.status !== "closed" && ticket.listingId === listingId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return open[0] ?? null;
+    },
     async addPhotos(ticketId, urls) {
       const ticket = tickets.get(ticketId);
       if (!ticket || ticket.status === "closed") return false;
@@ -531,4 +631,5 @@ export function memoryTicketStore(admins: string[] = []): TicketStore {
       return adminSet.has(userId);
     },
   };
+  return store;
 }
