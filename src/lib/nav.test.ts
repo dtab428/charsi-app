@@ -12,6 +12,7 @@ test("nav lists every page on the site", () => {
     "/listings",
     "/servers",
     "/servers/digests",
+    "/fake-watch",
     "/servers/join",
     "/trades",
     "/collection",
@@ -59,7 +60,7 @@ test("all-servers feed is the marketplace, not a second feed", () => {
   assert.equal(feed.label, "Marketplace");
 });
 
-// Nav grouping (Dan, Dec 24): fourteen links in one flat list is hard on
+// Nav grouping (Dan, Dec 24): fifteen links in one flat list is hard on
 // the eyes, so every link belongs to exactly one of three groups and
 // carries a small SVG icon — the menu and the footer share the grouping,
 // and nothing drops out of reach by being grouped.
