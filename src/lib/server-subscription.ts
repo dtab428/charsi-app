@@ -1,4 +1,5 @@
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { getOrCreateStripeCustomer } from "./connect";
 import { cancelPlanAtPeriodEnd, effectiveBillingStatus, getServerBilling, type CancelPlanResult, type ServerBilling } from "./server-billing";
 import { getStripe, stripeStatus } from "./stripe";
 
@@ -12,6 +13,22 @@ import { getStripe, stripeStatus } from "./stripe";
  * webhook (src/lib/stripe-webhook.ts) records the state Stripe
  * reports from metadata.guild_id, which this sets on both the
  * customer and the subscription.
+ *
+ * Two rules from Dan (Dec 25, 2026, ~03:50am):
+ * - THE TRIAL STILL TAKES A CARD. The free 30-day pilot needs a
+ *   card on file before it starts — billing begins automatically at
+ *   trial end unless cancelled, so a subscription is never created
+ *   without a payment method. createServerSubscription throws
+ *   SubscriptionNeedsCardError when none is given, and the
+ *   subscription is created with default_payment_method set to the
+ *   card, so Stripe charges it at trial end.
+ * - ONE CUSTOMER PER USER. The subscription reuses the user's
+ *   Stripe customer from getOrCreateStripeCustomer (connect.ts,
+ *   stripe_customers, migration 009) — the same customer checkout
+ *   already uses — so a card saved at checkout is the same card the
+ *   subscription can use, and vice versa. Only when that lookup
+ *   returns null (009 not applied) does creation fall back to a
+ *   fresh customer, the old behaviour.
  *
  * Guards, in order: Stripe must be in test mode here (stripeStatus()
  * === "test") — outside test mode creation refuses rather than
@@ -71,6 +88,17 @@ export function saleBreakdownLine(saleCents: number): string {
   return `On a ${dollars(breakdown.saleCents)} sale: ${dollars(breakdown.stripeCents)} to Stripe (~2.9% + 30¢) + ${dollars(breakdown.charsiCents)} to Charsi (2%) = ${dollars(breakdown.totalCents)} total. The seller pays both cuts.`;
 }
 
+/**
+ * The first charge date for a trial starting today — today + 30
+ * days, as "January 24, 2027". Lives here (not in the page) so the
+ * page stays pure: components must not call Date.now during render.
+ * The subscription route uses this for its no-card 409 as well.
+ */
+export function firstChargeDateLabel(): string {
+  const date = new Date(Date.now() + SUBSCRIPTION_TRIAL_DAYS * 24 * 60 * 60 * 1000);
+  return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
 export class StripeNotTestModeError extends Error {
   constructor(status: string) {
     super(
@@ -79,6 +107,20 @@ export class StripeNotTestModeError extends Error {
         : "Stripe is not connected here, so no subscription can be created. Your 30-day pilot still runs.",
     );
     this.name = "StripeNotTestModeError";
+  }
+}
+
+/**
+ * Thrown when a subscription is requested without a payment method.
+ * The free trial still takes a card (Dan Dec 25, 2026): billing
+ * starts automatically at trial end unless cancelled, so there is
+ * no cardless trial. The caller turns this into a 409 telling the
+ * owner to add or pick a card first.
+ */
+export class SubscriptionNeedsCardError extends Error {
+  constructor() {
+    super("Add a card first — the free 30-day pilot needs a card on file. Nothing is charged until the trial ends.");
+    this.name = "SubscriptionNeedsCardError";
   }
 }
 
@@ -98,6 +140,7 @@ export type SubscriptionStripeClient = {
       customer: string;
       items: { price: string }[];
       trial_period_days: number;
+      default_payment_method?: string;
       metadata: Record<string, string>;
     }): Promise<{ id: string; status: string }>;
     update(
@@ -113,6 +156,12 @@ export type CreateSubscriptionDeps = {
   readStored?: (guildId: string) => Promise<{ customerId: string | null; subscriptionId: string | null } | null>;
   /** Persists the created ids. Defaults to the DB. */
   storeIds?: (guildId: string, ids: { customerId: string; subscriptionId: string }) => Promise<void>;
+  /**
+   * The user's Stripe customer id, or null when there is none cached.
+   * Defaults to getOrCreateStripeCustomer (one customer per user) —
+   * a null answer falls back to creating a fresh customer.
+   */
+  getCustomerId?: (ownerId: string) => Promise<string | null>;
 };
 
 async function readStoredDefault(guildId: string) {
@@ -138,13 +187,14 @@ async function storeIdsDefault(guildId: string, ids: { customerId: string; subsc
 
 /**
  * Create the server's Stripe subscription (test mode only, 30-day
- * trial). Returns the ids and whether they were just created.
- * Throws StripeNotTestModeError outside test mode, and rethrows any
- * Stripe/DB failure — the caller turns those into a user-facing
- * message and the pilot keeps running.
+ * trial, card required). Returns the ids and whether they were just
+ * created. Throws StripeNotTestModeError outside test mode, throws
+ * SubscriptionNeedsCardError when no payment method is given, and
+ * rethrows any Stripe/DB failure — the caller turns those into a
+ * user-facing message and the pilot keeps running.
  */
 export async function createServerSubscription(
-  input: { guildId: string; ownerId: string; guildName: string },
+  input: { guildId: string; ownerId: string; guildName: string; paymentMethodId?: string | null },
   deps: CreateSubscriptionDeps = {},
 ): Promise<{ customerId: string; subscriptionId: string; created: boolean }> {
   const status = stripeStatus();
@@ -154,11 +204,22 @@ export async function createServerSubscription(
   if (stored?.subscriptionId) {
     return { customerId: stored.customerId ?? "", subscriptionId: stored.subscriptionId, created: false };
   }
+  // The trial still takes a card: billing starts automatically at
+  // trial end unless cancelled, so there is no cardless trial.
+  if (!input.paymentMethodId) throw new SubscriptionNeedsCardError();
   const stripe = (deps.stripeClient ?? getStripe()) as unknown as SubscriptionStripeClient;
-  const customer = await stripe.customers.create({
-    metadata: { guild_id: input.guildId, owner_id: input.ownerId },
-    description: `Charsi server subscription — ${input.guildName} (${input.guildId})`,
-  });
+  const getCustomerId = deps.getCustomerId ?? getOrCreateStripeCustomer;
+  const existingCustomerId = await getCustomerId(input.ownerId).catch(() => null);
+  let customerId = existingCustomerId;
+  if (!customerId) {
+    // One customer per user could not be resolved (migration 009
+    // not applied): fall back to a fresh customer, the old behaviour.
+    const customer = await stripe.customers.create({
+      metadata: { guild_id: input.guildId, owner_id: input.ownerId },
+      description: `Charsi server subscription — ${input.guildName} (${input.guildId})`,
+    });
+    customerId = customer.id;
+  }
   const price = await stripe.prices.create({
     currency: "usd",
     unit_amount: SUBSCRIPTION_MONTHLY_CENTS,
@@ -166,14 +227,15 @@ export async function createServerSubscription(
     product_data: { name: "Charsi server subscription" },
   });
   const subscription = await stripe.subscriptions.create({
-    customer: customer.id,
+    customer: customerId,
     items: [{ price: price.id }],
     trial_period_days: SUBSCRIPTION_TRIAL_DAYS,
+    default_payment_method: input.paymentMethodId,
     metadata: { guild_id: input.guildId },
   });
   const storeIds = deps.storeIds ?? storeIdsDefault;
-  await storeIds(input.guildId, { customerId: customer.id, subscriptionId: subscription.id });
-  return { customerId: customer.id, subscriptionId: subscription.id, created: true };
+  await storeIds(input.guildId, { customerId, subscriptionId: subscription.id });
+  return { customerId, subscriptionId: subscription.id, created: true };
 }
 
 export type CancelSubscriptionDeps = {

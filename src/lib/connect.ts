@@ -20,6 +20,20 @@ import { getStripe } from "./stripe";
  * finishes; they just cannot be paid until the account is ready. The
  * checkout route enforces that — a buyer cannot pay for a listing whose
  * seller has no ready Connect account.
+ *
+ * Paying FROM a bank (Dan's idea, Dec 25, 2026 — investigated, NOT
+ * built): a Connect external account (the bank attached here for
+ * payouts) is receive-only — Stripe will not let Charsi debit it to
+ * pay for a subscription or a purchase. Paying from a bank is a real
+ * but separate flow: ACH debit via Financial Connections (instant
+ * verification) or micro-deposits, with a mandate the customer signs.
+ * It is free to integrate (no monthly fee; ACH debit runs ~0.8% per
+ * transaction, capped at $5) but slow (3–5 business days to settle,
+ * and a debit can fail after the fact), and an unverified bank
+ * account cannot guarantee the card-on-file rule the trial needs —
+ * so it cannot replace a card at subscribe time. If it is ever built,
+ * it belongs beside the saved-card picker as a second payment
+ * method type, never by reusing the payouts bank directly.
  */
 
 export type OnboardingStatus = "not_started" | "incomplete" | "pending" | "ready";
