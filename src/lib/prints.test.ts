@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parsePrintKey, printKey, printLabel, printsForCard } from "./prints";
+import { finishesForCard, parsePrintKey, printKey, printLabel, printsForCard } from "./prints";
 import type { VariantQuote } from "./types";
 
 function variant(key: string): VariantQuote {
@@ -43,4 +43,20 @@ test("print labels come from the slug", () => {
   assert.equal(printLabel("1st-edition-holo"), "1st Edition Holo");
   assert.equal(printLabel("reverse-holo"), "Reverse Holo");
   assert.equal(printLabel(null), "");
+});
+
+test("finishesForCard: distinct finishes in Dan's order, editions collapse", () => {
+  assert.deepEqual(finishesForCard([variant("1stEditionHolofoil"), variant("unlimitedHolofoil"), variant("reverseHolofoil")]), ["reverse", "holo"]);
+  assert.deepEqual(finishesForCard([variant("normal"), variant("reverseHolofoil")]), ["normal", "reverse"]);
+  assert.deepEqual(finishesForCard([variant("reverseHolofoil")]), ["reverse"]);
+  assert.deepEqual(finishesForCard([]), []);
+  assert.deepEqual(finishesForCard([variant("holofoil"), variant("normal"), variant("reverseHolofoil")]), ["normal", "reverse", "holo"]);
+});
+
+test("finishesForCard: Expedition Dragonite #9 vs #43 keep their own finishes", () => {
+  // #9 is Holo Rare (+ reverse holo); #43 is Rare (+ reverse holo).
+  // The row is the number, the pills are the finish — the two reverse
+  // holos stay distinct printings, never one merged variant.
+  assert.deepEqual(finishesForCard([variant("holofoil"), variant("reverseHolofoil")]), ["reverse", "holo"]);
+  assert.deepEqual(finishesForCard([variant("normal"), variant("reverseHolofoil")]), ["normal", "reverse"]);
 });

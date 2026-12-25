@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { lineMatchStates, type LinePick } from "./desk-line-gutter";
+import type { DeskItem } from "./board";
+import type { PriceQuote, PublicCard, VariantQuote } from "@/lib/types";
+
+function card(id: string, number: string, name = "Rayquaza"): PublicCard {
+  return {
+    id,
+    name,
+    number,
+    setId: "ex8",
+    setName: "EX Deoxys",
+    setNumber: "22",
+    printedTotal: "107",
+    releaseDate: "2005-02-01",
+    supertype: "Pokémon",
+    subtypes: [],
+    types: ["Colorless"],
+    small: `https://images.example/${id}.jpg`,
+    large: null,
+    artist: null,
+    flavorText: null,
+    series: "EX",
+  } as unknown as PublicCard;
+}
+
+function variant(key: string): VariantQuote {
+  return { key, label: key, market: null, low: null, mid: null, high: null, currency: "USD" };
+}
+
+function quote(variants: VariantQuote[]): PriceQuote {
+  return { source: "scrydex", updatedAt: null, productUrl: null, variants, cardmarket: null, graded: [], trends: [] };
+}
+
+function item(overrides: Partial<DeskItem>): DeskItem {
+  return {
+    raw: "reverse holo Rayquaza 22",
+    quantity: 1,
+    modifiers: ["reverse"],
+    grading: null,
+    finish: "reverse",
+    stampRead: false,
+    condition: null,
+    rawCondition: false,
+    status: "matched",
+    confidence: 1,
+    notes: [],
+    corrections: [],
+    card: null,
+    alternatives: [],
+    key: "k1",
+    slot: 0,
+    included: true,
+    picked: null,
+    view: null,
+    ...overrides,
+  };
+}
+
+const quotes = { "ex8-22": quote([variant("normal"), variant("reverseHolofoil")]) };
+
+test("a pick with a finish is matched; a bare pick needs a variant", () => {
+  const lines = ["reverse holo Rayquaza 22", "Rayquaza 22", "Gold star espeon"];
+  const picks: Record<number, LinePick> = {
+    0: { cardId: "ex8-22", image: "https://images.example/ex8-22.jpg", name: "Rayquaza", number: "22", finish: "reverse" },
+    1: { cardId: "ex8-22", image: "https://images.example/ex8-22.jpg", name: "Rayquaza", number: "22", finish: null },
+  };
+  const states = lineMatchStates(lines, picks, [], {});
+  assert.deepEqual(
+    states.map((s) => s.state),
+    ["matched", "needs-variant", "unmatched"],
+  );
+  assert.equal(states[0]?.finish, "Reverse holo");
+  assert.equal(states[1]?.finish, null);
+});
+
+test("a pick stops counting when its line no longer names the card number", () => {
+  const lines = ["Espeon 4"];
+  const picks: Record<number, LinePick> = {
+    0: { cardId: "ex8-22", image: null, name: "Rayquaza", number: "22", finish: "reverse" },
+  };
+  const states = lineMatchStates(lines, picks, [], {});
+  assert.equal(states[0]?.state, "unmatched");
+});
+
+test("a pulled item with a settled printing is matched; an ambiguous one needs a variant", () => {
+  const ray = card("ex8-22", "22");
+  const lines = ["reverse holo Rayquaza 22", "Rayquaza 22"];
+  const items = [
+    item({ raw: "reverse holo Rayquaza 22", slot: 0, card: ray }),
+    item({ raw: "Rayquaza 22", slot: 1, card: ray, finish: null, modifiers: [], status: "ambiguous" }),
+  ];
+  const states = lineMatchStates(lines, {}, items, quotes);
+  assert.deepEqual(
+    states.map((s) => s.state),
+    ["matched", "needs-variant"],
+  );
+});
+
+test("a pulled line edited after the pull falls back to the pick, then unmatched", () => {
+  const lines = ["PSA 8 reverse holo Rayquaza 22"];
+  const items = [item({ raw: "reverse holo Rayquaza 22", slot: 0 })];
+  const picks: Record<number, LinePick> = {
+    0: { cardId: "ex8-22", image: null, name: "Rayquaza", number: "22", finish: "reverse" },
+  };
+  // raw no longer equals the line, so the pull verdict is ignored — but
+  // the pick still counts: the line still names card 22 with a finish.
+  assert.equal(lineMatchStates(lines, picks, items, quotes)[0]?.state, "matched");
+  assert.equal(lineMatchStates(lines, {}, items, quotes)[0]?.state, "unmatched");
+});
+
+test("a single-printing card resolves matched even with no finish typed", () => {
+  const lines = ["Espeon Gold Star"];
+  const one = card("pop5-16", "16", "Espeon Gold Star");
+  const items = [
+    item({
+      raw: "Espeon Gold Star",
+      slot: 0,
+      card: one,
+      finish: null,
+      modifiers: [],
+      status: "matched",
+    }),
+  ];
+  const states = lineMatchStates(lines, {}, items, { "pop5-16": quote([variant("holofoil")]) });
+  assert.equal(states[0]?.state, "matched");
+});

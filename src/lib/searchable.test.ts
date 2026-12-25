@@ -64,6 +64,25 @@ describe("suggestItems — Desk autocomplete (Dec 25)", () => {
     assert.ok(top.some((result) => result.id === "swsh7-215"));
   });
 
+  test("Deoxys Rayquaza 22 reverse ranks ex8-22 first (Dec 25, Dan on voice)", () => {
+    const results = suggestItems(catalog, "Deoxys Rayquaza 22 reverse");
+    assert.ok(results.length > 0);
+    const [first] = results;
+    assert.ok(first);
+    assert.equal(first.id, "ex8-22");
+    assert.equal(first.name, "Rayquaza");
+    assert.equal(first.number, "22");
+    // The LEGEND 89/90 share the name words but not the number — they
+    // used to outrank ex8-22 before the number lift.
+    assert.ok(!results.slice(0, 1).some((result) => result.id.startsWith("hgss3-")));
+  });
+
+  test("a card number in the query lifts the exact print", () => {
+    const results = suggestItems(catalog, "karen's umbreon 091");
+    assert.ok(results.length > 0);
+    assert.equal(results[0]?.id, "ja-VS1-091");
+  });
+
   test("nothing matches gibberish, a bare grade, or an empty query", () => {
     assert.deepEqual(suggestItems(catalog, "xyzqqq"), []);
     assert.deepEqual(suggestItems(catalog, "psa 8"), []);

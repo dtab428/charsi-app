@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Board, typedView, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
+import { DeskLineGutter, lineMatchStates, type LinePick } from "@/components/desk-line-gutter";
 import { HoldingsProvider } from "@/components/holding-toggles";
-import { SearchSuggest } from "@/components/search-suggest";
+import { SearchSuggest, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -220,7 +221,14 @@ export function Desk() {
     const end = text.indexOf("\n", caret);
     return { line: text.slice(start, end === -1 ? undefined : end), start, end: end === -1 ? text.length : end };
   })();
-  function replaceCurrentLine(next: string) {
+  function replaceCurrentLine(next: string, pick?: SearchPick) {
+    // The pick is recorded against this line index for the match gutter
+    // (pre-pull source). A pick only counts while its line still names
+    // that card's number — see lineMatchStates.
+    if (pick) {
+      const slot = text.slice(0, caretLine.start).split("\n").length - 1;
+      setLinePicks((current) => ({ ...current, [slot]: pick }));
+    }
     const joined = `${text.slice(0, caretLine.start)}${next}${text.slice(caretLine.end)}`;
     setText(joined);
     const at = caretLine.start + next.length;
@@ -232,6 +240,11 @@ export function Desk() {
       el.setSelectionRange(at, at);
     });
   }
+  // Picks the dropdown recorded, keyed by line index at pick time.
+  const [linePicks, setLinePicks] = useState<Record<number, LinePick>>({});
+  // The gutter's scrolling column — the textarea's scroll sets its
+  // transform, so each thumbnail stays on its own line.
+  const gutterInnerRef = useRef<HTMLDivElement | null>(null);
   const [title, setTitle] = useState("");
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [columns, setColumns] = useState<1 | 2>(1);
@@ -623,6 +636,10 @@ export function Desk() {
   }).length;
   const listWorth = priced > 0 ? format(worth, "USD") : "";
   const skeletons = Math.min(8, Math.max(3, text.split(/\n|,/).filter((line) => line.trim()).length));
+  // The match gutter's per-line states, from dropdown picks (pre-pull)
+  // and pulled items (post-pull) — see desk-line-gutter.
+  const deskLines = text.split("\n");
+  const deskMatches = lineMatchStates(deskLines, linePicks, items, quotes);
 
   return (
     <div
@@ -673,29 +690,39 @@ export function Desk() {
               Use a messy sample
             </button>
           </div>
-          <SearchSuggest className="mt-4" line={caretLine.line} disabled={listening} onSelect={replaceCurrentLine}>
-            <Textarea
-              ref={textRef}
-              value={text}
-              readOnly={listening}
-              onChange={(event) => {
-                setText(event.target.value);
-                setCaret(event.target.selectionStart ?? 0);
-              }}
-              onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-              onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-              onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                  event.preventDefault();
-                  void pull();
-                }
-              }}
-              aria-label="Card list"
-              placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
-              className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
-            />
-          </SearchSuggest>
+          <div className="mt-4 flex gap-2">
+            <DeskLineGutter lines={deskLines} matches={deskMatches} innerRef={gutterInnerRef} />
+            <SearchSuggest className="min-w-0 flex-1" line={caretLine.line} disabled={listening} onSelect={replaceCurrentLine}>
+              <Textarea
+                ref={textRef}
+                value={text}
+                readOnly={listening}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setCaret(event.target.selectionStart ?? 0);
+                }}
+                onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onScroll={(event) => {
+                  // Keep the gutter's thumbnails on their lines: one
+                  // logical line is one visual row (whitespace-nowrap),
+                  // so a plain translate by the textarea's scroll does it.
+                  const gutter = gutterInnerRef.current;
+                  if (gutter) gutter.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+                }}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault();
+                    void pull();
+                  }
+                }}
+                aria-label="Card list"
+                placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
+                className="min-h-52 resize-y whitespace-nowrap border-0 bg-transparent p-0 text-base leading-relaxed text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
+              />
+            </SearchSuggest>
+          </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button
               type="button"
