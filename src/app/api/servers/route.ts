@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isDbNotSetupError } from "@/lib/db";
+import { createBackfillRun, isBackfillWindowDays } from "@/lib/discord-backfill";
 import { BotNotInGuildError, enlistServer, NotServerOwnerError, updateGuildSettings } from "@/lib/guild-config";
 import { appOrigin, currentUser } from "@/lib/session";
 
@@ -18,6 +19,12 @@ import { appOrigin, currentUser } from "@/lib/session";
  * the opt-in; a channel with no row is never read). A form post
  * lands on step 4 of the join flow; a JSON post returns the
  * storefront URL plus the step-4 URL.
+ *
+ * Onboarding backfill (Dan Dec 25): `backfill` (form) or
+ * `backfillDays` (JSON) — "none" (default, forward-only), 7 or 30 —
+ * also imports the last week/month of posts from the channels just
+ * opted in, as drafts. Best-effort: a failed start never fails the
+ * enlistment.
  */
 export async function POST(request: Request) {
   const origin = appOrigin(request);
@@ -34,18 +41,22 @@ export async function POST(request: Request) {
   let guildId = "";
   let categories: string[] = [];
   let channels: string[] = [];
+  let backfillDays: unknown = "none";
   const contentType = request.headers.get("content-type") ?? "";
   try {
     if (contentType.includes("application/json")) {
-      const body = (await request.json()) as { guildId?: unknown; categories?: unknown; channels?: unknown };
+      const body = (await request.json()) as { guildId?: unknown; categories?: unknown; channels?: unknown; backfillDays?: unknown };
       guildId = typeof body.guildId === "string" ? body.guildId : "";
       categories = Array.isArray(body.categories) ? body.categories.filter((entry): entry is string => typeof entry === "string") : [];
       channels = Array.isArray(body.channels) ? body.channels.filter((entry): entry is string => typeof entry === "string") : [];
+      backfillDays = body.backfillDays ?? "none";
     } else {
       const form = await request.formData();
       guildId = String(form.get("guildId") ?? "");
       categories = form.getAll("categories").map(String);
       channels = form.getAll("channels").map(String);
+      const rawBackfill = form.get("backfill");
+      backfillDays = typeof rawBackfill === "string" ? Number(rawBackfill) : "none";
     }
   } catch {
     return fail(400, "Could not read the sign-up form.");
@@ -60,6 +71,16 @@ export async function POST(request: Request) {
         await updateGuildSettings({ guildId: config.guildId, userId: user.id, memberRoles: null, addChannels: channels });
       } catch {
         // Enlisted; channels can be added from the settings page.
+      }
+    }
+    // Onboarding backfill (Dan Dec 25): the owner can opt to also
+    // import the last 7 or 30 days of posts from the channels just
+    // opted in — same pipeline as live posts, as drafts. Best-effort
+    // too: the enlistment stands if a run can't start, and the owner
+    // can run it later from the storefront settings.
+    if (isBackfillWindowDays(backfillDays)) {
+      for (const channelId of channels) {
+        await createBackfillRun({ guildId: config.guildId, channelId, windowDays: backfillDays, createdBy: user.id }).catch(() => null);
       }
     }
     if (wantsJson) {

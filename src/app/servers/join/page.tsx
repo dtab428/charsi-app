@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
+import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
+import { looksLikeTradingChannel } from "@/lib/discord-channels";
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { guildRoleLabel, listUserGuilds, manageableGuilds, userGuildIconUrl, type UserGuild } from "@/lib/discord-user-guilds";
 import {
@@ -40,7 +42,10 @@ const STEPS = ["Sign in", "Pick your server", "Bot + channels", "Pilot + subscri
  *      Owner or Manager in plain sight.
  *   3. Authorize the bot into that server, pick categories, and opt
  *      in the sell/trade channels (the DB row is the opt-in, §15.5 —
- *      a channel with no row is never read). Then enlist.
+ *      a channel with no row is never read). Channels that look like
+ *      selling/trading are pre-checked (Dan Dec 25) — the owner opts
+ *      out by unchecking; chat channels start unchecked. A saved
+ *      choice always wins over the name guess. Then enlist.
  *   4. Start the free 30-day pilot and set up the $19/month Stripe
  *      subscription (test mode only, §17.4) — full price math on the
  *      page, never "just 1%", never "members never pay".
@@ -87,6 +92,7 @@ export default async function JoinServerPage({
   let pickedEnlisted: GuildConfig | null = null;
   let guildChannels: { id: string; name: string }[] = [];
   let optedIn = new Set<string>();
+  let decided = new Set<string>();
   if (user && (step === 3 || step === 4 || step === 5)) {
     const snapshot = await listUserGuilds(user.id).catch(() => []);
     picked = snapshot.find((guild) => guild.id === guildParam) ?? null;
@@ -95,6 +101,9 @@ export default async function JoinServerPage({
     if (step === 3) {
       guildChannels = await fetchGuildChannels(guildParam);
       const monitored = await listMonitoredChannels(guildParam).catch(() => []);
+      // `decided` = a row exists either way; a saved choice always
+      // wins over the name-based default below.
+      decided = new Set(monitored.map((channel) => channel.channelId));
       optedIn = new Set(monitored.filter((channel) => channel.enabled).map((channel) => channel.channelId));
     }
   }
@@ -103,6 +112,11 @@ export default async function JoinServerPage({
   let billing: Awaited<ReturnType<typeof getServerBilling>> = null;
   if (step === 4 || step === 5) {
     billing = await getServerBilling(guildParam).catch(() => null);
+  }
+  // Step 5 data: the onboarding backfill runs, if the owner asked for one.
+  let backfillRuns: BackfillRun[] = [];
+  if (step === 5) {
+    backfillRuns = await listBackfillRuns(guildParam).catch(() => []);
   }
   const stripe = stripeStatus();
   const hasSubscription = Boolean(billing?.stripeSubscriptionId);
@@ -331,17 +345,48 @@ export default async function JoinServerPage({
                   </p>
                 ) : (
                   <>
-                    <p className="mb-2 text-xs text-[#b3a694]">Only checked channels are read. A channel with no opt-in is never read, however many posts it has.</p>
+                    <p className="mb-2 text-xs text-[#b3a694]">
+                      Channels that look like selling or trading are checked by default — uncheck any channel you don&apos;t want read.
+                      Only checked channels are read. A channel with no opt-in is never read, however many posts it has.
+                    </p>
                     <div className="flex flex-col gap-1.5">
                       {guildChannels.map((channel) => (
                         <label key={channel.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                          <input type="checkbox" name="channels" value={channel.id} defaultChecked={optedIn.has(channel.id)} className="accent-[#d4a574]" />
+                          <input
+                            type="checkbox"
+                            name="channels"
+                            value={channel.id}
+                            defaultChecked={optedIn.has(channel.id) || (!decided.has(channel.id) && looksLikeTradingChannel(channel.name))}
+                            className="accent-[#d4a574]"
+                          />
                           #{channel.name}
                         </label>
                       ))}
                     </div>
                   </>
                 )}
+              </fieldset>
+              <fieldset>
+                <legend className={LABEL}>Also import recent posts — optional</legend>
+                <p className="mb-2 text-xs text-[#b3a694]">
+                  By default Charsi only listens to new posts from now on. You can also import recent posts from the channels you
+                  checked above — same rules as live posts, as drafts for the author to review. Older posts are read newest first,
+                  in small batches, so a big channel takes a while; the import status shows on the last step.
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input type="radio" name="backfill" value="none" defaultChecked className="accent-[#d4a574]" />
+                    Just new posts from now on
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input type="radio" name="backfill" value="7" className="accent-[#d4a574]" />
+                    Also import the last 7 days
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input type="radio" name="backfill" value="30" className="accent-[#d4a574]" />
+                    Also import the last 30 days
+                  </label>
+                </div>
               </fieldset>
               <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                 Enlist my server — start the free 30-day pilot
@@ -429,6 +474,26 @@ export default async function JoinServerPage({
                 in, and the subscription is set up in Stripe test mode.
               </p>
             </div>
+            {backfillRuns.length > 0 ? (
+              <div className={CARD}>
+                <h3 className="text-sm font-medium text-[#ecd0ab]">Importing past posts</h3>
+                <ul className="mt-2 flex flex-col gap-1 text-sm text-[#b3a694]">
+                  {backfillRuns.map((run) => (
+                    <li key={run.id}>
+                      <span className="font-mono text-xs">{run.channelId}</span> — last {run.windowDays} days: {backfillSummary(run)}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-[#b3a694]">
+                  Past posts import in small batches on the regular pull, so a big channel takes a while. Drafts land in each
+                  author&apos;s Trades tab as they&apos;re made. You can also run an import any time from the{" "}
+                  <Link href={`/servers/${guildParam}/settings`} className="text-[#ecd0ab] hover:underline">
+                    storefront settings
+                  </Link>
+                  .
+                </p>
+              </div>
+            ) : null}
             <div className={`flex flex-wrap gap-2 ${CARD}`}>
               <Link href={`/servers/${guildParam}`} className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                 View your storefront

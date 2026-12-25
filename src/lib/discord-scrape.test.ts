@@ -88,6 +88,18 @@ describe("fetchChannelMessages", () => {
     assert.match(calls[0] ?? "", /limit=5/);
   });
 
+  it("pages backwards with the before cursor (onboarding backfill)", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    payload = [message({ id: "120000000000000002" }), message()];
+    calls = [];
+    const result = await fetchChannelMessages(CHANNEL, { before: "120000000000000099", limit: 100 });
+    assert.equal(result.ok, true);
+    assert.equal(result.messages.length, 2);
+    assert.match(calls[0] ?? "", /before=120000000000000099/);
+    assert.match(calls[0] ?? "", /limit=100/);
+  });
+
   it("flags all-empty content — the Message Content intent is off", async () => {
     process.env.DISCORD_BOT_TOKEN = "test-token";
     status = 200;

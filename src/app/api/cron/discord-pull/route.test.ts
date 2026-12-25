@@ -108,6 +108,9 @@ before(async () => {
     },
     sendWishlistDMsForDrafts: async () => ({ sent: 0, failed: 0 }),
   });
+  // The backfill step is stubbed to no pending runs — the real
+  // runner is tested in src/lib/discord-backfill.test.ts.
+  inject("@/lib/discord-backfill", { processPendingBackfills: async () => [] });
   ({ GET } = await import("./route"));
 });
 
