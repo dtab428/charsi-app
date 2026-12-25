@@ -1,4 +1,6 @@
-import { billingStatusForStripeSubscription, getServerBilling, setBillingStatus } from "./server-billing";
+import { billingStateForStripeSubscription, getServerBilling, setBillingStatus } from "./server-billing";
+import { getGuildConfig } from "./guild-config";
+import { hasSubscriptionPayment, recordSubscriptionPayment } from "./subscription-payments";
 import type Stripe from "stripe";
 import { emailFor, defaultSiteOrigin } from "./auction-notify";
 import { getConnectAccountByStripeId, updateConnectFlagsFromStripe } from "./connect";
@@ -130,6 +132,64 @@ export function charsiSubscriptionEvent(event: Stripe.Event): {
     };
   }
   return null;
+}
+
+export type SubscriptionInvoiceInput = {
+  guildId: string;
+  stripeSubscriptionId: string;
+  stripeInvoiceId: string;
+  amountCents: number;
+  currency: string;
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  paidAt: Date | null;
+};
+
+function unixToDate(value: number | null | undefined): Date | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? new Date(value * 1000) : null;
+}
+
+/**
+ * Pure: a paid Stripe invoice → the subscription-payment row it
+ * records (migration 039), or null when it is not a subscription
+ * invoice at all. The subscription id rides on the invoice two ways
+ * across Stripe API versions (see charsiSubscriptionEvent); the guild
+ * rides on invoice metadata, falling back to the subscription object's
+ * metadata. The billed period comes from the invoice's own period, or
+ * the first line item's period when the invoice carries none. Kind
+ * ("initial" vs "renewal") is NOT decided here — the handler asks the
+ * payment table whether this subscription has paid before.
+ */
+export function subscriptionPaymentInputForInvoice(invoice: Stripe.Invoice & {
+  subscription?: string | Stripe.Subscription | null;
+  subscription_details?: { subscription?: string | Stripe.Subscription | null } | null;
+  period_start?: number | null;
+  period_end?: number | null;
+}): SubscriptionInvoiceInput | null {
+  const rawSub = invoice.subscription ?? invoice.subscription_details?.subscription ?? null;
+  const stripeSubscriptionId = typeof rawSub === "string" ? rawSub : (rawSub?.id ?? null);
+  if (!stripeSubscriptionId) return null;
+  const metadata = invoice.metadata ?? {};
+  const guildId =
+    typeof metadata.guild_id === "string"
+      ? metadata.guild_id
+      : typeof rawSub !== "string" && typeof rawSub?.metadata?.guild_id === "string"
+        ? rawSub.metadata.guild_id
+        : null;
+  if (!guildId) return null;
+  const line = invoice.lines?.data?.[0];
+  const periodStart = unixToDate(invoice.period_start) ?? unixToDate(line?.period?.start);
+  const periodEnd = unixToDate(invoice.period_end) ?? unixToDate(line?.period?.end);
+  return {
+    guildId,
+    stripeSubscriptionId,
+    stripeInvoiceId: invoice.id,
+    amountCents: invoice.amount_paid ?? 0,
+    currency: (invoice.currency ?? "usd").toLowerCase(),
+    periodStart,
+    periodEnd,
+    paidAt: unixToDate(invoice.created) ?? null,
+  };
 }
 
 /**
@@ -587,14 +647,47 @@ async function recordSubscriptionBilling(event: Stripe.Event): Promise<WebhookHa
   const subscription = event.data.object as Stripe.Subscription;
   const guildId = typeof subscription.metadata?.guild_id === "string" ? subscription.metadata.guild_id : "";
   if (!guildId) return { handled: false, reason: "missing-guild" };
-  const target = billingStatusForStripeSubscription(subscription.status);
-  if (!target) return { handled: false, reason: "no-transition" };
+  // Migration 039: an active subscription with cancel_at_period_end
+  // set records as "canceling" (with its cancel_at), not "active".
+  const state = billingStateForStripeSubscription(subscription);
+  if (!state) return { handled: false, reason: "no-transition" };
   const current = await getServerBilling(guildId).catch(() => null);
-  if (current && current.billingStatus === target && current.stripeSubscriptionId === subscription.id) {
+  if (
+    current &&
+    current.billingStatus === state.status &&
+    current.stripeSubscriptionId === subscription.id &&
+    current.cancelAtPeriodEnd === state.cancelAtPeriodEnd &&
+    (current.cancelAt?.getTime() ?? null) === (state.cancelAt?.getTime() ?? null)
+  ) {
     return { handled: true, reason: "duplicate" };
   }
-  const ok = await setBillingStatus(guildId, target, { stripeSubscriptionId: subscription.id });
+  const ok = await setBillingStatus(guildId, state.status, {
+    stripeSubscriptionId: subscription.id,
+    cancelAtPeriodEnd: state.cancelAtPeriodEnd,
+    cancelAt: state.cancelAt,
+    currentPeriodEnd: state.currentPeriodEnd,
+    clearCancel: state.status === "cancelled",
+  });
   return ok ? { handled: true } : { handled: false, skipped: true, reason: "billing-not-setup" };
+}
+
+/**
+ * Slice 12 + migration 039 — record a paid subscription invoice as a
+ * plan payment (order history + receipt), or skip it when it is not a
+ * subscription invoice / the guild is unknown. Best-effort: a missing
+ * migration 039 answers null from the record call, and the webhook
+ * still answers 200 so Stripe stops retrying a setup problem. A
+ * redelivered event inserts nothing (the invoice id is UNIQUE).
+ */
+async function recordSubscriptionPaymentFromInvoice(event: Stripe.Event): Promise<WebhookHandleResult> {
+  const input = subscriptionPaymentInputForInvoice(event.data.object as Stripe.Invoice);
+  if (!input) return { handled: false, reason: "not-a-subscription-invoice" };
+  const config = await getGuildConfig(input.guildId).catch(() => null);
+  const ownerId = config?.ownerId ?? null;
+  if (!ownerId) return { handled: false, reason: "missing-owner" };
+  const kind = (await hasSubscriptionPayment(input.stripeSubscriptionId).catch(() => false)) ? "renewal" : "initial";
+  await recordSubscriptionPayment({ ...input, ownerId, kind });
+  return { handled: true };
 }
 
 async function handlePayout(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
@@ -620,13 +713,17 @@ async function handlePayout(event: Stripe.Event, origin: string): Promise<Webhoo
 /**
  * Slice 12 (record) + slice 16 (emit) compose: a Stripe subscription
  * event records billing state AND emits its outbound webhook; an
- * invoice event only emits (there is no subscription object to record
- * state from). Neither creates a subscription, charge, or payout.
+ * invoice event records the plan payment (migration 039 — order
+ * history + receipt) AND emits. Neither creates a subscription,
+ * charge, or payout.
  */
 async function handleSubscriptionEvent(event: Stripe.Event): Promise<WebhookHandleResult> {
   let recorded: WebhookHandleResult | null = null;
   if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
     recorded = await recordSubscriptionBilling(event);
+  }
+  if (event.type === "invoice.payment_succeeded") {
+    recorded = await recordSubscriptionPaymentFromInvoice(event);
   }
   const mapped = charsiSubscriptionEvent(event);
   if (mapped) await emitCharsiWebhook(mapped.type, mapped.dedupeKey, mapped.data);

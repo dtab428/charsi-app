@@ -1,30 +1,43 @@
 import { NextResponse } from "next/server";
 import { getGuildConfig } from "@/lib/guild-config";
+import { markSubscriptionRequested } from "@/lib/server-billing";
 import { appOrigin, currentUser } from "@/lib/session";
 import { createServerSubscription, StripeNotTestModeError } from "@/lib/server-subscription";
 import { stripeStatus } from "@/lib/stripe";
 
 /**
  * POST /api/servers/[guildId]/subscription — set up the $19/month
- * server subscription (slice §35, spec §35 step 4). Creates a Stripe
- * customer + $19/month price + subscription with a 30-day trial
- * (the free pilot), in TEST MODE ONLY. The webhook records the state
- * Stripe reports; nothing here ever charges a card — the trial means
- * the first charge is 30 days out, and no live payments move until
- * the §17.4 dispute/chargeback design is decided.
+ * server subscription (slice §35, spec §35 step 4). In TEST MODE it
+ * creates a Stripe customer + $19/month price + subscription with a
+ * 30-day trial (the free pilot). The webhook records the state Stripe
+ * reports; nothing here ever charges a card — the trial means the
+ * first charge is 30 days out, and no live payments move until the
+ * §17.4 dispute/chargeback design is decided.
+ *
+ * Pre-launch production has no Stripe keys yet, so there is no wall
+ * telling the owner to go elsewhere: the same form, the same page,
+ * and the POST registers the plan for after the pilot instead
+ * (markSubscriptionRequested, migration 039) — no live payment until
+ * live keys exist, and the owner completes setup then. Only a "live"
+ * Stripe status refuses, because live keys would mean a real charge
+ * path that is not built yet.
  *
  * Guards: signed in, caller owns the server, server is enlisted.
- * Outside test mode (Stripe unconfigured, or "mismatched" on
- * Production until Dan narrows the test keys to Preview-only) the
- * route refuses with 503 and the pilot keeps running — the owner is
- * told to set the subscription up from Preview instead. Idempotent:
- * a server that already has a subscription returns it.
+ * Idempotent: a server that already has a subscription returns it,
+ * and a server whose plan is already registered stays registered.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ guildId: string }> }) {
   const { guildId } = await params;
   const origin = appOrigin(request);
   const user = await currentUser();
   const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+  const done = (registered: boolean) => {
+    if (wantsJson) return NextResponse.json({ ok: true, registered, guildId });
+    const url = new URL("/servers/join", origin);
+    url.searchParams.set("step", "done");
+    url.searchParams.set("guild", guildId);
+    return NextResponse.redirect(url, 303);
+  };
   const fail = (status: number, message: string) => {
     if (wantsJson) return NextResponse.json({ ok: false, error: message }, { status });
     const url = new URL("/servers/join", origin);
@@ -39,20 +52,32 @@ export async function POST(request: Request, { params }: { params: Promise<{ gui
   if (!config || !config.enabled) return fail(404, "That server is not enlisted on Charsi yet. Enlist it first, then set up the subscription.");
   if (config.ownerId !== user.id) return fail(403, "Only the server owner can set up its subscription.");
 
+  const status = stripeStatus();
+  if (status === "live") {
+    return fail(503, "Live payments are not enabled yet — your 30-day pilot still runs.");
+  }
+  if (status !== "test") {
+    // Pre-launch production (unconfigured / mismatched): no Stripe
+    // keys here, so register the plan for after the pilot instead of
+    // creating anything. The join page reads the stamp and shows the
+    // plan as registered — same flow, no wall.
+    await markSubscriptionRequested(guildId).catch(() => null);
+    return done(true);
+  }
+
   try {
     const result = await createServerSubscription({ guildId, ownerId: user.id, guildName: config.name });
     if (wantsJson) {
       return NextResponse.json({ ok: true, created: result.created, subscriptionId: result.subscriptionId, guildId });
     }
-    const url = new URL("/servers/join", origin);
-    url.searchParams.set("step", "done");
-    url.searchParams.set("guild", guildId);
-    return NextResponse.redirect(url, 303);
+    return done(false);
   } catch (error) {
     if (error instanceof StripeNotTestModeError) {
-      const status = stripeStatus();
-      return fail(503, `${error.message} (Stripe here: ${status}.)`);
+      // Stripe went away mid-request: fall back to registering the
+      // plan rather than showing the owner a wall.
+      await markSubscriptionRequested(guildId).catch(() => null);
+      return done(true);
     }
-    return fail(500, "Could not set up the subscription. Your 30-day pilot still runs — try again, or set it up from Preview.");
+    return fail(500, "Could not set up the subscription. Your 30-day pilot still runs — try again.");
   }
 }

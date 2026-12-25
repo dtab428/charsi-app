@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { BillingModeBadge } from "@/components/billing-mode-badge";
+import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
 import { fetchGuildMember } from "@/lib/discord-guild";
 import { billingLabel, canManageServer, getGuildConfig, listMonitoredChannels } from "@/lib/guild-config";
 import { currentUser } from "@/lib/session";
+import { stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Storefront settings · Charsi" };
 
@@ -15,7 +18,11 @@ const LABEL = "mb-1 block text-xs font-medium tracking-wide text-[#b3a694] upper
 /**
  * Storefront settings (slice 11): the server owner and its mods manage
  * branding and monitored channels. Custom domain is a paid-tier feature
- * — later, not here. Billing is shown, never edited here (slice 12).
+ * — later, not here. Plan & billing lives here too (migration 039):
+ * the owner can cancel the $19/month plan at the end of its paid
+ * period, with a confirm step that says plainly what happens next.
+ * Removing the server (unenlist, from the account page) is the
+ * separate, immediate path — it ends the plan at once.
  */
 export default async function StorefrontSettingsPage({
   params,
@@ -27,6 +34,7 @@ export default async function StorefrontSettingsPage({
   const { guildId } = await params;
   const query = await searchParams;
   const user = await currentUser();
+  const stripe = stripeStatus();
   const config = await getGuildConfig(guildId).catch(() => null);
   if (!config || !config.enabled || !config.storefrontEnabled) notFound();
   const member = user ? await fetchGuildMember(guildId, user.id).catch(() => null) : null;
@@ -35,6 +43,17 @@ export default async function StorefrontSettingsPage({
   const backfillRuns: BackfillRun[] = canManage ? await listBackfillRuns(guildId).catch(() => []) : [];
   const saved = query.saved === "1";
   const error = typeof query.error === "string" ? query.error : null;
+  const cancelled = query.cancelled === "1";
+  const confirmCancel = query.cancel === "confirm";
+  // The date a cancel takes effect: the stored cancel_at once
+  // canceling, else the current period end Stripe reported, else the
+  // honest fallback — the end of the current paid period, no date.
+  const cancelEndRaw = config.cancelAt ?? config.currentPeriodEnd;
+  const cancelEndDate = cancelEndRaw ? new Date(cancelEndRaw) : null;
+  const cancelEndLabel =
+    cancelEndDate && !Number.isNaN(cancelEndDate.getTime())
+      ? cancelEndDate.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+      : "the end of the current paid period";
 
   return (
     <div className="min-h-screen">
@@ -50,6 +69,11 @@ export default async function StorefrontSettingsPage({
           </p>
         </div>
         {saved ? <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#ecd0ab]">Settings saved.</p> : null}
+        {cancelled ? (
+          <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#ecd0ab]">
+            Plan cancelled — your storefront stays live until {cancelEndLabel}. The $19/month stops after that.
+          </p>
+        ) : null}
         {error ? <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#e8a0a0]">{error}</p> : null}
         {!user ? (
           <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
@@ -65,14 +89,86 @@ export default async function StorefrontSettingsPage({
           </p>
         ) : (
           <>
-            <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm text-[#b3a694]">
-              Billing: <span className="text-[#f3ecdf]">{billingLabel(config)}</span> Billing is set at the server level — members use
-              the site free, and paid perks come later. Set up or change the subscription from{" "}
-              <Link href={`/servers/join?step=4&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
-                the join flow
-              </Link>
-              .
-            </p>
+            <section
+              className={
+                stripe === "test"
+                  ? "flex flex-col gap-3 rounded-2xl border border-red-400/60 bg-[#1c1814] p-4"
+                  : "flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814] p-4"
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-serif text-2xl">Plan &amp; billing</h2>
+                <BillingModeBadge stripe={stripe} />
+              </div>
+              <p className="text-sm text-[#b3a694]">
+                <span className="text-[#f3ecdf]">{billingLabel(config)}</span>
+              </p>
+              <p className="flex items-center gap-2 text-sm text-[#b3a694]">
+                $19/month + 2% per sale (seller pays, ~5% total with Stripe).{" "}
+                <Tooltip label="Who pays what">
+                  Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
+                </Tooltip>
+              </p>
+              {config.billingStatus === "active" || config.billingStatus === "past_due" ? (
+                confirmCancel ? (
+                  <div className="rounded-xl border border-white/10 p-3">
+                    <p className="text-sm font-medium text-[#f3ecdf]">Cancel this plan?</p>
+                    <p className="mt-1 text-sm text-[#b3a694]">
+                      Your storefront stays live until {cancelEndLabel}. After that the storefront goes inactive and the $19/month stops —
+                      nothing is charged for cancelling. Your listings stay saved, and you can resubscribe anytime from the join flow.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <form method="post" action={`/api/servers/${config.guildId}/subscription/cancel`}>
+                        <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                          Yes, cancel my plan
+                        </button>
+                      </form>
+                      <Link href={`/servers/${config.guildId}/settings`} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#f3ecdf] hover:underline">
+                        Keep my plan
+                      </Link>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm">
+                    <Link href={`/servers/${config.guildId}/settings?cancel=confirm`} className="text-[#ecd0ab] hover:underline">
+                      Cancel plan
+                    </Link>
+                    <span className="text-[#b3a694]"> — your storefront stays live until the end of the current paid period.</span>
+                  </p>
+                )
+              ) : null}
+              {config.billingStatus === "canceling" ? (
+                <p className="text-sm text-[#b3a694]">
+                  Your plan ends on {cancelEndLabel}. The $19/month stops after that — no further charge. Your listings stay saved, and you can
+                  resubscribe anytime from the join flow.
+                </p>
+              ) : null}
+              {config.billingStatus === "pilot" ? (
+                <p className="text-sm text-[#b3a694]">
+                  There is no paid plan to cancel yet — the free pilot is still running. Set up the subscription from{" "}
+                  <Link href={`/servers/join?step=4&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
+                    the join flow
+                  </Link>
+                  .
+                </p>
+              ) : null}
+              {config.billingStatus === "cancelled" ? (
+                <p className="text-sm text-[#b3a694]">
+                  This plan is cancelled. Resubscribe anytime from{" "}
+                  <Link href={`/servers/join?step=4&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
+                    the join flow
+                  </Link>
+                  .
+                </p>
+              ) : null}
+              {config.billingStatus !== "pilot" ? (
+                <p className="text-sm">
+                  <Link href="/account/orders" className="text-[#ecd0ab] hover:underline">
+                    View plan payments →
+                  </Link>
+                </p>
+              ) : null}
+            </section>
             <form method="post" action={`/api/servers/${config.guildId}/settings`} className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814] p-4">
               <div>
                 <label htmlFor="settings-banner" className={LABEL}>

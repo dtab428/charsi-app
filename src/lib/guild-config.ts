@@ -91,7 +91,7 @@ export type RoleGating = {
   canListRoleIds: string[];
 };
 
-export type BillingStatus = "pilot" | "active" | "past_due" | "cancelled";
+export type BillingStatus = "pilot" | "active" | "past_due" | "canceling" | "cancelled";
 
 export type GuildConfig = {
   guildId: string;
@@ -105,6 +105,12 @@ export type GuildConfig = {
   roleGating: RoleGating;
   billingStatus: BillingStatus;
   pilotStartedAt: string | null;
+  /** True while a cancel-at-period-end is pending (migration 039). */
+  cancelAtPeriodEnd: boolean;
+  /** When paid access ends for a canceling plan; null when unknown (migration 039). */
+  cancelAt: string | null;
+  /** End of the current paid period, when Stripe reported one (migration 039). */
+  currentPeriodEnd: string | null;
   storefrontEnabled: boolean;
   addedAt: string;
 };
@@ -315,12 +321,18 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
 }
 
 /** Pure: one-line billing state for the owner settings page. */
-export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">, now = new Date()): string {
+export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt" | "cancelAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
     return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale`;
   }
   if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays, ~5% total with Stripe)";
+  if (config.billingStatus === "canceling") {
+    const cancelAt = config.cancelAt ? new Date(config.cancelAt) : null;
+    return cancelAt && !Number.isNaN(cancelAt.getTime())
+      ? `Cancelling — access until ${cancelAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}, then the storefront goes inactive`
+      : "Cancelling at the end of the current paid period, then the storefront goes inactive";
+  }
   if (config.billingStatus === "past_due") return "Past due — update billing to keep the storefront live";
   return "Cancelled";
 }
@@ -339,6 +351,9 @@ export function testServerDefault(): GuildConfig {
     roleGating: { staffRoleIds: [], verifiedSellerRoleId: null, canListRoleIds: [] },
     billingStatus: "active",
     pilotStartedAt: null,
+    cancelAtPeriodEnd: false,
+    cancelAt: null,
+    currentPeriodEnd: null,
     storefrontEnabled: true,
     addedAt: "",
   };
@@ -356,6 +371,9 @@ type GuildRow = {
   role_gating: unknown;
   billing_status: string | null;
   pilot_started_at: Date | string | null;
+  cancel_at_period_end?: boolean | null;
+  cancel_at?: Date | string | null;
+  current_period_end?: Date | string | null;
   storefront_enabled: boolean | null;
   added_at: Date | string;
 };
@@ -379,8 +397,11 @@ function toGuildConfig(row: GuildRow): GuildConfig {
     vertical: row.vertical || "pokemon_cards",
     branding,
     roleGating,
-    billingStatus: (["pilot", "active", "past_due", "cancelled"].includes(row.billing_status ?? "") ? row.billing_status : "pilot") as BillingStatus,
+    billingStatus: (["pilot", "active", "past_due", "canceling", "cancelled"].includes(row.billing_status ?? "") ? row.billing_status : "pilot") as BillingStatus,
     pilotStartedAt: row.pilot_started_at instanceof Date ? row.pilot_started_at.toISOString() : (row.pilot_started_at ?? null),
+    cancelAtPeriodEnd: row.cancel_at_period_end === true,
+    cancelAt: row.cancel_at instanceof Date ? row.cancel_at.toISOString() : (row.cancel_at ?? null),
+    currentPeriodEnd: row.current_period_end instanceof Date ? row.current_period_end.toISOString() : (row.current_period_end ?? null),
     storefrontEnabled: row.storefront_enabled ?? true,
     addedAt: row.added_at instanceof Date ? row.added_at.toISOString() : String(row.added_at),
   };
@@ -390,7 +411,24 @@ function toGuildConfig(row: GuildRow): GuildConfig {
 async function getGuildConfigRaw(guildId: string): Promise<GuildConfig | null> {
   try {
     const row = await dbOne<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE guild_id = $1`, [guildId]);
-    return row ? toGuildConfig(row) : null;
+    if (!row) return null;
+    // Migration 039 cancel columns: read best-effort in a second
+    // query so a pre-039 database still returns the config — folding
+    // them into GUILD_COLS would 42703 the whole read.
+    try {
+      const cancel = await dbOne<{ cancel_at_period_end: boolean | null; cancel_at: Date | string | null; current_period_end: Date | string | null }>(
+        `SELECT cancel_at_period_end, cancel_at, current_period_end FROM discord_servers WHERE guild_id = $1`,
+        [guildId],
+      );
+      if (cancel) {
+        row.cancel_at_period_end = cancel.cancel_at_period_end;
+        row.cancel_at = cancel.cancel_at;
+        row.current_period_end = cancel.current_period_end;
+      }
+    } catch (cancelError) {
+      if (!isDbNotSetupError(cancelError)) throw cancelError;
+    }
+    return toGuildConfig(row);
   } catch (error) {
     if (isDbNotSetupError(error)) return null;
     throw error;
