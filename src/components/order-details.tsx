@@ -1,5 +1,7 @@
 import { money } from "@/lib/format";
+import { orderImageUrl } from "@/lib/order-images";
 import { orderTimeline, type Order } from "@/lib/orders";
+import { CardPicture } from "@/components/card-picture";
 import { OrderActions } from "@/components/order-actions";
 
 const SECTION = "rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4";
@@ -47,14 +49,21 @@ export function OrderDetails({ order }: { order: Order }) {
 
       <section className={SECTION}>
         <h3 className={HEADING}>Order {order.id}</h3>
-        <p className="font-serif text-2xl leading-tight text-[#f3ecdf] sm:text-3xl">
-          {order.cardName}
-          {order.printLabel ? ` · ${order.printLabel}` : ""}
-        </p>
-        <p className="mt-2 text-sm text-[#b3a694]">
-          {order.role === "sold" ? "Sold" : "Bought"} · {order.date} · {order.status}
-        </p>
-        {order.condition ? <p className="mt-1 text-sm text-[#b3a694]">Condition: {order.condition}</p> : null}
+        <div className="flex items-start gap-3">
+          <span className="w-16 shrink-0">
+            <CardPicture src={orderImageUrl(order) ?? ""} alt={order.cardName} finish={null} width={63} height={88} />
+          </span>
+          <div className="min-w-0">
+            <p className="font-serif text-2xl leading-tight text-[#f3ecdf] sm:text-3xl">
+              {order.cardName}
+              {order.printLabel ? ` · ${order.printLabel}` : ""}
+            </p>
+            <p className="mt-2 text-sm text-[#b3a694]">
+              {order.role === "sold" ? "Sold" : "Bought"} · {order.date} · {order.status}
+            </p>
+            {order.condition ? <p className="mt-1 text-sm text-[#b3a694]">Condition: {order.condition}</p> : null}
+          </div>
+        </div>
         {isNonCard && order.productType ? (
           <p className="mt-1 text-sm text-[#b3a694]">
             {order.productType === "digital_download"
