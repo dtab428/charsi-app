@@ -67,6 +67,8 @@ import {
 import { dollarsToCents } from "@/lib/marketplace";
 import { withTimeout } from "@/lib/timeout";
 import { defaultTicketStore, parseTicketListingRef, parseTicketMessage } from "@/lib/tickets";
+import { snapshotForOrder } from "@/lib/order-ticket";
+import { formatTicketPrefill, isTicketCategory, orderTicketSubject, ticketCategoryNeedsPhotos } from "@/lib/ticket-categories";
 import { listCollection } from "@/lib/collection-store";
 import { getListing } from "@/lib/marketplace-store";
 import { decrementCollectionForSale } from "@/lib/sale-sync";
@@ -710,23 +712,50 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
     }
     const callerName = interaction.member?.user?.username ?? interaction.user?.username ?? "Discord user";
     const listingId = parseTicketListingRef(options.listing);
+    const orderId = parseTicketListingRef(options.order);
+    const category = isTicketCategory(options.category) ? options.category : null;
     const work = async (): Promise<Record<string, unknown>> => {
       let linked = false;
       if (listingId) {
         const listing = await getListing(listingId).catch(() => null);
         linked = listing !== null;
       }
+      // Migration 036: an order id pre-fills the ticket with the exact
+      // order — card, grade, buyer, seller, price, tracking — and a
+      // category routes it through the right funnel. An order the
+      // caller is not a party to is not linked, same as a bad listing.
+      let finalMessage = message;
+      let finalSubject = "";
+      let orderSnapshot = null;
+      let orderLinked = false;
+      if (orderId && category) {
+        const built = await snapshotForOrder(orderId, callerId).catch(() => null);
+        if (built) {
+          orderLinked = true;
+          orderSnapshot = built.snapshot;
+          finalMessage = formatTicketPrefill(built.snapshot, category, message);
+          finalSubject = orderTicketSubject(built.snapshot, category);
+        }
+      }
       const ticket = await defaultTicketStore.create({
         reporterId: callerId,
         reporterName: callerName,
-        subject: "",
-        message,
+        subject: finalSubject,
+        message: finalMessage,
         listingId: linked ? listingId : null,
+        orderId: orderLinked ? orderId : null,
         source: "discord",
+        category,
+        orderSnapshot,
       });
       const linkNote = listingId && !linked ? " (that listing link didn't match a Charsi listing, so the ticket is unlinked)" : "";
+      const orderNote = orderId && !orderLinked ? " (that order id didn't match one of your orders, so the ticket is not order-linked — add the order id on the ticket page)" : "";
+      const photoNote =
+        category && ticketCategoryNeedsPhotos(category)
+          ? " Add photos of the card as you received it from the ticket page — front, back, and every flaw up close."
+          : "";
       return {
-        content: `Ticket opened${linkNote} — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.`,
+        content: `Ticket opened${linkNote}${orderNote}${orderLinked ? " — pre-filled with your order, so support already has the card, price, and tracking." : ""} — see it at ${origin}/support/tickets/${ticket.id}. Dan works through tickets there and will reply.${photoNote}`,
         flags: 64,
       };
     };

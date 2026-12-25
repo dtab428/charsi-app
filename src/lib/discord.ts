@@ -33,10 +33,11 @@ export type DiscordEmbed = {
 
 export type DiscordComponent = {
   type: number;
-  components?: { type: number; style?: number; label?: string; custom_id?: string }[];
+  components?: { type: number; style?: number; label?: string; custom_id?: string; url?: string }[];
   style?: number;
   label?: string;
   custom_id?: string;
+  url?: string;
 };
 
 export type DiscordSendResult = {

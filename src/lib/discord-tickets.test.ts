@@ -93,6 +93,18 @@ describe("/ticket command", () => {
     assert.equal(ticket.options.find((option) => option.name === "message")?.required, true);
     assert.equal(ticket.options.find((option) => option.name === "listing")?.required, false);
   });
+
+  it("offers the optional order pre-fill and the five funnel categories", () => {
+    const ticket = SLASH_COMMANDS.find((command) => command.name === "ticket");
+    assert.ok(ticket);
+    assert.equal(ticket.options.find((option) => option.name === "order")?.required, false);
+    const category = ticket.options.find((option) => option.name === "category");
+    assert.equal(category?.required, false);
+    assert.deepEqual(
+      (category?.choices ?? []).map((choice) => choice.value),
+      ["not_received", "taking_too_long", "not_as_described", "damaged", "wrong_item"],
+    );
+  });
 });
 
 describe("buildAskBody ticket button", () => {
