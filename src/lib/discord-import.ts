@@ -529,6 +529,9 @@ export async function enrichDiscordPlan(
   const sharedPhoto = plan.candidates.length >= 2 && post.pictures.length === 1;
 
   // 1. OCR fallback: read the name/number off the photo, resolve it.
+  // On Vercel readImage rejects by design (tesseract's worker cannot
+  // load in serverless — see src/lib/ocr.ts) and vision gets its turn;
+  // the rejection is catchable, never a process-killing crash.
   for (const candidate of unmatched) {
     if (candidate.kind !== "unmatched") continue;
     for (const photoUrl of candidate.photos.slice(0, MAX_ENRICH_PHOTOS)) {

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import {
   buildPullRunStats,
+  finishPullRun,
   recordPullRun,
+  startPullRun,
   type PullRunChannel,
   type PullRunStats,
 } from "./discord-scrape-store";
@@ -156,5 +158,106 @@ describe("recordPullRun", () => {
     });
     assert.equal(logged.length, 1);
     assert.match(String(logged[0][0]), /failed to record pull run stats/);
+  });
+});
+
+// Open-at-start / finish-at-end — Dec 25: a tesseract worker crash
+// killed the pull before the old end-of-run insert, so the run left
+// no trace in Neon. The placeholder row makes a dead run visible.
+describe("startPullRun / finishPullRun", () => {
+  const realError = console.error;
+  let logged: unknown[][] = [];
+  after(() => {
+    console.error = realError;
+  });
+
+  it("opens a placeholder row with zero counts and a started marker, and returns its id", async () => {
+    const calls: { text: string; params: unknown[] }[] = [];
+    const id = await startPullRun({
+      query: async (text, params) => {
+        calls.push({ text, params });
+        return { id: 42 };
+      },
+    });
+    assert.equal(id, 42);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].text, /INSERT INTO discord_pull_runs/);
+    assert.match(calls[0].text, /RETURNING id/);
+    assert.deepEqual(calls[0].params, [
+      JSON.stringify([{ guild_id: "", channel_id: "", error: "run started — no completion recorded yet", timeout: false }]),
+    ]);
+  });
+
+  it("returns null and logs nothing when the table is missing", async () => {
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    logged = [];
+    const missingTable = Object.assign(new Error('relation "discord_pull_runs" does not exist'), { code: "42P01" });
+    const id = await startPullRun({
+      query: async () => {
+        throw missingTable;
+      },
+    });
+    assert.equal(id, null);
+    assert.deepEqual(logged, []);
+  });
+
+  it("returns null after logging any other open failure", async () => {
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    logged = [];
+    const id = await startPullRun({
+      query: async () => {
+        throw new Error("connection reset");
+      },
+    });
+    assert.equal(id, null);
+    assert.equal(logged.length, 1);
+    assert.match(String(logged[0][0]), /failed to open pull run stats row/);
+  });
+
+  it("finishes the opened row with the final stats — one row per run, no fresh insert", async () => {
+    const queries: { text: string; params: unknown[] }[] = [];
+    const inserts: { text: string; params: unknown[] }[] = [];
+    await finishPullRun(42, stats(), {
+      query: async (text, params) => {
+        queries.push({ text, params });
+        return { id: 42 };
+      },
+      insert: async (text, params) => {
+        inserts.push({ text, params });
+      },
+    });
+    assert.equal(queries.length, 1);
+    assert.match(queries[0].text, /UPDATE discord_pull_runs/);
+    assert.match(queries[0].text, /WHERE id = \$9/);
+    assert.match(queries[0].text, /RETURNING id/);
+    assert.deepEqual(queries[0].params, [1, 1, 10, 2, 3, 0, 1234, JSON.stringify([]), 42]);
+    assert.equal(inserts.length, 0);
+  });
+
+  it("falls back to a fresh insert when the opened row is gone", async () => {
+    const inserts: { text: string; params: unknown[] }[] = [];
+    await finishPullRun(42, stats(), {
+      query: async () => null,
+      insert: async (text, params) => {
+        inserts.push({ text, params });
+      },
+    });
+    assert.equal(inserts.length, 1);
+    assert.match(inserts[0].text, /INSERT INTO discord_pull_runs/);
+  });
+
+  it("inserts directly when there is no opened row (null id)", async () => {
+    const inserts: { text: string; params: unknown[] }[] = [];
+    await finishPullRun(null, stats(), {
+      insert: async (text, params) => {
+        inserts.push({ text, params });
+      },
+    });
+    assert.equal(inserts.length, 1);
+    assert.match(inserts[0].text, /INSERT INTO discord_pull_runs/);
   });
 });
