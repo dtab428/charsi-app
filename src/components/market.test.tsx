@@ -260,13 +260,13 @@ test("an empty auctions lane collapses to a quiet row, not a listing card", () =
   assert.ok(html.includes("sm:truncate"), "the message still truncates to one line at sm+");
 });
 
-test("a listing title gets a third line on narrow screens, two lines at sm+", () => {
-  // Round 1 used hand-rolled -webkit-box properties alongside `block`,
-  // which left the clamp unapplied — Dan's screenshot showed 3-line
-  // titles. The built-in line-clamp utility owns the display value.
-  // Two lines still chops long titles in the desk panel's ~190px row
-  // at 390px ("2007 POKEMON / ESPEON GOLD STAR…"), so narrow screens
-  // get a third line and sm+ keeps two.
+test("a live eBay title truncates to one line, with a chevron to expand it", () => {
+  // Dan Dec 25: the full eBay title runs long and makes every live row
+  // a different height, so live rows truncate to one line with an
+  // ellipsis — uniform height wins on a phone, and the card page
+  // already names the card. The full title is behind its own chevron,
+  // not the title itself: tapping the title still opens eBay, because
+  // the row is a link. Desktop hover still gets the full title.
   const row = {
     id: "bin-1",
     source: "ebay" as const,
@@ -281,11 +281,71 @@ test("a listing title gets a third line on narrow screens, two lines at sm+", ()
     order: 0,
   };
   const html = renderToStaticMarkup(<RowView row={row} />);
-  assert.ok(html.includes("line-clamp-3"), "title gets a third line below sm");
-  assert.ok(html.includes("sm:line-clamp-2"), "title keeps two lines at sm+");
-  assert.ok(html.includes("basis-full"), "the badge drops above the title below sm, so the title gets the full row");
-  assert.ok(html.includes("sm:flex-1"), "the badge sits beside the title again at sm+");
+  assert.ok(html.includes("flex-1 truncate"), "title truncates to one line with an ellipsis");
+  assert.ok(!html.includes("line-clamp-3"), "no three-line clamp on a live eBay title");
+  assert.ok(!html.includes("sm:line-clamp-2"), "no two-line clamp at sm+ either");
+  assert.ok(html.includes('title="Pokémon Umbreon/Noval ex 112/115 – Unseen Forces 2005 – Holo PSA 8"'), "full title on hover");
+  assert.ok(html.includes('role="button"'), "the expand affordance is its own control");
+  assert.ok(html.includes('aria-expanded="false"'), "collapsed by default");
+  assert.ok(html.includes("Show full title"), "the control says what it does");
   assert.ok(html.includes("Pokémon Umbreon/Noval ex 112/115"), "title text is still in the DOM");
+  assert.ok(html.includes("$3,093"), "price is still there");
+  assert.ok(html.includes("Listed 46h ago"), "date is still there");
+  assert.ok(html.includes("bg-[#c9503f]/25"), "eBay badge is still there");
+});
+
+test("a short live eBay title has no expand chevron", () => {
+  // The affordance only appears when the title actually truncates —
+  // a short title needs nothing expanded, so no control renders.
+  const row = {
+    id: "bin-2",
+    source: "ebay" as const,
+    label: "Espeon Gold Star PSA 8",
+    sub: "Buy It Now · Free shipping",
+    value: "$16,875",
+    when: "Listed 2h ago",
+    image: null,
+    href: "https://www.ebay.com/itm/2",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("flex-1 truncate"), "still one line");
+  assert.ok(!html.includes('role="button"'), "no expand control for a title that fits");
+  assert.ok(html.includes("Espeon Gold Star PSA 8"), "title text is still in the DOM");
+});
+
+test("a non-eBay feed row keeps the multi-line clamp and gets no chevron", () => {
+  // The one-line rule is for live eBay titles only. Reference rows
+  // ("TCGplayer market price") are short labels that never reach the
+  // clamp, and Charsi's own listing titles are never rendered here.
+  const row = {
+    id: "market",
+    source: "tcgplayer" as const,
+    label: "TCGplayer market price",
+    sub: "Espeon Gold Star · raw, Near Mint, from TCGplayer sales.",
+    value: "$1,900",
+    when: "Stale since May 18, 2026",
+    href: "https://www.tcgplayer.com/product/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const html = renderToStaticMarkup(<RowView row={row} />);
+  assert.ok(html.includes("line-clamp-3"), "non-eBay rows keep the three-line clamp below sm");
+  assert.ok(html.includes("sm:line-clamp-2"), "and the two-line clamp at sm+");
+  assert.ok(!html.includes('role="button"'), "no expand control on a non-eBay row");
+});
+
+test("the expand chevron never navigates to eBay", () => {
+  // The row is a link, so the chevron must swallow its own tap:
+  // without preventDefault the tap opens eBay instead of expanding,
+  // and without stopPropagation the anchor's handlers still fire.
+  const source = readFileSync(new URL("./market.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("event.preventDefault();"), "the toggle prevents the link navigation");
+  assert.ok(source.includes("event.stopPropagation();"), "the toggle stops the tap reaching the row link");
+  assert.ok(source.includes("setExpanded((current) => !current)"), "the toggle flips the expanded state");
 });
 
 test("thumbnail with an image renders the direct URL", () => {
