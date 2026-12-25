@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
 import { HEADER_PILL_LINKS, MENU_SECTIONS } from "@/lib/nav";
+import { sellerHref } from "@/lib/seller-profile";
 
 export type Me = {
   configured: boolean;
@@ -102,13 +103,16 @@ export function AccountMenu() {
     if (known && me?.user) {
       return (
         <div className={compact ? "flex flex-col items-start gap-2 border-t border-white/10 pt-3" : "flex items-center gap-2"}>
-          <span className="flex items-center gap-2">
+          {/* The avatar is the seller's public profile (v1: identity +
+              their listings) — same link on desktop and in the mobile
+              menu, since authBlock renders in both places. */}
+          <Link href={sellerHref(me.user.id)} className="flex items-center gap-2 rounded-full hover:opacity-80" aria-label={`${me.user.name}'s seller profile`}>
             {me.user.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={me.user.avatar} alt="" width={28} height={28} className="size-7 rounded-full" />
             ) : null}
             <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
-          </span>
+          </Link>
           <Button type="button" size="sm" variant="ghost" onClick={signOut}>
             Sign out
           </Button>

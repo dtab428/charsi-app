@@ -9,6 +9,7 @@ import { CardPicture } from "@/components/card-picture";
 import { ListingPhotos } from "@/components/listing-photos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certLookupUrl } from "@/lib/cert";
+import { sellerHref } from "@/lib/seller-profile";
 import { findPrinting } from "@/lib/printing";
 import { finishOf, listingPrice, money, releaseYear } from "@/lib/format";
 import { printLabel } from "@/lib/prints";
@@ -1051,7 +1052,10 @@ export function ListingDetail({
           ) : null}
           {feeFraming ? <p className="text-sm leading-relaxed text-[#b3a694]">{feeFraming}</p> : null}
           <p className="text-sm text-[#b3a694]">
-            Sold by {listing.sellerName}
+            Sold by{" "}
+            <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
+              {listing.sellerName}
+            </Link>
             {listing.productType === "card" || listing.productType === "physical_item"
               ? listing.quantity > 1
                 ? ` · ${listing.quantity} copies`
