@@ -1,9 +1,10 @@
 import { toPublic, type IndexedCatalog } from "./catalog";
 import { dbQuery } from "./db";
-import { isFreshEbayListing, searchEbayNew } from "./ebay";
+import { isFreshEbayListing, searchEbayNew, searchEbayNewForSealed } from "./ebay";
 import type { AlertListing } from "./email";
 import type { Favorite } from "./favorites-store";
 import { printLabel } from "./prints";
+import { findSealedProduct } from "./sealed";
 import type { Listing } from "./types";
 
 /**
@@ -214,6 +215,19 @@ export async function findNewEbayListings(
   const candidates: EbayCandidate[] = [];
   let checked = 0;
   for (const favorite of favorites) {
+    // A sealed favorite searches eBay for the product, not a card —
+    // same 15-minute cadence, same freshness window, same dedupe.
+    const sealed = findSealedProduct(favorite.cardId);
+    if (sealed) {
+      const result = await searchEbayNewForSealed(sealed, since);
+      checked += 1;
+      if (!result.ok) continue;
+      await recordEbayCheck(userId, favorite.cardId, favorite.printSlug);
+      for (const listing of result.listings) {
+        candidates.push({ favorite, listing });
+      }
+      continue;
+    }
     const raw = catalog.cards.find((card) => card.id === favorite.cardId);
     if (!raw) continue;
     const result = await searchEbayNew(toPublic(catalog, raw), favorite.printSlug || null, since, favorite.grade);
@@ -232,7 +246,7 @@ export async function findNewEbayListings(
   const fresh = filterNewEbayListings(candidates, sentIds, since);
   return {
     alertListings: fresh.map(({ favorite, listing }) => {
-      const cardName = catalog.cards.find((card) => card.id === favorite.cardId)?.name ?? favorite.cardId;
+      const cardName = findSealedProduct(favorite.cardId)?.name ?? catalog.cards.find((card) => card.id === favorite.cardId)?.name ?? favorite.cardId;
       return toAlertListing(listing, cardName, printLabel(favorite.printSlug || null));
     }),
     sentRows: fresh.map(({ favorite, listing }) => ({

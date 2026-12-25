@@ -20,6 +20,11 @@ export function printingName(slug: string): string {
     .join(" ");
 }
 
+import { isSealedProductId } from "./sealed-ids";
+
 export function cardHref(cardId: string, printing?: string | null): string {
+  // Sealed products live on their own page, not a card page — a
+  // wishlist tile or notification link for one must land on /sealed.
+  if (isSealedProductId(cardId)) return `/sealed/${cardId}`;
   return printing ? `/card/${cardId}/${printing}` : `/card/${cardId}`;
 }

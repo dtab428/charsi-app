@@ -7,6 +7,7 @@ import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
 import { notifyWatchersForListing } from "@/lib/notifications";
+import { findSealedProduct } from "@/lib/sealed";
 import { appOrigin } from "@/lib/session";
 import type { ListingStatus } from "@/lib/marketplace";
 import { DEFAULT_AUCTION_DURATION_DAYS, asAuctionDurationDays } from "@/lib/auctions";
@@ -171,7 +172,7 @@ export async function POST(request: Request) {
     const entries = await listCollection(checked.user.id);
     const entry = entries.find((candidate) => candidate.id === entryId);
     if (!entry) return Response.json({ error: "That copy isn’t in your collection." }, { status: 404 });
-    if (!getCatalog().cards.some((card) => card.id === entry.cardId)) {
+    if (!getCatalog().cards.some((card) => card.id === entry.cardId) && !findSealedProduct(entry.cardId)) {
       return Response.json({ error: "That card isn’t in the catalog." }, { status: 400 });
     }
     const photos = mergePhotos(uploaded, entry.slabPhotos ?? []);
