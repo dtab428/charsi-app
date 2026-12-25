@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  accountAgeLabel,
   computeReputationScore,
   discordAccountAgeDays,
   discordAccountCreatedAt,
   reputationBand,
+  reputationBandInfo,
+  reputationExplainer,
   reputationLine,
   type ReputationInputs,
 } from "./reputation";
@@ -94,5 +97,38 @@ describe("computeReputationScore", () => {
     const clean = reputationLine(computeReputationScore(inputs({ completedSales: 1 })));
     assert.match(clean, /1 completed sale$/);
     assert.doesNotMatch(clean, /dispute/);
+  });
+
+  it("band info gives each band its range and the next tier up", () => {
+    assert.deepEqual(reputationBandInfo(95), { band: "Highly trusted", min: 90, max: 100, nextBand: null, nextThreshold: null });
+    assert.deepEqual(reputationBandInfo(89), { band: "Trusted", min: 70, max: 89, nextBand: "Highly trusted", nextThreshold: 90 });
+    assert.deepEqual(reputationBandInfo(70), { band: "Trusted", min: 70, max: 89, nextBand: "Highly trusted", nextThreshold: 90 });
+    assert.deepEqual(reputationBandInfo(69), { band: "Building trust", min: 40, max: 69, nextBand: "Trusted", nextThreshold: 70 });
+    assert.deepEqual(reputationBandInfo(40), { band: "Building trust", min: 40, max: 69, nextBand: "Trusted", nextThreshold: 70 });
+    assert.deepEqual(reputationBandInfo(39), { band: "New seller", min: 0, max: 39, nextBand: "Building trust", nextThreshold: 40 });
+    assert.deepEqual(reputationBandInfo(0), { band: "New seller", min: 0, max: 39, nextBand: "Building trust", nextThreshold: 40 });
+  });
+
+  it("account age labels read under a month / months / years", () => {
+    assert.equal(accountAgeLabel(null), null);
+    assert.equal(accountAgeLabel(10), "under a month");
+    assert.equal(accountAgeLabel(100), "3 months");
+    assert.equal(accountAgeLabel(400), "1+ years");
+    assert.equal(accountAgeLabel(3650), "10+ years");
+  });
+
+  it("the explainer names the tier range, the four parts, and the next tier", () => {
+    // Dan's live case: 1 sale (4) + no disputes (30) + 10-year account (15) + no web roles (0) = 49.
+    const dans = computeReputationScore(inputs({ completedSales: 1, accountAgeDays: 3650 }));
+    assert.equal(dans.score, 49);
+    const explained = reputationExplainer(dans);
+    assert.equal(explained.tier, "Building trust is the 40–69 reputation tier.");
+    assert.equal(explained.parts, "Sales 4/40 · Disputes 30/30 · Account age 15/15 · Roles 0/15 (roles are only counted in Discord, not on the web).");
+    assert.equal(explained.next, "Trusted starts at 70 — each completed sale adds 4 points, up to 40.");
+    const top = reputationExplainer(computeReputationScore(inputs({ completedSales: 12, accountAgeDays: 900, roles: ["Seller", "Trial Helper"] })));
+    assert.equal(top.next, "This is the top tier.");
+    const fresh = reputationExplainer(computeReputationScore(inputs()));
+    assert.equal(fresh.tier, "New seller is the 0–39 reputation tier.");
+    assert.equal(fresh.next, "Building trust starts at 40 — each completed sale adds 4 points, up to 40.");
   });
 });

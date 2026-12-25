@@ -109,6 +109,7 @@ export default async function ListingPage({
           paymentMode={paymentMode}
           canPayNow={canPayNow}
           sellerReputation={reputation ? reputationLine(reputation) : null}
+          sellerReputationScore={reputation}
           orderUnpaid={orderUnpaid}
           drop={drop}
           highlightOfferId={highlightOfferId}
