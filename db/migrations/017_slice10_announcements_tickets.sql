@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   reporter_name TEXT NOT NULL DEFAULT '',
   subject TEXT NOT NULL DEFAULT '',
   message TEXT NOT NULL,
-  listing_id TEXT REFERENCES listings (id),
+  listing_id UUID REFERENCES listings (id),
   order_id UUID REFERENCES orders (id),
   source TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web', 'discord', 'ask')),
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'assigned', 'closed')),
