@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  canonicalSaleFromSold,
   charsiInternalSale,
+  ingestEbaySalesForCard,
   ingestHouseSalesForCard,
   priceSaleRowForCanonical,
   recordCharsiInternalSale,
   removeCharsiInternalSale,
+  sourceItemIdForCanonical,
   storeCanonicalSales,
 } from "./sales-ingest";
 import type { CanonicalSale } from "./sales-adapters";
@@ -107,18 +110,22 @@ test("storeCanonicalSales inserts the extended columns and counts dropped rows",
   assert.equal(result.dropped, 1);
   assert.deepEqual(result.perSource, { goldin: 1 });
   assert.match(seen[0]?.sql ?? "", /buyer_premium_cents/);
-  assert.match(seen[0]?.sql ?? "", /ON CONFLICT \(item_id\) DO NOTHING/);
+  assert.match(seen[0]?.sql ?? "", /verified/);
+  assert.match(seen[0]?.sql ?? "", /source_item_id/);
+  // Bare ON CONFLICT DO NOTHING: either the item_id primary key or
+  // the (source, source_item_id) unique index dedupes silently.
+  assert.match(seen[0]?.sql ?? "", /ON CONFLICT DO NOTHING/);
   assert.ok((seen[0]?.params as unknown[]).includes(122_000));
 });
 
-test("storeCanonicalSales falls back to the legacy columns on a pre-025 database", async () => {
+test("storeCanonicalSales falls back through the 033 → 025 → legacy columns on an old database", async () => {
   const seen: string[] = [];
   let calls = 0;
   const fakeQuery = async <T>(sql: string): Promise<T[]> => {
     calls += 1;
     seen.push(sql);
-    if (calls === 1) {
-      const error = new Error('column "buyer_premium_cents" does not exist') as Error & { code: string };
+    if (calls <= 2) {
+      const error = new Error('column "verified" does not exist') as Error & { code: string };
       error.code = "42703";
       throw error;
     }
@@ -126,8 +133,11 @@ test("storeCanonicalSales falls back to the legacy columns on a pre-025 database
   };
   const result = await storeCanonicalSales("fossil-4::normal", "PSA-8", "fossil-4", [canonical()], { query: fakeQuery as never });
   assert.equal(result.stored, 1);
-  assert.equal(calls, 2);
-  assert.doesNotMatch(seen[1] ?? "", /buyer_premium_cents/);
+  assert.equal(calls, 3);
+  assert.match(seen[0] ?? "", /verified/);
+  assert.match(seen[1] ?? "", /buyer_premium_cents/);
+  assert.doesNotMatch(seen[1] ?? "", /verified/);
+  assert.doesNotMatch(seen[2] ?? "", /buyer_premium_cents/);
 });
 
 test("storeCanonicalSales with no database stores nothing and returns 0", async () => {
@@ -302,6 +312,8 @@ test("ingestHouseSalesForCard fetches all three houses and stores the usable row
     {
       fetchCompsApi: async (source) => (source === "goldin" ? { items: [goldinRaw] } : { items: [fanaticsRaw] }),
       fetchReefApi: async () => ({ ok: true, data: { items: [heritageRaw] } }),
+      // No live grader pages in tests: the Fanatics cert stays unverified.
+      certDeps: { fetchPage: async () => ({ ok: false, status: 0, text: async () => "" }), delayMs: 0 },
       store: (async (_key: string, _scope: string, _cardId: string, sales: CanonicalSale[]) => {
         stored.push({ sales });
         return { stored: sales.length, dropped: 0, perSource: {} };
@@ -330,4 +342,138 @@ test("ingestHouseSalesForCard degrades per house: one failing house never fails 
     },
   );
   assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 });
+});
+
+test("canonicalSaleFromSold: an eBay sale maps onto the canonical record, uncerted and unverified", () => {
+  const sale = canonicalSaleFromSold(
+    { itemId: "123", title: "Dragonite PSA 8", priceCents: 250_00, soldAt: "2026-12-01T12:00:00Z", url: "https://www.ebay.com/itm/123", flags: [], bestOfferAccepted: false },
+    { company: "PSA", grade: "8" },
+  );
+  assert.ok(sale);
+  assert.equal(sale.source, "soldcomps");
+  assert.equal(sale.allInPriceCents, 25_000);
+  assert.equal(sale.hammerPriceCents, 25_000);
+  assert.equal(sale.isGraded, true);
+  assert.equal(sale.grader, "PSA");
+  assert.equal(sale.grade, "8");
+  // SoldComps carries no cert: never invented, flagged missing.
+  assert.equal(sale.certNumber, null);
+  assert.equal(sale.certMissing, true);
+  // An accepted best offer lands at the accepted price, never the list price.
+  const offer = canonicalSaleFromSold(
+    { itemId: "124", title: "Dragonite PSA 8", priceCents: 240_00, soldAt: null, url: null, flags: [], bestOfferAccepted: true },
+    { company: "PSA", grade: "8" },
+  );
+  assert.equal(offer?.saleType, "best_offer_accepted");
+  assert.equal(offer?.allInPriceCents, 24_000);
+  // Raw sales carry no grade and no cert-missing flag.
+  const raw = canonicalSaleFromSold(
+    { itemId: "125", title: "Dragonite", priceCents: 5_000, soldAt: null, url: null, flags: [], bestOfferAccepted: false },
+    null,
+  );
+  assert.equal(raw?.isGraded, false);
+  assert.equal(raw?.certMissing, false);
+  // Junk, priceless, and id-less sales never reach the funnel.
+  assert.equal(
+    canonicalSaleFromSold({ itemId: "126", title: "lot", priceCents: 5_000, soldAt: null, url: null, flags: ["lot"], bestOfferAccepted: false }, null),
+    null,
+  );
+  assert.equal(
+    canonicalSaleFromSold({ itemId: "127", title: "x", priceCents: null, soldAt: null, url: null, flags: [], bestOfferAccepted: false }, null),
+    null,
+  );
+  assert.equal(
+    canonicalSaleFromSold({ itemId: null, title: "x", priceCents: 5_000, soldAt: null, url: null, flags: [], bestOfferAccepted: false }, null),
+    null,
+  );
+});
+
+test("sourceItemIdForCanonical strips the source prefix; eBay ids are already bare", () => {
+  assert.equal(sourceItemIdForCanonical(canonical({ itemId: "goldin:test:1" })), "test:1");
+  assert.equal(sourceItemIdForCanonical(canonical({ itemId: "fanatics:abc", source: "fanatics" })), "abc");
+  assert.equal(sourceItemIdForCanonical(canonical({ itemId: "123", source: "soldcomps" })), "123");
+});
+
+test("priceSaleRowForCanonical carries verified + source_item_id and maps soldcomps to the eBay marketplace", () => {
+  const row = priceSaleRowForCanonical(canonical({ verified: true }), "fossil-4::normal", "PSA-8", "fossil-4");
+  assert.equal(row?.verified, true);
+  assert.equal(row?.sourceItemId, "test:1");
+  const ebay = priceSaleRowForCanonical(
+    canonical({ itemId: "123", source: "soldcomps", certNumber: null, certMissing: true }),
+    "fossil-4::normal",
+    "PSA-8",
+    "fossil-4",
+  );
+  assert.equal(ebay?.marketplace, "ebay");
+  assert.equal(ebay?.source, "soldcomps");
+  assert.equal(ebay?.verified, false);
+  assert.equal(ebay?.sourceItemId, "123");
+  // Verified defaults to false, never auto-verified.
+  assert.equal(priceSaleRowForCanonical(canonical(), "fossil-4::normal", "PSA-8", "fossil-4")?.verified, false);
+});
+
+test("ingestEbaySalesForCard stores SoldComps sales through the funnel and reports a wall", async () => {
+  const stored: CanonicalSale[][] = [];
+  const counts = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
+    fetchSold: (async () => ({
+      configured: true as const,
+      medianCents: 25_000,
+      p25Cents: 24_000,
+      p75Cents: 26_000,
+      count: 1,
+      items: [
+        { itemId: "123", title: "Dragonite PSA 8", priceCents: 25_000, soldAt: "2026-12-01T12:00:00Z", url: "https://www.ebay.com/itm/123", flags: [], bestOfferAccepted: false },
+      ],
+      walled: false,
+    })) as never,
+    store: (async (_key: string, _scope: string, _cardId: string, sales: CanonicalSale[]) => {
+      stored.push(sales);
+      return { stored: sales.length, dropped: 0, perSource: { soldcomps: sales.length } };
+    }) as never,
+  });
+  assert.deepEqual(counts, { stored: 1, dropped: 0, walled: false, configured: true });
+  assert.equal(stored[0]?.[0]?.source, "soldcomps");
+  assert.equal(stored[0]?.[0]?.allInPriceCents, 25_000);
+
+  const walled = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
+    fetchSold: (async () => ({ configured: true as const, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], walled: true })) as never,
+    store: (async () => { throw new Error("must not store on a wall"); }) as never,
+  });
+  assert.deepEqual(walled, { stored: 0, dropped: 0, walled: true, configured: true });
+
+  const unconfigured = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
+    fetchSold: (async () => ({ configured: false as const })) as never,
+  });
+  assert.deepEqual(unconfigured, { stored: 0, dropped: 0, walled: false, configured: false });
+});
+
+test("ingestHouseSalesForCard throws out a cert mismatch and keeps the rest", async () => {
+  const stored: CanonicalSale[][] = [];
+  const fanaticsRaw = {
+    source: "fanatics",
+    title: "Dragonite PSA 9",
+    price: 200,
+    price_paid: 200,
+    last_sold: "2026-12-19T04:00:00Z",
+    format: "AUCTION",
+    bids: 9,
+    url: "https://www.fanaticscollect.com/weekly/dragonite-psa-9",
+    authenticity: { basis: "graded", verified: true, grader: "PSA", grade: "9", cert_number: "20368562" },
+    raw: { auction_type: "WEEKLY", bid_count: 9, hammer_price: 180, price_incl_bp: 200, buyer_premium_pct: 11.1 },
+  };
+  const counts = await ingestHouseSalesForCard(dragonite(), null, { company: "PSA", grade: "9" }, {
+    fetchCompsApi: async (source) => (source === "fanatics" ? { items: [fanaticsRaw] } : { items: [] }),
+    fetchReefApi: async () => null,
+    // The grader's record says PSA 8 for this cert — the PSA 9 title is a mismatch, thrown out.
+    certDeps: {
+      fetchPage: async () => ({ ok: true, status: 200, text: async () => '<html>{"grade": "8"}</html>' }),
+      delayMs: 0,
+    },
+    store: (async (_key: string, _scope: string, _cardId: string, sales: CanonicalSale[]) => {
+      stored.push(sales);
+      return { stored: sales.length, dropped: 0, perSource: {} };
+    }) as never,
+  });
+  assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 1 });
+  assert.equal(stored.length, 0);
 });

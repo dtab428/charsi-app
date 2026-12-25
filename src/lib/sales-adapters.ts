@@ -38,7 +38,7 @@ import type { PublicCard } from "./types";
  * `authenticity.cert_number` as null on every Goldin row).
  */
 
-export type SaleSource = "ebay" | "goldin" | "fanatics" | "heritage" | "charsi_internal";
+export type SaleSource = "ebay" | "soldcomps" | "goldin" | "fanatics" | "heritage" | "charsi_internal";
 
 /** Auction tier, Goldin-style. Fanatics uses the same words in upper case. */
 export type AuctionTier = "Weekly" | "Elite" | "Thematic" | "Fixed_Price" | "Monthly" | "Premier" | null;
@@ -88,6 +88,13 @@ export type CanonicalSale = {
   paymentConfirmed: boolean | null;
   /** True when the published price is the house's estimate, not a posted final price (Fanatics Premier lots). Estimates never enter comps. */
   isEstimate: boolean;
+  /**
+   * Slice 18B (§34.3): true only when the cert check passed for this
+   * sale — the grader's record showed this cert at this grade. Absent
+   * or false means unverified, never auto-verified; the store defaults
+   * it to false and migration 033 carries it as `verified`.
+   */
+  verified?: boolean;
 };
 
 function asCents(value: unknown): number | null {

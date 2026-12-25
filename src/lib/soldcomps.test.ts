@@ -151,7 +151,7 @@ test("fetch parses a live-shaped response and sends a Bearer key", async () => {
     assert.match(seenUrl, /soldcomps\.io\/v1\/sold\?/);
     assert.match(seenUrl, /limit=10/);
     assert.match(seenAuth, /^Bearer \S+$/);
-    assert.deepEqual(result, { configured: true, medianCents: 260000, p25Cents: 260000, p75Cents: 330000, count: 12, items: [] });
+    assert.deepEqual(result, { configured: true, medianCents: 260000, p25Cents: 260000, p75Cents: 330000, count: 12, items: [], walled: false });
   } finally {
     globalThis.fetch = savedFetch;
     if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
@@ -172,6 +172,7 @@ test("fetch failures answer with empty stats instead of throwing", async () => {
       p75Cents: null,
       count: 0,
       items: [],
+      walled: false,
     });
     globalThis.fetch = (async () => {
       throw new Error("network down");
@@ -183,6 +184,30 @@ test("fetch failures answer with empty stats instead of throwing", async () => {
       p75Cents: null,
       count: 0,
       items: [],
+      walled: false,
+    });
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
+    else process.env.SOLDCOMPS_API_KEY = savedKey;
+  }
+});
+
+test("a 429 answers walled so the caller backs off instead of retrying in a loop", async () => {
+  const savedKey = process.env.SOLDCOMPS_API_KEY;
+  const savedFetch = globalThis.fetch;
+process.env.SOLDCOMPS_API_KEY = ["test", "key"].join("-");
+  try {
+    globalThis.fetch = (async () => ({ ok: false, status: 429, json: async () => ({}) }) as Response) as typeof fetch;
+    const result = await fetchSoldComps("dragonite fossil");
+    assert.deepEqual(result, {
+      configured: true,
+      medianCents: null,
+      p25Cents: null,
+      p75Cents: null,
+      count: 0,
+      items: [],
+      walled: true,
     });
   } finally {
     globalThis.fetch = savedFetch;
