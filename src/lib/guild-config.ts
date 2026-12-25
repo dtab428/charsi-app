@@ -262,6 +262,33 @@ export function storefrontStyle(branding: GuildBranding): Record<string, string>
   return style;
 }
 
+/** Pure: the letter a storefront tile shows when a server has no icon at all — first letter or digit of the name, else "?". */
+export function serverInitial(name: string): string {
+  const match = name.match(/[A-Za-z0-9]/);
+  return match ? match[0].toUpperCase() : "?";
+}
+
+/**
+ * The icon a storefront shows: the custom branding icon when one was set,
+ * else the server's real Discord guild icon, fetched live so a server that
+ * changes its icon picks it up without re-enlisting (the seeded test server
+ * never got a branding icon, so this is what puts its avatar on /servers).
+ * Returns null when neither exists — the caller renders a letter tile from
+ * serverInitial(). A slow or failing Discord read falls back to null after
+ * 3s instead of stalling the page.
+ */
+export async function resolveStorefrontIconUrl(config: Pick<GuildConfig, "guildId" | "branding">): Promise<string | null> {
+  if (config.branding.iconUrl) return config.branding.iconUrl;
+  const guild = await Promise.race([
+    fetchGuild(config.guildId),
+    new Promise<null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 3000);
+      timer.unref?.();
+    }),
+  ]);
+  return guildIconUrl(config.guildId, guild?.icon ?? null);
+}
+
 /** Pure: when the free pilot ends, or null when the server is not on a pilot. */
 export function pilotEndsAt(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">): Date | null {
   if (config.billingStatus !== "pilot" || !config.pilotStartedAt) return null;
