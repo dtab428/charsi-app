@@ -22,3 +22,18 @@ test("listing detail main price keeps Best Offer for a priceless listing", () =>
     "priceless listing must stay Best Offer, never $0 or a bare conversion",
   );
 });
+
+// Fee blurb (Dan, Dec 25): the ~5% fee framing does not belong on the
+// listing page — the buyer just sees the price. Fee language lives only
+// where seller fees are relevant (checkout, listing creation, seller
+// views, pricing page). The account-page seller verification form keeps
+// its own copy; the listing detail must not render one at all.
+test("listing detail carries no fee blurb", () => {
+  const source = readFileSync(new URL("./listing-detail.tsx", import.meta.url), "utf8");
+  assert.ok(!source.includes("feeFraming"), "no fee-framing prop on the listing detail");
+  assert.ok(!source.includes("About 5% total"), "no fee framing copy on the listing page");
+  assert.ok(!source.includes("Stripe processing"), "no Stripe fee copy on the listing page");
+  const page = readFileSync(new URL("../app/listings/[id]/page.tsx", import.meta.url), "utf8");
+  assert.ok(!page.includes("feeFraming"), "listing page must not pass a fee framing to the detail");
+  assert.ok(!page.includes("feeFramingLine"), "listing page must not import the fee framing line");
+});

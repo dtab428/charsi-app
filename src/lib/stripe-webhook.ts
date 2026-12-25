@@ -242,8 +242,8 @@ export type CompletedSaleOrderInput = {
 };
 
 /**
- * Pure: the order row for a completed sale — the 1% per-sale take
- * (fees.ts, decided Dec 22) recorded on the order at creation, so the
+ * Pure: the order row for a completed sale — the 2% per-sale take
+ * (fees.ts, decided Dec 23) recorded on the order at creation, so the
  * seller's take and Charsi's fee are on the record from the start.
  * The checkout route and the webhook fallback below both build the
  * order this way; the fee is never recomputed anywhere else.
@@ -374,7 +374,7 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
     // The checkout route normally creates the order first; this is the
     // fallback for a session created before this code existed. Created
     // unpaid, then the shared path below marks it paid with the payment
-    // details. The 1% per-sale take is recorded on the order here, the
+    // details. The 2% per-sale take is recorded on the order here, the
     // same way the checkout route records it (orderInputForCompletedSale).
     // A drop claim order (slice 13) carries its claim id so the paid
     // path below pays one unit instead of the whole listing.
