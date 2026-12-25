@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { getOrCreateStripeCustomer } from "@/lib/connect";
 import { getGuildConfig } from "@/lib/guild-config";
 import { markSubscriptionRequested } from "@/lib/server-billing";
 import { appOrigin, currentUser } from "@/lib/session";
-import { createServerSubscription, StripeNotTestModeError } from "@/lib/server-subscription";
+import { createServerSubscription, firstChargeDateLabel, StripeNotTestModeError, SubscriptionNeedsCardError } from "@/lib/server-subscription";
 import { stripeStatus } from "@/lib/stripe";
+import { verifyPaymentMethodForCustomer } from "@/lib/saved-payment-methods";
 
 /**
  * POST /api/servers/[guildId]/subscription — set up the $19/month
@@ -13,6 +15,14 @@ import { stripeStatus } from "@/lib/stripe";
  * reports; nothing here ever charges a card — the trial means the
  * first charge is 30 days out, and no live payments move until the
  * §17.4 dispute/chargeback design is decided.
+ *
+ * THE TRIAL STILL TAKES A CARD (Dan Dec 25, 2026, ~03:50am): the
+ * request must name a payment method — a saved card
+ * (paymentMethodId) or one just added through the SetupIntent flow.
+ * The card is verified against the caller's Stripe customer, then
+ * set as the subscription's default_payment_method, so billing
+ * starts automatically at trial end unless cancelled. Without a
+ * card the route answers 409 and nothing is created.
  *
  * Pre-launch production has no Stripe keys yet, so there is no wall
  * telling the owner to go elsewhere: the same form, the same page,
@@ -65,8 +75,41 @@ export async function POST(request: Request, { params }: { params: Promise<{ gui
     return done(true);
   }
 
+  // The trial still takes a card: the request must name a payment
+  // method (a saved card, or one just added through the SetupIntent
+  // flow). The join form posts it as a field; JSON callers send it
+  // as { paymentMethodId }. No card → 409, nothing is created.
+  let paymentMethodId = "";
   try {
-    const result = await createServerSubscription({ guildId, ownerId: user.id, guildName: config.name });
+    const contentType = request.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const body = (await request.json().catch(() => null)) as { paymentMethodId?: unknown } | null;
+      if (typeof body?.paymentMethodId === "string") paymentMethodId = body.paymentMethodId.trim();
+    } else {
+      const form = await request.formData().catch(() => null);
+      const field = form?.get("paymentMethodId");
+      if (typeof field === "string") paymentMethodId = field.trim();
+    }
+  } catch {
+    paymentMethodId = "";
+  }
+  if (!paymentMethodId) {
+    const firstCharge = firstChargeDateLabel();
+    return fail(
+      409,
+      `Add a card first — the free 30-day pilot needs a card on file. Nothing is charged until ${firstCharge}, and billing starts automatically then unless you cancel.`,
+    );
+  }
+  const customerId = await getOrCreateStripeCustomer(user.id).catch(() => null);
+  if (customerId) {
+    const verified = await verifyPaymentMethodForCustomer(paymentMethodId, customerId).catch(() => null);
+    if (!verified) {
+      return fail(400, "That card couldn’t be verified — it may belong to another account. Pick a saved card or add a new one.");
+    }
+  }
+
+  try {
+    const result = await createServerSubscription({ guildId, ownerId: user.id, guildName: config.name, paymentMethodId });
     if (wantsJson) {
       return NextResponse.json({ ok: true, created: result.created, subscriptionId: result.subscriptionId, guildId });
     }
@@ -77,6 +120,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ gui
       // plan rather than showing the owner a wall.
       await markSubscriptionRequested(guildId).catch(() => null);
       return done(true);
+    }
+    if (error instanceof SubscriptionNeedsCardError) {
+      return fail(409, error.message);
     }
     return fail(500, "Could not set up the subscription. Your 30-day pilot still runs — try again.");
   }
