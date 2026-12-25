@@ -136,6 +136,9 @@ test("hide-the-estimate: sales disagreeing by multiples hide the estimate, never
   assert.equal(summary.medianCents, null);
   assert.equal(summary.weightedMedianCents, null);
   assert.equal(summary.disagreementRatio, 20);
+  // The header aggregate keeps the plain median even when the
+  // estimate hides — shown with the range, never as a lone estimate.
+  assert.equal(summary.medianCentsUnfiltered, 105_000);
   // The absence is explainable, not silent: count, low/high, and the thin-market flag still report.
   assert.equal(summary.saleCount, 2);
   assert.equal(summary.lowCents, 10_000);
@@ -153,6 +156,7 @@ test("hide-the-estimate: a 3x spread hides it, a 2.9x spread does not", () => {
   );
   assert.equal(wide.estimateHidden, true);
   assert.equal(wide.medianCents, null);
+  assert.equal(wide.medianCentsUnfiltered, 200_000);
   const narrow = compSummary(
     [input({ priceCents: 100_000 }), input({ priceCents: 290_000 })],
     "PSA-8",
@@ -160,10 +164,12 @@ test("hide-the-estimate: a 3x spread hides it, a 2.9x spread does not", () => {
   );
   assert.equal(narrow.estimateHidden, false);
   assert.equal(narrow.medianCents, 195_000);
+  assert.equal(narrow.medianCentsUnfiltered, 195_000);
   // A lone sale cannot disagree with itself.
   const single = compSummary([input({ priceCents: 100_000 })], "PSA-8", AS_OF);
   assert.equal(single.estimateHidden, false);
   assert.equal(single.medianCents, 100_000);
+  assert.equal(single.medianCentsUnfiltered, 100_000);
 });
 
 test("comp window runs three years back, keeping the recency weights", () => {

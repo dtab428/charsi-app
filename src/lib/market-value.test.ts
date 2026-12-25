@@ -20,6 +20,7 @@ function summary(overrides: Partial<CompSummary> = {}): CompSummary {
   return {
     gradeScope: "PSA-8",
     medianCents: 100000,
+    medianCentsUnfiltered: 100000,
     weightedMedianCents: 100000,
     lowCents: 80000,
     highCents: 120000,
