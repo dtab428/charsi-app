@@ -15,6 +15,7 @@ import { money } from "@/lib/format";
 import { gradeScope } from "@/lib/grade-scope";
 import { printKey } from "@/lib/prints";
 import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
+import { Tooltip } from "./tooltip";
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
 import { preparePhotoFile } from "@/lib/photo-compress";
@@ -95,7 +96,7 @@ export function gradedValueLine(entry: Entry, comp: GradedComp | undefined, load
         : "";
     return `Recorded sales disagree too much for a comp estimate${range}.`;
   }
-  if (comp && comp.saleCount === 0) return `${NO_RECORDED_SALES_HEADING} ${NO_RECORDED_SALES_BODY}`;
+  if (comp && comp.saleCount === 0) return NO_RECORDED_SALES_HEADING;
   return null;
 }
 
@@ -295,7 +296,17 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
           </p>
         ) : null}
         {entry.kind === "graded" ? (
-          gradedLine ? <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">{gradedLine}</p> : null
+          gradedLine ? (
+            <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">
+              {gradedLine}
+              {gradedLine === NO_RECORDED_SALES_HEADING ? (
+                <>
+                  {" "}
+                  <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
+                </>
+              ) : null}
+            </p>
+          ) : null
         ) : value != null ? (
           <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p>
         ) : null}

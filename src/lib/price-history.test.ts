@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString } from "./price-history";
+import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString, twinSalesKeys } from "./price-history";
 import type { SoldSale } from "./soldcomps";
 import type { CollectionEntry } from "./collection-store";
 
@@ -196,4 +196,42 @@ test("an unparseable sold date keeps the sale but drops the date", () => {
   const row = saleRowFromSold(soldSale({ soldAt: "yesterday-ish" }), "fossil-4::1st-edition-holo", "PSA-8", "fossil-4");
   assert.equal(row?.soldAt, null);
   assert.equal(row?.gradeScope, "PSA-8");
+});
+
+const SKYRIDGE_CATALOG = [
+  { id: "ecard3-32", set: "ecard3", name: "Umbreon", rarity: "Rare" },
+  { id: "ecard3-H30", set: "ecard3", name: "Umbreon", rarity: "Rare Holo" },
+];
+
+test("twin sales keys: a holo request on the non-holo card retries the holo twin, same slug then its normal print", () => {
+  assert.deepEqual(twinSalesKeys("ecard3-32::holo", SKYRIDGE_CATALOG), ["ecard3-H30::holo", "ecard3-H30::normal"]);
+});
+
+test("twin sales keys: the holo card itself covers its own holo — no fallback, never blended", () => {
+  assert.deepEqual(twinSalesKeys("ecard3-H30::holo", SKYRIDGE_CATALOG), []);
+});
+
+test("twin sales keys: a normal request never falls back — the card's own print is itself", () => {
+  assert.deepEqual(twinSalesKeys("ecard3-32::normal", SKYRIDGE_CATALOG), []);
+  assert.deepEqual(twinSalesKeys("ecard3-H30::normal", SKYRIDGE_CATALOG), []);
+});
+
+test("twin sales keys: a reverse request on the holo card retries the non-holo twin; on the main card it stays put", () => {
+  assert.deepEqual(twinSalesKeys("ecard3-H30::reverse-holo", SKYRIDGE_CATALOG), ["ecard3-32::reverse-holo"]);
+  assert.deepEqual(twinSalesKeys("ecard3-32::reverse-holo", SKYRIDGE_CATALOG), []);
+});
+
+test("twin sales keys: Dragonite's Rare Holo #9 covers its own holo — no fallback to #43", () => {
+  const catalog = [
+    { id: "ex8-43", set: "ex8", name: "Dragonite", rarity: "Rare" },
+    { id: "ex8-9", set: "ex8", name: "Dragonite", rarity: "Rare Holo" },
+  ];
+  assert.deepEqual(twinSalesKeys("ex8-9::holo", catalog), []);
+  assert.deepEqual(twinSalesKeys("ex8-43::normal", catalog), []);
+});
+
+test("twin sales keys: unknown card, no twin in the catalog, and garbage keys give no candidates", () => {
+  assert.deepEqual(twinSalesKeys("ecard3-99::holo", SKYRIDGE_CATALOG), []);
+  assert.deepEqual(twinSalesKeys("ecard3-32::holo", [SKYRIDGE_CATALOG[0]]), []);
+  assert.deepEqual(twinSalesKeys("not-a-print-key", SKYRIDGE_CATALOG), []);
 });

@@ -3,6 +3,7 @@ import { getLatestSold, type PriceHistoryRow } from "@/lib/price-history";
 import { parsePrintKey, printLabel } from "@/lib/prints";
 import type { PublicCard } from "@/lib/types";
 import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
+import { Tooltip } from "./tooltip";
 
 /**
  * Recent sold prices for one print, from the cached price_history table
@@ -13,11 +14,9 @@ import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sal
  * Attribution is required wherever sold prices appear: "Sold data by
  * SoldComps.io" with a followed link, plus the note that sold prices are
  * not a guaranteed price — so it only renders when a row exists. With
- * no rows yet, the empty state says plainly that collection is gradual
- * and hottest-first, so the card may simply not have been covered yet —
- * that doesn't mean it never sells. Always show the median and let the
- * reader eyeball the range — a few wrong rows slip into any keyword
- * search.
+ * no rows yet, the empty state is just "No sales recorded yet." — the
+ * gradual-collection explanation lives one tap/hover away in a tooltip
+ * (Dan Dec 25 ~3:11pm), not a paragraph on every card.
  *
  * RecentSoldsView is the pure presentational half — data in, markup
  * out — so tests render every state without a database. RecentSolds
@@ -46,10 +45,9 @@ export function RecentSoldsView({ printKey, row }: { printKey: string; row: Pric
           ) : null}
         </>
       ) : (
-        <>
-          <p className="text-sm leading-relaxed text-[#f3ecdf]">{NO_RECORDED_SALES_HEADING}</p>
-          <p className="mt-1 text-sm leading-relaxed text-[#b3a694]">{NO_RECORDED_SALES_BODY}</p>
-        </>
+        <p className="text-sm leading-relaxed text-[#f3ecdf]">
+          {NO_RECORDED_SALES_HEADING} <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
+        </p>
       )}
       {row ? (
         <>

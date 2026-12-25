@@ -3,7 +3,9 @@ import { COMP_WINDOW_DAYS } from "./comp-engine";
 import { orderSeriesByHeat, SOLD_COMPS_REFRESH_PRICES_SHARE, type HeatSignal } from "./collector-rules";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./db";
-import { printKey } from "./prints";
+import { finishTwins } from "./facts";
+import { finishOf } from "./format";
+import { parsePrintKey, printKey } from "./prints";
 import { buildSoldQuery, fetchSoldComps, soldCompsConfigured, type SoldGrade, type SoldSale } from "./soldcomps";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
@@ -358,16 +360,66 @@ export async function storeSales(
 }
 
 /**
- * Stored individual sales for one print + grade scope, oldest first,
- * within the last `days` days (default 3 years, §34.5). Dateless rows are included —
- * the chart skips them as dots, but callers that count sales may want
- * them. A missing table (migration 012 not applied yet) answers [].
- * On a pre-025 database the new columns read as null (legacy select)
- * instead of failing the chart until Dan pastes migration 025.
+ * Finish-twin fallback keys for a sales lookup (Skyridge Umbreon,
+ * Dec 25 2026): the price feed reports a `holofoil` variant for the
+ * non-holo catalog card (ecard3-32) with no price and no product URL,
+ * while the real holo print is the sibling card ecard3-H30 — whose
+ * only feed variant slugs to `normal`, which is also the slug the
+ * seed collectors store under. An exact print-key lookup therefore
+ * misses even though the sales are stored. When the requested card's
+ * own rarity cannot be the print for the requested finish, the print
+ * lives on the finish-twin sibling, so the lookup retries there.
+ *
+ * Never blends distinct prints: the gate is the card's own rarity
+ * (a Rare Holo card covers its own holo — Dragonite #9 never falls
+ * back to #43), the twin must be the print for that finish (a holo
+ * twin for a holo request, a non-holo twin for a reverse request —
+ * H-cards have no reverse holo), the grade scope is never relaxed,
+ * and the fallback only fires when the exact key has zero rows.
+ * A `normal` request never falls back: the card's own print is
+ * itself, and the twin's `::normal` rows would be a different print.
  */
-export async function getPriceSales(key: string, scope: string = "raw", days = COMP_WINDOW_DAYS): Promise<PriceSaleRow[]> {
+export function twinSalesKeys(
+  printKeyValue: string,
+  cards: ReadonlyArray<{ id: string; set: string; name: string; rarity?: string | null }>,
+): string[] {
+  const parsed = parsePrintKey(printKeyValue);
+  if (!parsed) return [];
+  const finish = finishOf(parsed.slug);
+  if (finish !== "holo" && finish !== "reverse") return [];
+  const card = cards.find((entry) => entry.id === parsed.cardId);
+  if (!card) return [];
+  const isHoloCard = /holo/i.test(card.rarity ?? "");
+  // The card itself is the print for this finish — no fallback.
+  if (finish === "holo" && isHoloCard) return [];
+  if (finish === "reverse" && !isHoloCard) return [];
+  const twins = cards.filter(
+    (entry) =>
+      entry.id !== card.id &&
+      entry.set === card.set &&
+      entry.name.toLowerCase() === card.name.toLowerCase() &&
+      finishTwins(card.rarity ?? "", entry.rarity ?? "") &&
+      (finish === "holo"
+        ? /holo/i.test(entry.rarity ?? "") && !/reverse/i.test(entry.rarity ?? "")
+        : !/holo/i.test(entry.rarity ?? "")),
+  );
+  const keys: string[] = [];
+  for (const twin of twins) {
+    const sameSlug = printKey(twin.id, parsed.slug);
+    if (sameSlug !== printKeyValue && !keys.includes(sameSlug)) keys.push(sameSlug);
+    // A holo-only twin files its only print under `normal` (its sole
+    // feed variant), so a holo request retries there too.
+    if (finish === "holo") {
+      const base = printKey(twin.id, "normal");
+      if (!keys.includes(base)) keys.push(base);
+    }
+  }
+  return keys;
+}
+
+/** One price_sales read for one exact print key + grade scope. A missing table (migration 012 not applied yet) answers []. On a pre-025 database the new columns read as null (legacy select) instead of failing the chart until Dan pastes migration 025. */
+async function fetchSales(key: string, scope: string, window: number): Promise<PriceSaleRow[]> {
   try {
-    const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
     return await dbQuery<PriceSaleRow>(
       `SELECT ${SALE_COLS} FROM price_sales
         WHERE print_key = $1 AND grade_scope = $2
@@ -383,7 +435,6 @@ export async function getPriceSales(key: string, scope: string = "raw", days = C
       const code = (error as { code?: unknown }).code;
       if (code === "42703") {
         try {
-          const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
           return await dbQuery<PriceSaleRow>(
             `SELECT ${SALE_COLS_LEGACY} FROM price_sales
               WHERE print_key = $1 AND grade_scope = $2
@@ -401,6 +452,34 @@ export async function getPriceSales(key: string, scope: string = "raw", days = C
     }
     throw error;
   }
+}
+
+/**
+ * Stored individual sales for one print + grade scope, oldest first,
+ * within the last `days` days (default 3 years, §34.5). Dateless rows are included —
+ * the chart skips them as dots, but callers that count sales may want
+ * them. A missing table (migration 012 not applied yet) answers [].
+ * On a pre-025 database the new columns read as null (legacy select)
+ * instead of failing the chart until Dan pastes migration 025.
+ * On an exact miss, retries the finish-twin keys (twinSalesKeys) —
+ * the print may live on the sibling card, as Skyridge Umbreon H30
+ * does for the 32/144 page's holo finish.
+ */
+export async function getPriceSales(key: string, scope: string = "raw", days = COMP_WINDOW_DAYS): Promise<PriceSaleRow[]> {
+  const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
+  const rows = await fetchSales(key, scope, window);
+  if (rows.length > 0) return rows;
+  let cards: ReadonlyArray<{ id: string; set: string; name: string; rarity?: string | null }>;
+  try {
+    cards = getCatalog().cards;
+  } catch {
+    return [];
+  }
+  for (const twinKey of twinSalesKeys(key, cards)) {
+    const twinRows = await fetchSales(twinKey, scope, window);
+    if (twinRows.length > 0) return twinRows;
+  }
+  return [];
 }
 
 /**

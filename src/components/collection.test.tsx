@@ -96,11 +96,11 @@ test("collection: hidden estimate shows the range and the reason, never a comp",
   );
 });
 
-test("collection: no recorded sales shows the honest no-data language, never a feed excuse", () => {
+test("collection: no recorded sales shows just the heading — the long explanation lives in a tooltip, not on the line", () => {
   const line = gradedValueLine(entry(), comp({ medianCents: null, saleCount: 0 }), true);
   assert.match(line ?? "", /No sales recorded yet\./);
-  assert.match(line ?? "", /Charsi collects sales gradually, hottest cards first/);
-  assert.match(line ?? "", /may simply not have been covered yet — that doesn't mean it never sells/);
+  assert.doesNotMatch(line ?? "", /Charsi collects sales gradually/);
+  assert.doesNotMatch(line ?? "", /may simply not have been covered yet/);
   assert.doesNotMatch(line ?? "", /free feed/i);
   assert.doesNotMatch(line ?? "", /aren't valued/i);
 });
