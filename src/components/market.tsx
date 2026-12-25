@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/ripple";
 import { FeedRowSkeleton } from "@/components/skeletons";
+import { FreshFirstList } from "@/components/listing-freshness";
 import { useCurrency } from "@/components/currency";
 import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
@@ -252,17 +253,29 @@ function productIdOf(url: string | null | undefined): number | null {
   return match ? Number(match[1]) : null;
 }
 
-function Section({ title, rows }: { title: string; rows: FeedRow[] }) {
+function Section({ title, rows, paginateStale }: { title: string; rows: FeedRow[]; paginateStale?: boolean }) {
   if (rows.length === 0) return null;
   return (
     <section className="min-w-0">
       <h4 className="mb-1.5 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{title}</h4>
       <ul className="flex flex-col gap-1.5">
-        {rows.map((row) => (
-          <li key={row.id} className="min-w-0">
-            <RowView row={row} />
-          </li>
-        ))}
+        {paginateStale ? (
+          <FreshFirstList
+            items={rows}
+            dateOf={(row) => row.listedAt ?? null}
+            renderItem={(row) => (
+              <li key={row.id} className="min-w-0">
+                <RowView row={row} />
+              </li>
+            )}
+          />
+        ) : (
+          rows.map((row) => (
+            <li key={row.id} className="min-w-0">
+              <RowView row={row} />
+            </li>
+          ))
+        )}
       </ul>
     </section>
   );
@@ -508,7 +521,7 @@ export function CardMarket({
           is for sales only — market prices and links out to sales live
           in "Reference prices" below it. */}
       <div className="flex min-w-0 flex-col gap-5">
-        <Section title="Live now" rows={feed.live} />
+        <Section title="Live now" rows={feed.live} paginateStale />
         <Section title="Ended recently" rows={feed.ended} />
         <Section title="Reference prices" rows={feed.reference} />
       </div>

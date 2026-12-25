@@ -50,6 +50,10 @@ export type FeedRow = {
    */
   pctOfMarket?: { pct: number; marketCents: number; band: DealBand } | null;
   at: number;
+  /** Listed date as ms epoch (both kinds), for the 8-day freshness split —
+      auctions age by when they were listed, not when they end. Absent when
+      eBay gave no creation date; undated rows are never treated as stale. */
+  listedAt?: number;
   order: number;
 };
 
@@ -177,6 +181,8 @@ function listingRow(listing: Listing, kind: "auction" | "bin", index: number, sh
     link: false,
     pctOfMarket: pct != null && band != null && compMedianCents != null ? { pct, marketCents: compMedianCents, band } : null,
     at: kind === "auction" ? time(listing.endsAt) : time(listing.listedAt),
+    // Listed date for the freshness split — both kinds age by listedAt.
+    listedAt: time(listing.listedAt),
     order: index,
   };
 }

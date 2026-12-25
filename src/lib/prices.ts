@@ -438,13 +438,21 @@ async function catalogHoloVariant(cardId: string): Promise<VariantQuote | null> 
   };
 }
 
+// Expedition (ecard1) verified Dec 25, 2026 from fetchtcg.com card
+// images: Clefable 41/165 RH and Dragonite 9/165 + 43/165 RH all live at
+// card-images.fetchtcg.com/poke/173/large/poke_expbasset-{n}:165_{code}_standard_rev-holo.png
+// (code R for Rare, HR for Holo Rare — see scanRarity).
 const ECARD_SCANS: Record<string, { folder: string; slug: string }> = {
+  ecard1: { folder: "173", slug: "expbasset" },
   ecard3: { folder: "171", slug: "skyri" },
 };
 const reverseScans = new Map<string, string | null>();
 
 function scanRarity(rarity: string): string | null {
   const value = rarity.toLowerCase();
+  // Holo Rare has its own code (HR) — it is not the Rare code. Checked
+  // first: "holo rare" contains "rare" but is a different print.
+  if (value.includes("holo") && value.includes("rare")) return "HR";
   if (value.includes("uncommon")) return "UC";
   if (value.includes("common")) return "C";
   if (value === "rare") return "R";
