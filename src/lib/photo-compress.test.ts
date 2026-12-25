@@ -3,9 +3,16 @@ import { test } from "node:test";
 import {
   COMPRESSION_ATTEMPTS,
   fitWithin,
+  formatBytes,
+  formatPhotoFeedback,
+  isCompressiblePhotoInput,
+  isHeicInput,
   preparePhotoFile,
+  preparePhotoFileDetailed,
   tryCompressPhoto,
+  tryCompressPhotoDetailed,
   type PhotoCompressorEnv,
+  type PhotoPrepareDetail,
 } from "./photo-compress";
 import { MAX_LISTING_PHOTO_BYTES } from "./listing-photos";
 
@@ -108,4 +115,83 @@ test("preparePhotoFile leaves a non-image file for the caller's validation", asy
 
 test("compressed output stays under the listing cap", () => {
   assert.ok(MAX_LISTING_PHOTO_BYTES === 700_000);
+});
+
+test("the schedule is quality-first: lossless 2048px first, near-lossless next, small steps only as a last resort", () => {
+  assert.deepEqual(COMPRESSION_ATTEMPTS[0], { maxDimension: 2048, quality: 1 });
+  assert.ok(COMPRESSION_ATTEMPTS[1]?.maxDimension === 2048 && (COMPRESSION_ATTEMPTS[1]?.quality ?? 0) >= 0.9);
+  assert.ok(COMPRESSION_ATTEMPTS.every((attempt) => attempt.quality >= 0.88 || attempt.maxDimension < 2048));
+  assert.ok(COMPRESSION_ATTEMPTS.some((attempt) => attempt.maxDimension <= 640), "a last-resort step must exist so a normal phone photo always fits");
+});
+
+test("isHeicInput catches HEIC/HEIF by type and by .heic name when the picker leaves the type blank", () => {
+  assert.equal(isHeicInput({ type: "image/heic", name: "IMG_1234.heic" }), true);
+  assert.equal(isHeicInput({ type: "image/heif", name: "IMG_1234.heif" }), true);
+  assert.equal(isHeicInput({ type: "", name: "IMG_1234.HEIC" }), true);
+  assert.equal(isHeicInput({ type: "image/jpeg", name: "card.jpg" }), false);
+  assert.equal(isCompressiblePhotoInput({ type: "image/heic", name: "IMG_1234.heic" }), true);
+  assert.equal(isCompressiblePhotoInput({ type: "image/gif", name: "anim.gif" }), false);
+});
+
+function bigHeic(): File {
+  return new File([new Uint8Array(3_000_000)], "IMG_4821.heic", { type: "image/heic" });
+}
+
+test("an iPhone HEIC is compressed to WebP under the cap, at near-lossless quality", async () => {
+  const { file, detail } = await preparePhotoFileDetailed(bigHeic(), fakeEnv([900_000, 650_000]));
+  assert.equal(file.type, "image/webp");
+  assert.equal(file.size, 650_000);
+  assert.ok(file.size <= MAX_LISTING_PHOTO_BYTES);
+  assert.equal(file.name, "IMG_4821.webp");
+  assert.equal(detail.outcome, "compressed");
+  assert.equal(detail.convertedFromHeic, true);
+  assert.equal(detail.quality, 0.95);
+  assert.equal(detail.maxDimension, 2048);
+  assert.equal(detail.originalSize, 3_000_000);
+});
+
+test("tryCompressPhotoDetailed reports the winning attempt", async () => {
+  const out = await tryCompressPhotoDetailed(bigPng(), fakeEnv([900_000, 650_000]));
+  assert.ok(out);
+  assert.equal(out.quality, 0.95);
+  assert.equal(out.maxDimension, 2048);
+  assert.equal(out.mime, "image/webp");
+});
+
+test("a very detailed photo keeps shrinking until it fits instead of being rejected", async () => {
+  const sizes = [2_000_000, 1_800_000, 1_600_000, 1_400_000, 1_200_000, 1_000_000, 900_000, 800_000, 650_000];
+  const out = await tryCompressPhoto(bigPng(), fakeEnv(sizes));
+  assert.ok(out);
+  assert.ok(out.size <= MAX_LISTING_PHOTO_BYTES);
+  assert.equal(out.size, 650_000);
+});
+
+test("preparePhotoFileDetailed flags a HEIC no browser here can decode as unconvertible, file untouched", async () => {
+  const env: PhotoCompressorEnv = {
+    decode: async () => null,
+    render: async () => new Blob([new Uint8Array(10)]),
+  };
+  const heic = bigHeic();
+  const { file, detail } = await preparePhotoFileDetailed(heic, env);
+  assert.equal(file, heic);
+  assert.equal(detail.outcome, "unconvertible");
+  assert.equal(detail.convertedFromHeic, true);
+});
+
+test("formatPhotoFeedback names the conversion, the quality, and the before/after sizes", () => {
+  const detail: PhotoPrepareDetail = {
+    outcome: "compressed",
+    originalSize: 1_800_000,
+    outputSize: 420_000,
+    outputType: "image/webp",
+    convertedFromHeic: true,
+    quality: 0.95,
+    maxDimension: 2048,
+  };
+  assert.equal(formatPhotoFeedback(detail), "iPhone photo converted to WebP · high quality · 1.8 MB → 420 KB");
+  assert.equal(formatPhotoFeedback({ ...detail, convertedFromHeic: false, quality: 0.7 }), "Photo converted to WebP · good quality · 1.8 MB → 420 KB");
+  assert.equal(formatPhotoFeedback({ ...detail, quality: 0.4 }), "iPhone photo converted to WebP · compressed to fit · 1.8 MB → 420 KB");
+  assert.equal(formatPhotoFeedback({ ...detail, outcome: "already-fit" }), null);
+  assert.equal(formatBytes(420_000), "420 KB");
+  assert.equal(formatBytes(1_800_000), "1.8 MB");
 });

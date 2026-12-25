@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
-import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
-import { preparePhotoFile } from "@/lib/photo-compress";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
+import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
 import { fulfillmentForProductType, PRODUCT_TYPE_LABELS, type ProductType } from "@/lib/product-types";
 
 const NON_CARD_TYPES: ProductType[] = ["digital_download", "license_key", "physical_item", "service"];
@@ -38,6 +38,7 @@ export function SellAnythingForm() {
   const [serviceIncludes, setServiceIncludes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
+  const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -49,23 +50,28 @@ export function SellAnythingForm() {
     const next: File[] = [];
     const nextPreviews: string[] = [];
     const remaining = remainingPhotoSlots(files.length);
+    const notes: string[] = [];
     for (const file of [...picked]) {
       if (next.length >= remaining) {
         setError(`At most ${MAX_LISTING_PHOTOS} photos per listing.`);
         break;
       }
-      // A phone photo is usually 1–4 MB; shrink it on-device to a WebP
-      // that fits the 700 KB cap instead of rejecting it outright.
-      const prepared = await preparePhotoFile(file);
+      // A phone photo is usually 1–4 MB, and iPhones shoot HEIC — shrink
+      // it on-device to a high-quality WebP that fits the 700 KB cap
+      // instead of rejecting it outright.
+      const { file: prepared, detail } = await preparePhotoFileDetailed(file);
       if (!isListingPhotoFile(prepared)) {
-        setError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
+        setError(detail.outcome === "unconvertible" ? UNCONVERTIBLE_PHOTO_ERROR : "Each photo must be a JPEG, PNG, or WebP under 700 KB.");
         continue;
       }
+      const note = formatPhotoFeedback(detail);
+      if (note) notes.push(note);
       next.push(prepared);
       nextPreviews.push(URL.createObjectURL(prepared));
     }
     if (next.length > 0) {
       setError(null);
+      if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
       setFiles((current) => [...current, ...next]);
       setPreviews((current) => [...current, ...nextPreviews]);
     }
@@ -73,7 +79,11 @@ export function SellAnythingForm() {
   }
 
   function removePhoto(index: number) {
-    setFiles((current) => current.filter((_, i) => i !== index));
+    setFiles((current) => {
+      const kept = current.filter((_, i) => i !== index);
+      if (kept.length === 0) setPhotoFeedback(null);
+      return kept;
+    });
     setPreviews((current) => {
       const url = current[index];
       if (url) URL.revokeObjectURL(url);
@@ -276,7 +286,7 @@ export function SellAnythingForm() {
           <input
             ref={fileInput}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept={LISTING_PHOTO_INPUT_ACCEPT}
             multiple
             className="sr-only"
             onChange={(event) => void addPhotos(event.target.files)}
@@ -284,7 +294,11 @@ export function SellAnythingForm() {
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
-          <p className="mt-1.5 text-xs text-[#b3a694]">JPEG, PNG, or WebP — big phone photos are shrunk on your device to fit. A download or a service may have no photo at all.</p>
+          <p className="mt-1.5 text-xs text-[#b3a694]">
+            iPhone photos (HEIC) welcome — big photos are converted on your device to a high-quality WebP that fits. A download or a service may have
+            no photo at all.
+          </p>
+          {photoFeedback ? <p className="mt-1 text-xs text-[#f3ecdf]">{photoFeedback}</p> : null}
         </div>
       </div>
 

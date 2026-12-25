@@ -17,6 +17,18 @@ export const MAX_LISTING_PHOTO_BYTES = 700_000;
 
 export const LISTING_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
+/**
+ * File-picker accept list for photo inputs: the stored types plus
+ * HEIC/HEIF, which iPhones produce by default. An HEIC picked here is
+ * converted on-device (see src/lib/photo-compress.ts) — it is never a
+ * stored type, so isListingPhotoFile still rejects a raw HEIC.
+ */
+export const LISTING_PHOTO_INPUT_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif";
+
+/** Shown when a photo could not be converted on this device — e.g. an HEIC on a browser that cannot decode it. */
+export const UNCONVERTIBLE_PHOTO_ERROR =
+  "That photo couldn't be converted on this device. On iPhone, pick it from your photo library, or set Camera to Most Compatible and retake it.";
+
 /** Sniff the image type off the first bytes — the file's own type label can't be trusted. */
 export function photoExtension(bytes: Uint8Array): "jpg" | "png" | "webp" | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "jpg";

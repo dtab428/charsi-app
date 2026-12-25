@@ -18,6 +18,7 @@ import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sal
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
 import { preparePhotoFile } from "@/lib/photo-compress";
+import { LISTING_PHOTO_INPUT_ACCEPT } from "@/lib/listing-photos";
 import { finishOf, releaseYear, reverseStamp } from "@/lib/format";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PriceQuote, PublicCard } from "@/lib/types";
@@ -169,7 +170,7 @@ function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/ap
         {reading ? "Reading…" : "Read from photo"}
         <input
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept={LISTING_PHOTO_INPUT_ACCEPT}
           className="hidden"
           onChange={(event) => {
             const file = event.target.files?.[0];

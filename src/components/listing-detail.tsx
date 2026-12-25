@@ -29,8 +29,8 @@ import {
   TIMESTAMP_BADGE_LABEL,
   TIMESTAMP_BADGE_NOTE,
 } from "@/lib/timestamp-photo";
-import { isListingPhotoFile, remainingPhotoSlots } from "@/lib/listing-photos";
-import { preparePhotoFile } from "@/lib/photo-compress";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
+import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
 import type { SyncPlan } from "@/lib/reddit-sync";
@@ -53,6 +53,7 @@ function SellerPhotos({
   sourceName,
   uploading,
   error,
+  feedback,
   onUpload,
   onRemove,
 }: {
@@ -60,6 +61,7 @@ function SellerPhotos({
   sourceName: string;
   uploading: boolean;
   error: string | null;
+  feedback: string | null;
   onUpload: (files: FileList | null) => void;
   onRemove: (url: string) => void;
 }) {
@@ -81,7 +83,7 @@ function SellerPhotos({
           {uploading ? "Uploading…" : "Upload your own photos"}
           <input
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept={LISTING_PHOTO_INPUT_ACCEPT}
             multiple
             className="sr-only"
             onChange={(event) => {
@@ -92,6 +94,7 @@ function SellerPhotos({
         </label>
       ) : null}
       {error ? <p className="mb-2 text-sm text-[#e8a0a0]">{error}</p> : null}
+      {feedback ? <p className="mb-2 text-xs text-[#f3ecdf]">{feedback}</p> : null}
     </>
   );
 }
@@ -281,6 +284,7 @@ export function ListingDetail({
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
   // Slice 9: the timestamp-photo attestation on publish (Discord drafts
@@ -665,14 +669,14 @@ export function ListingDetail({
     }
   }
 
-  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos are shrunk on-device to a WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. */
+  /** Upload the seller's own photos of the actual card — drafts and live listings alike. Big phone photos (HEIC included) are shrunk on-device to a high-quality WebP that fits the cap first; only what still does not fit is rejected, with the same limits the route enforces. */
   async function uploadSellerPhotos(files: FileList | null) {
     const picked = [...(files ?? [])];
     if (picked.length === 0) return;
-    const prepared = await Promise.all(picked.map((file) => preparePhotoFile(file)));
-    const valid = prepared.filter((file) => isListingPhotoFile(file));
+    const prepared = await Promise.all(picked.map((file) => preparePhotoFileDetailed(file)));
+    const valid = prepared.filter(({ file }) => isListingPhotoFile(file));
     if (valid.length === 0) {
-      setPhotoError("Each photo must be a JPEG, PNG, or WebP under 700 KB.");
+      setPhotoError(prepared.some(({ detail }) => detail.outcome === "unconvertible") ? UNCONVERTIBLE_PHOTO_ERROR : "Each photo must be a JPEG, PNG, or WebP under 700 KB.");
       return;
     }
     if (valid.length < picked.length) {
@@ -680,7 +684,9 @@ export function ListingDetail({
     } else {
       setPhotoError(null);
     }
-    const chosen = valid.slice(0, remainingPhotoSlots(photos.length));
+    const notes = valid.map(({ detail }) => formatPhotoFeedback(detail)).filter((note): note is string => note !== null);
+    if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
+    const chosen = valid.map(({ file }) => file).slice(0, remainingPhotoSlots(photos.length));
     if (chosen.length === 0) return;
     setPhotoUploading(true);
     const form = new FormData();
@@ -1326,6 +1332,7 @@ export function ListingDetail({
                     sourceName={sourceName}
                     uploading={photoUploading}
                     error={photoError}
+                    feedback={photoFeedback}
                     onUpload={(files) => void uploadSellerPhotos(files)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
@@ -1447,6 +1454,7 @@ export function ListingDetail({
                     sourceName={sourceName}
                     uploading={photoUploading}
                     error={photoError}
+                    feedback={photoFeedback}
                     onUpload={(files) => void uploadSellerPhotos(files)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
                   />
