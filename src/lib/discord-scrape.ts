@@ -131,14 +131,15 @@ function isMessageRecord(value: unknown): value is DiscordMessage {
 
 /**
  * Read one channel's recent history, newest first. `after` is the
- * high-water mark: only messages newer than that id come back. Never
- * throws — a failure is a result, so one bad channel never fails a
- * whole pull. A custom fetcher exists for tests; production uses the
- * global fetch.
+ * high-water mark: only messages newer than that id come back.
+ * `before` pages backwards: only messages older than that id come
+ * back — the onboarding backfill's cursor. Never throws — a failure
+ * is a result, so one bad channel never fails a whole pull. A custom
+ * fetcher exists for tests; production uses the global fetch.
  */
 export async function fetchChannelMessages(
   channelId: string,
-  opts: { after?: string; limit?: number; fetcher?: typeof fetch } = {},
+  opts: { after?: string; before?: string; limit?: number; fetcher?: typeof fetch } = {},
 ): Promise<ChannelFetchResult> {
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!token) return { configured: false, ok: false, error: "Discord bot is not configured.", messages: [], contentEmpty: false };
@@ -146,6 +147,9 @@ export async function fetchChannelMessages(
   const limit = Math.max(1, Math.min(100, opts.limit ?? 100));
   const params = new URLSearchParams({ limit: String(limit) });
   if (opts.after && isSnowflake(opts.after)) params.set("after", opts.after);
+  // `before` pages backwards through history — the onboarding backfill
+  // walks old posts newest-to-oldest, one page per pull run.
+  if (opts.before && isSnowflake(opts.before)) params.set("before", opts.before);
   const fetchFn = opts.fetcher ?? fetch;
   // One retry on transient failures (429 with Retry-After, Discord
   // 5xx): a walled or hiccuping read gets a second chance instead of

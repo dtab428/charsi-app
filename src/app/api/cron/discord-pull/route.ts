@@ -1,4 +1,5 @@
 import { getCatalog } from "@/lib/catalog";
+import { processPendingBackfills } from "@/lib/discord-backfill";
 import { discordScrapeConfigured, fetchChannelMessages, newestMessageId } from "@/lib/discord-scrape";
 import { buildPullRunStats, listEnabledChannels, listImportedMessageIds, markChannelSeen, recordPullRun } from "@/lib/discord-scrape-store";
 import { importDiscordPost, sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
@@ -169,6 +170,11 @@ export async function GET(request: Request) {
     // daily alerts cron; a failed DM is logged, not recorded, and never
     // fails the pull.
     const { sent: wishlistDmSent, failed: wishlistDmFailed } = await sendWishlistDMsForDrafts({ catalog, origin, draftedListings });
+    // Onboarding backfills (Dan Dec 25): one bounded chunk per
+    // pending run, at most 2 runs per pull. A backfill never fails
+    // the pull — its own failures are results on its row — and it
+    // never sends wishlist DMs (old posts, not new listings).
+    const backfills = await processPendingBackfills({ catalog, origin });
     // Per-run stats (spec §15.1): one row per run in
     // discord_pull_runs. Best-effort — recordPullRun never throws,
     // so the stats insert can never fail the pull itself.
@@ -180,6 +186,7 @@ export async function GET(request: Request) {
         ...totals,
         wishlistDmSent,
         wishlistDmFailed,
+        backfills,
         contentEmpty,
         contentEmptyHint: contentEmpty
           ? "Messages came back with empty content. Turn on the Message Content intent for the Charsi app in the Discord Developer Portal (Bot page) and the next pull will read them."
