@@ -11,6 +11,7 @@ import { WishlistAlertToggles } from "@/components/wishlist-alert-toggles";
 import { useCurrency } from "@/components/currency";
 import { CardMarket, MarketFilters } from "@/components/market";
 import { CharsiListings } from "@/components/charsi-listings";
+import { GradedSalesPanel } from "@/components/graded-sales-panel";
 import { PriceChart, type ChartPoint } from "@/components/price-chart";
 import { ChartSkeleton } from "@/components/skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -287,12 +288,13 @@ export function CardPage({
                 )}
               </div>
             ) : (
-              <section className="rounded-2xl border border-dashed border-white/15 p-4 text-sm leading-relaxed text-[#b3a694]">
-                <h3 className="mb-1 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
-                  {filters.condition} {filters.grade} history
-                </h3>
-                No free source publishes graded sale history, so there is no chart to draw and nothing here is guessed. The rows below open eBay for exactly this grade, and graded prices and history show up if a Scrydex key is connected.
-              </section>
+              <GradedSalesPanel
+                key={`${active.cardId ?? card.id}-${activeKey ?? ""}-${filters.condition}-${filters.grade}`}
+                cardId={active.cardId ?? card.id}
+                printSlug={activeKey ? printingSlug(activeKey) : null}
+                company={filters.condition}
+                grade={filters.grade}
+              />
             )}
 
             <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

@@ -63,6 +63,9 @@ test("listing sales: comp estimate, this listing's % of market, and the sales li
   assert.match(rendered, /eBay auction — \$800 — Dec 1, 2026/);
   // Newest first: the Dec 20 row comes before the Dec 1 row.
   assert.ok(rendered.indexOf("Dec 20, 2026") < rendered.indexOf("Dec 1, 2026"));
+  // Rows exist, so the SoldComps attribution and the disclaimer show.
+  assert.match(rendered, /Sold data by SoldComps\.io/);
+  assert.match(rendered, /not a guaranteed price/);
 });
 
 test("listing sales: hidden estimate shows the range and the reason — no estimate, no %", () => {
@@ -97,6 +100,12 @@ test("listing sales: no % for a priceless listing, and a verified badge + proven
 
 test("listing sales: empty state when nothing is recorded", () => {
   const rendered = html({ scope: "raw", summary: null, sales: [], priceCents: 5000 });
-  assert.match(rendered, /No recorded sales for this card \+ grade yet/);
+  assert.match(rendered, /No sales recorded yet\./);
+  assert.match(rendered, /Charsi collects sales gradually, hottest cards first/);
+  assert.match(rendered, /may simply not have been covered yet — that doesn&#x27;t mean it never sells/);
   assert.doesNotMatch(rendered, /% of market value/);
+  // No rows, no attribution: nothing was sourced from SoldComps.
+  assert.doesNotMatch(rendered, /SoldComps/);
+  assert.doesNotMatch(rendered, /Sold data by/);
+  assert.doesNotMatch(rendered, /not a guaranteed price/);
 });

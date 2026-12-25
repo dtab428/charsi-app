@@ -10,6 +10,10 @@ import { Pressable } from "@/components/ui/ripple";
 import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
 import { pickVariant, shownPicture } from "@/lib/facts";
+import { money } from "@/lib/format";
+import { gradeScope } from "@/lib/grade-scope";
+import { printKey } from "@/lib/prints";
+import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
 import { preparePhotoFile } from "@/lib/photo-compress";
@@ -37,6 +41,61 @@ export type Entry = {
 };
 
 type Tab = "all" | "raw" | "graded";
+
+/** One comp answer from POST /api/market-value for a graded entry. */
+export type GradedComp = {
+  medianCents: number | null;
+  estimateHidden: boolean;
+  thinMarket: boolean;
+  saleCount: number;
+  lowCents: number | null;
+  highCents: number | null;
+};
+
+/**
+ * The deduped (printKey, scope) pairs a collection needs comps for —
+ * graded entries with a company + grade. A graded entry missing
+ * either is skipped: its query carries no grade terms, so it must
+ * not claim a grade.
+ */
+export function gradedCompKeys(entries: Entry[]): { printKey: string; scope: string }[] {
+  const seen = new Map<string, { printKey: string; scope: string }>();
+  for (const entry of entries) {
+    if (entry.kind !== "graded" || !entry.company || !entry.grade) continue;
+    const key = printKey(entry.cardId, entry.printing ?? "normal");
+    const scope = gradeScope({ company: entry.company, grade: entry.grade });
+    seen.set(`${key}::${scope}`, { printKey: key, scope });
+  }
+  return [...seen.values()];
+}
+
+/** The comp key for one graded entry, or null when it has no company/grade. */
+export function gradedCompKey(entry: Entry): string | null {
+  if (entry.kind !== "graded" || !entry.company || !entry.grade) return null;
+  return `${printKey(entry.cardId, entry.printing ?? "normal")}::${gradeScope({ company: entry.company, grade: entry.grade })}`;
+}
+
+/**
+ * The value line for a graded tile, from Charsi's own recorded sales
+ * (Dan Dec 25 ~04:46am — no "no free feed" dead end). Null while the
+ * comp fetch hasn't settled, so the no-data state never flashes
+ * before the fetch lands, and for entries with no company/grade.
+ */
+export function gradedValueLine(entry: Entry, comp: GradedComp | undefined, loaded: boolean): string | null {
+  if (entry.kind !== "graded" || !entry.company || !entry.grade || !loaded) return null;
+  if (comp && comp.medianCents != null) {
+    return `${entry.company} ${entry.grade} comp ${money(comp.medianCents / 100, "USD")} each · ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}${comp.thinMarket ? " · Thin market — few recent sales" : ""}`;
+  }
+  if (comp?.estimateHidden) {
+    const range =
+      comp.lowCents != null && comp.highCents != null
+        ? ` — ${money(comp.lowCents / 100, "USD")}–${money(comp.highCents / 100, "USD")} across ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}`
+        : "";
+    return `Recorded sales disagree too much for a comp estimate${range}.`;
+  }
+  if (comp && comp.saleCount === 0) return `${NO_RECORDED_SALES_HEADING} ${NO_RECORDED_SALES_BODY}`;
+  return null;
+}
 
 /** Add or change the cert on a graded entry saved earlier. Resolving the slab photo happens server-side; a failed lookup keeps the cert. */
 function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/api/collection" | "/api/wishlist"; onSaved: (entries: Entry[]) => void }) {
@@ -166,9 +225,10 @@ export function AlertToggles({ entry, endpoint, onSaved }: { entry: Entry; endpo
   );
 }
 
-function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable, newCount }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; onSaved: (entries: Entry[]) => void; endpoint: "/api/collection" | "/api/wishlist"; listable: boolean; newCount?: number }) {
+function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, endpoint, listable, newCount }: { entry: Entry; value: number | null; comp?: GradedComp; compsLoaded?: boolean; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; onSaved: (entries: Entry[]) => void; endpoint: "/api/collection" | "/api/wishlist"; listable: boolean; newCount?: number }) {
   const { format } = useCurrency();
   const finish = finishOf(entry.printing);
+  const gradedLine = entry.kind === "graded" ? gradedValueLine(entry, comp, compsLoaded ?? false) : null;
   const [slabFailed, setSlabFailed] = useState(false);
   const slabPhoto = entry.kind === "graded" && !slabFailed ? entry.slabPhotos?.[0] : undefined;
   const lookup = entry.kind === "graded" && entry.company && entry.certNumber ? certLookupUrl(entry.company, entry.certNumber) : null;
@@ -232,7 +292,11 @@ function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable,
             <CertEditor entry={entry} endpoint={endpoint} onSaved={onSaved} />
           </p>
         ) : null}
-        {value != null ? <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p> : null}
+        {entry.kind === "graded" ? (
+          gradedLine ? <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">{gradedLine}</p> : null
+        ) : value != null ? (
+          <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p>
+        ) : null}
         {endpoint === "/api/wishlist" ? <AlertToggles entry={entry} endpoint={endpoint} onSaved={onSaved} /> : null}
         {/*
           Actions flow right after the tile content, never bottom-pinned:
@@ -289,6 +353,8 @@ function Holdings({
   const [artist, setArtist] = useState("");
   const [quotes, setQuotes] = useState<Record<string, PriceQuote | null>>({});
   const [newCounts, setNewCounts] = useState<Record<string, number> | null>(null);
+  const [comps, setComps] = useState<Record<string, GradedComp>>({});
+  const [compsFetched, setCompsFetched] = useState(false);
   const seenMarked = useRef(false);
   const isWishlist = endpoint === "/api/wishlist";
 
@@ -355,8 +421,44 @@ function Holdings({
     };
   }, [rawKey]);
 
+  // Graded comps come from Charsi's own recorded sales (POST
+  // /api/market-value, stored rows only) — the same endpoint the
+  // listing rows use. Fails silent like the quotes fetch: no comp
+  // line, never an error banner. Loaded is derived, never set
+  // synchronously in the effect: with no graded entries there is
+  // nothing to fetch, so the tiles are loaded from the start.
+  const gradedKey = useMemo(() => gradedCompKeys(entries ?? []).map(({ printKey: key, scope }) => `${key}::${scope}`).join(","), [entries]);
+  const compsLoaded = compsFetched || gradedKey === "";
+  useEffect(() => {
+    if (!gradedKey) return;
+    let live = true;
+    const items = gradedKey.split(",").map((key) => {
+      const sep = key.lastIndexOf("::");
+      return { printKey: key.slice(0, sep), scope: key.slice(sep + 2) };
+    });
+    fetch("/api/market-value", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { values?: (GradedComp & { printKey: string; scope: string })[] } | null) => {
+        if (!live || !payload?.values) return;
+        const map: Record<string, GradedComp> = {};
+        for (const value of payload.values) map[`${value.printKey}::${value.scope}`] = value;
+        setComps(map);
+        setCompsFetched(true);
+      })
+      .catch(() => {
+        if (live) setCompsFetched(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [gradedKey]);
+
   function valueOf(entry: Entry): number | null {
-    if (entry.kind !== "raw") return null;
+    if (entry.kind === "graded") {
+      const key = gradedCompKey(entry);
+      const comp = key ? comps[key] : undefined;
+      return comp?.medianCents != null ? comp.medianCents / 100 : null;
+    }
     const variants = quotes[entry.cardId]?.variants ?? [];
     return (findPrinting(variants, entry.printing) ?? pickVariant([], variants))?.market ?? null;
   }
@@ -387,7 +489,12 @@ function Holdings({
     return true;
   });
   const count = (kind: Tab) => (entries ?? []).filter((entry) => kind === "all" || entry.kind === kind).reduce((sum, entry) => sum + entry.quantity, 0);
-  const rawWorth = (entries ?? []).reduce((sum, entry) => sum + (valueOf(entry) ?? 0) * entry.quantity, 0);
+  // The worth total is raw market + graded comps: a total that silently
+  // excluded graded copies while claiming to be the collection's market
+  // value was the old bug — graded lines had no value at all.
+  const rawWorth = (entries ?? []).filter((entry) => entry.kind === "raw").reduce((sum, entry) => sum + (valueOf(entry) ?? 0) * entry.quantity, 0);
+  const gradedWorth = (entries ?? []).filter((entry) => entry.kind === "graded").reduce((sum, entry) => sum + (valueOf(entry) ?? 0) * entry.quantity, 0);
+  const totalWorth = rawWorth + gradedWorth;
   const { format } = useCurrency();
 
   return (
@@ -414,7 +521,16 @@ function Holdings({
                   {key === "all" ? "All" : key === "raw" ? "Raw" : "Graded"} · {count(key)}
                 </Button>
               ))}
-              {rawWorth > 0 ? <span className="ml-auto text-sm text-[#b3a694]">Raw copies at market: <span className="font-serif text-xl text-[#f3ecdf]">{format(rawWorth, "USD")}</span></span> : null}
+              {totalWorth > 0 ? (
+                <span className="ml-auto text-sm text-[#b3a694]">
+                  Copies at market: <span className="font-serif text-xl text-[#f3ecdf]">{format(totalWorth, "USD")}</span>
+                  {rawWorth > 0 && gradedWorth > 0 ? (
+                    <span className="ml-2 text-xs">
+                      raw {format(rawWorth, "USD")} · graded {format(gradedWorth, "USD")}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Filter label="Set" value={setName} options={sets} onChange={setSetName} />
@@ -437,11 +553,22 @@ function Holdings({
                   bottom (see Tile).
                 */}
                 {shown.map((entry) => (
-                  <Tile key={entry.id} entry={entry} value={valueOf(entry)} onQuantity={change} onRemove={remove} onSaved={setEntries} endpoint={endpoint} listable={endpoint === "/api/collection"} newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined} />
+                  <Tile
+                    key={entry.id}
+                    entry={entry}
+                    value={valueOf(entry)}
+                    comp={entry.kind === "graded" ? comps[gradedCompKey(entry) ?? ""] : undefined}
+                    compsLoaded={compsLoaded}
+                    onQuantity={change}
+                    onRemove={remove}
+                    onSaved={setEntries}
+                    endpoint={endpoint}
+                    listable={endpoint === "/api/collection"}
+                    newCount={isWishlist ? newCounts?.[`${entry.cardId}::${entry.printing ?? ""}`] : undefined}
+                  />
                 ))}
               </ul>
             )}
-            <p className="text-xs text-[#b3a694]">Graded copies aren’t valued because no free feed publishes graded prices.</p>
           </>
         )}
       </main>
