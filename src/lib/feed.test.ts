@@ -286,6 +286,30 @@ test("live rows label their format — Buy It Now and Auction", () => {
   assert.match(bin.sub ?? "", /^Buy It Now/);
 });
 
+// The 8-day freshness split (Dec 25, Dan) reads the listed date off the
+// live rows: every row carries listedAt (ms epoch) for both kinds —
+// auctions age by when they were listed, not when they end — and the
+// existing order is kept exactly: auctions ending soonest first, then
+// Buy It Now newest first. The split itself lives in FreshFirstList.
+test("live rows carry the listed date for the 8-day freshness split", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const now = Date.now();
+  const quote = makeQuote([variant("holofoil", 250)]);
+  const auctionListing = { ...listing(3200), bids: 3, endsAt: iso(now + 60 * 60 * 1000), listedAt: iso(now - 20 * day) };
+  const freshBin = { ...listing(4000), listedAt: iso(now - 1 * day) };
+  const staleBin = { ...listing(3000), listedAt: iso(now - 20 * day) };
+  const result = feed(quote, lane("live", [auctionListing]), lane("live", [freshBin, staleBin]), { source: "all", condition: "PSA", grade: "8", wear: "NM" });
+  const rows = result.live.filter((entry) => entry.id.startsWith("auction-") || entry.id.startsWith("bin-"));
+  assert.equal(rows.length, 3, "all three live rows render");
+  assert.ok(rows[0]!.id.startsWith("auction-"), "auction first — ending soonest");
+  assert.ok(rows[1]!.label.includes("4000") || rows[1]!.value === "$4,000", "fresh BIN second — newest first");
+  for (const row of rows) assert.ok(Number.isFinite(row.listedAt), "every live row carries listedAt");
+  assert.ok(rows[1]!.listedAt! > now - 8 * day, "fresh row is inside 8 days");
+  assert.ok(rows[0]!.listedAt! < now - 8 * day, "stale auction ages by listed date, not by its end in an hour");
+  assert.ok(rows[2]!.listedAt! < now - 8 * day, "stale BIN is older than 8 days");
+});
+
 // Same honest empty state in the raw/all view: no grade words, same
 // Buy It Now pointer.
 test("empty auction lane in the raw view points at Buy It Now too", () => {
