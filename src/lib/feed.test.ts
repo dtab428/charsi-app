@@ -78,14 +78,14 @@ test("summary leads with the live range, count, and market price", () => {
     lane("live", [listing(3093)]),
     lane("live", [listing(300), listing(450)]),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$3,093", liveCount: 3, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$3,093", liveCount: 3, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: null, compMarketNote: null });
 });
 
 test("summary leaves out parts with no data, and is null with no numbers at all", () => {
   const noData = feed(makeQuote([variant("normal", null)]), lane("empty", []), lane("empty", []));
   assert.equal(noData.summary, null);
   const marketOnly = feed(makeQuote([variant("holofoil", 250)]), lane("empty", []), lane("empty", []));
-  assert.deepEqual(marketOnly.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
+  assert.deepEqual(marketOnly.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: null, compMarketNote: null });
 });
 
 test("summary includes the 7-day sold average when Cardmarket has one", () => {
@@ -104,7 +104,7 @@ test("summary includes the 7-day sold average when Cardmarket has one", () => {
     lane("empty", []),
     lane("empty", []),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: "€41.00", soldAvg7Note: "Cardmarket · raw" });
+  assert.deepEqual(result.summary, { label: "All", liveRange: null, liveCount: null, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: "€41.00", soldAvg7Note: "Cardmarket · raw", compMarket: null, compMarketNote: null });
 });
 
 test("graded view labels the summary with company and grade and uses the graded market", () => {
@@ -114,7 +114,7 @@ test("graded view labels the summary with company and grade and uses the graded 
     lane("live", [listing(4000)]),
     { source: "all", condition: "PSA", grade: "8", wear: "NM" },
   );
-  assert.deepEqual(result.summary, { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: "$3,093", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
+  assert.deepEqual(result.summary, { label: "PSA 8", liveRange: "$3,200–$4,000", liveCount: 2, market: "$3,093", marketNote: null, marketSource: "Scrydex", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: null, compMarketNote: null });
 });
 
 test("mixed-currency live listings use the majority currency", () => {
@@ -123,7 +123,7 @@ test("mixed-currency live listings use the majority currency", () => {
     lane("live", [listing(300), listing(400)]),
     lane("live", [listing(500, "EUR")]),
   );
-  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null });
+  assert.deepEqual(result.summary, { label: "All", liveRange: "$300–$400", liveCount: 2, market: "$250", marketNote: null, marketSource: "TCGplayer", marketWhen: null, soldAvg7: null, soldAvg7Note: null, compMarket: null, compMarketNote: null });
 });
 
 // Karen's Umbreon: no market price anywhere, but TCGplayer has live
@@ -382,4 +382,86 @@ test("every rendered price figure carries a freshness date", () => {
       }
     }
   }
+});
+
+// Slice 18C (§34.7): % of market value on the live eBay rows — the
+// row's price against the comp estimate for the exact card+grade —
+// and the comp estimate as a strip stat. The % hides with the
+// estimate: a hidden estimate annotates nothing and the strip says
+// why instead of showing a number.
+test("comp estimate annotates live eBay rows with % of market value and the strip stat", () => {
+  const comp = { medianCents: 100000, estimateHidden: false, saleCount: 5, thinMarket: false };
+  const result = buildFeed({
+    card,
+    modifiers: [],
+    quote: makeQuote([variant("holofoil", 250)]),
+    variantKey: null,
+    auctions: lane("live", [listing(800)]),
+    buyNow: lane("live", [listing(1000), listing(1500)]),
+    pin: emptyPin,
+    filters: allFilters,
+    comp,
+  });
+  assert.deepEqual(
+    result.live.filter((row) => row.pctOfMarket).map((row) => row.pctOfMarket),
+    [
+      { pct: 80, marketCents: 100000, band: "under" },
+      { pct: 100, marketCents: 100000, band: "at" },
+      { pct: 150, marketCents: 100000, band: "over" },
+    ],
+  );
+  assert.equal(result.summary?.compMarket, "$1,000");
+  assert.equal(result.summary?.compMarketNote, "5 recorded sales · median");
+});
+
+test("comp estimate hidden: no % on any row, strip says the sales disagree", () => {
+  const comp = { medianCents: null, estimateHidden: true, saleCount: 2, thinMarket: true };
+  const result = buildFeed({
+    card,
+    modifiers: [],
+    quote: makeQuote([variant("holofoil", 250)]),
+    variantKey: null,
+    auctions: lane("live", [listing(800)]),
+    buyNow: lane("live", [listing(1000)]),
+    pin: emptyPin,
+    filters: allFilters,
+    comp,
+  });
+  assert.equal(result.live.filter((row) => row.pctOfMarket).length, 0);
+  assert.equal(result.summary?.compMarket, null);
+  assert.equal(result.summary?.compMarketNote, "Sales disagree — no comp estimate");
+});
+
+test("comp estimate: no % on non-USD rows — a % across currencies would be invented", () => {
+  const comp = { medianCents: 100000, estimateHidden: false, saleCount: 5, thinMarket: false };
+  const result = buildFeed({
+    card,
+    modifiers: [],
+    quote: makeQuote([variant("holofoil", 250)]),
+    variantKey: null,
+    auctions: lane("live", [listing(800, "EUR")]),
+    buyNow: lane("live", [listing(1000)]),
+    pin: emptyPin,
+    filters: allFilters,
+    comp,
+  });
+  assert.equal(result.live.filter((row) => row.pctOfMarket).length, 1);
+  assert.equal(result.live.find((row) => row.pctOfMarket)?.pctOfMarket?.pct, 100);
+});
+
+test("comp estimate: thin market is stated beside the sale count", () => {
+  const comp = { medianCents: 100000, estimateHidden: false, saleCount: 2, thinMarket: true };
+  const result = buildFeed({
+    card,
+    modifiers: [],
+    quote: makeQuote([variant("holofoil", 250)]),
+    variantKey: null,
+    auctions: lane("live", [listing(800)]),
+    buyNow: lane("live", []),
+    pin: emptyPin,
+    filters: allFilters,
+    comp,
+  });
+  assert.equal(result.summary?.compMarket, "$1,000");
+  assert.equal(result.summary?.compMarketNote, "2 recorded sales · median · thin market");
 });

@@ -10,7 +10,11 @@ import { FeedRowSkeleton } from "@/components/skeletons";
 import { useCurrency } from "@/components/currency";
 import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
+import { money } from "@/lib/format";
+import { dealBandLabel } from "@/lib/market-value";
 import { cardHref, printingSlug } from "@/lib/printing";
+import { printKey } from "@/lib/prints";
+import type { MarketValueItem } from "@/app/api/market-value/route";
 import type { ListingLane, Pin, PriceQuote, PublicCard } from "@/lib/types";
 
 const SOURCES: { id: SourceFilter; label: string }[] = [
@@ -198,6 +202,11 @@ export function RowView({ row }: { row: FeedRow }) {
           <span className="block font-serif text-xl leading-none whitespace-nowrap text-[#f3ecdf]">{row.value}</span>
         )}
         {row.when ? <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">{row.when}</span> : null}
+        {row.pctOfMarket ? (
+          <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">
+            {dealBandLabel(row.pctOfMarket.band)} · {row.pctOfMarket.pct}% of market value · market {money(row.pctOfMarket.marketCents / 100, "USD")}
+          </span>
+        ) : null}
       </span>
     </>
   );
@@ -278,6 +287,11 @@ export function MarketStrip({ summary, notice }: { summary: FeedSummary; notice?
   if (summary.liveRange) stats.push({ label: "Live", value: summary.liveRange, caption: "eBay · live listings" });
   if (summary.liveCount != null) stats.push({ label: "Listings", value: String(summary.liveCount), caption: null });
   if (summary.soldAvg7) stats.push({ label: "Sold avg (7d)", value: summary.soldAvg7, caption: summary.soldAvg7Note });
+  // Slice 18C (§34.7): the comp estimate — Charsi's own recorded
+  // sales for this card+grade. A hidden estimate shows "—" with the
+  // reason, never a number; no comp data at all leaves no stat.
+  if (summary.compMarket) stats.push({ label: "Comp estimate", value: summary.compMarket, caption: summary.compMarketNote ?? null });
+  else if (summary.compMarketNote) stats.push({ label: "Comp estimate", value: "—", caption: summary.compMarketNote });
   const marketCaption = [summary.marketSource, summary.marketWhen].filter(Boolean).join(" · ") || null;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3" aria-label="Market summary">
@@ -434,9 +448,39 @@ export function CardMarket({
   const holdLane = (lane: ListingLane): ListingLane => ({ ...lane, status: "empty", listings: [], notice: "Checking eBay for this card." });
   const auctionsForFeed = waiting ? holdLane(auctions) : matched ? matched.auctions : auctions;
   const buyNowForFeed = waiting ? holdLane(buyNow) : matched ? matched.buyNow : buyNow;
+  // Slice 18C (§34.7): the comp estimate for the active view — one
+  // batched read of stored sales, refetched when the view (grade /
+  // printing) changes. "All" has no single grade scope, so it gets no
+  // comp and no % — a % against a blended scope would break the
+  // exact-card+grade rule. The scope is derived during render, so the
+  // "all" case never sets state in the effect.
+  const compScope = filters.condition === "raw" ? "raw" : filters.condition === "all" ? null : `${filters.condition}-${filters.grade}`;
+  const [comp, setComp] = useState<{ medianCents: number | null; estimateHidden: boolean; saleCount: number; thinMarket: boolean } | null>(null);
+  useEffect(() => {
+    if (!compScope) return;
+    const scope = compScope;
+    let live = true;
+    fetch("/api/market-value", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ items: [{ printKey: printKey(card.id, variantKey ? printingSlug(variantKey) : "normal"), scope }] }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { values?: MarketValueItem[] } | null) => {
+        if (!live) return;
+        const hit = payload?.values?.[0];
+        setComp(hit ? { medianCents: hit.medianCents, estimateHidden: hit.estimateHidden, saleCount: hit.saleCount, thinMarket: hit.thinMarket } : null);
+      })
+      .catch(() => {
+        if (live) setComp(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [card.id, variantKey, compScope]);
   const feed = useMemo(
-    () => buildFeed({ card, modifiers, quote, variantKey, auctions: auctionsForFeed, buyNow: buyNowForFeed, pin, filters, format, ask }),
-    [card, modifiers, quote, variantKey, auctionsForFeed, buyNowForFeed, pin, filters, format, ask],
+    () => buildFeed({ card, modifiers, quote, variantKey, auctions: auctionsForFeed, buyNow: buyNowForFeed, pin, filters, format, ask, comp: compScope ? comp : null }),
+    [card, modifiers, quote, variantKey, auctionsForFeed, buyNowForFeed, pin, filters, format, ask, comp, compScope],
   );
 
 

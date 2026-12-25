@@ -3,16 +3,26 @@
 import { useState } from "react";
 import Link from "next/link";
 import { CardPicture } from "@/components/card-picture";
+import { MarketValueNote, marketValueKey, useMarketValues, type MarketValueKey } from "@/components/market-value-note";
 import { finishOf, listingPrice, releaseYear } from "@/lib/format";
 import { filterParams, listingsHref, PAGE_SIZES, type ListingFilters } from "@/lib/listing-filters";
 import { sellerHref } from "@/lib/seller-profile";
 import { formatTimeLeft, timeLeftMs } from "@/lib/auctions";
+import { gradeScope } from "@/lib/grade-scope";
 import { cardHref, printingName } from "@/lib/printing";
+import { printKey } from "@/lib/prints";
 import { fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PublicListing } from "@/lib/marketplace";
 
-export function ListingCard({ listing }: { listing: PublicListing }) {
+/** The (print, grade scope) pair a card listing's % of market value is keyed on — exact card + grade only, never blended. Null for non-card listings. */
+export function marketValueKeyForListing(listing: PublicListing): MarketValueKey | null {
+  if (listing.productType !== "card") return null;
+  const scope = gradeScope(listing.kind === "graded" && listing.company && listing.grade ? { company: listing.company, grade: listing.grade } : null);
+  return { printKey: printKey(listing.cardId, listing.printSlug ?? "normal"), scope };
+}
+
+export function ListingCard({ listing, marketValues }: { listing: PublicListing; marketValues?: Map<string, number | null> | null }) {
   const card = listing.card;
   const finish = finishOf(listing.printSlug);
   const [thumbFailed, setThumbFailed] = useState(false);
@@ -32,6 +42,10 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
   // Auctions show the current bid (or the starting bid before the first
   // bid) — price_cents mirrors the starting bid, never an ask.
   const displayCents = isAuction ? (listing.currentBidCents ?? listing.startingBidCents ?? listing.priceCents) : listing.priceCents;
+  // Slice 18C (§34.7): % of market value for this card+grade — the
+  // note renders nothing when the estimate is hidden or missing.
+  const valueKey = marketValueKeyForListing(listing);
+  const marketCents = valueKey && marketValues ? (marketValues.get(marketValueKey(valueKey.printKey, valueKey.scope)) ?? null) : null;
   const auctionLine = !isAuction
     ? null
     : listing.status === "active"
@@ -71,6 +85,7 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
           {listing.quantity > 1 ? <span className="ml-2 text-xs text-[#b3a694]">×{listing.quantity}</span> : null}
         </p>
         <p className="mt-2 font-serif text-xl text-[#f3ecdf] sm:text-2xl">{listingPrice(displayCents)}</p>
+        <MarketValueNote priceCents={displayCents} marketCents={marketCents} />
         {!isAuction && displayCents === null ? <p className="mt-1 text-xs text-[#b3a694]">Awaiting price — ask the seller</p> : null}
         {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}
         <p className="mt-auto pt-2 text-xs text-[#b3a694]">
@@ -89,10 +104,15 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
 }
 
 export function ListingGrid({ listings }: { listings: PublicListing[] }) {
+  // Slice 18C (§34.7): one batched comp-estimate fetch for the whole
+  // page — the % of market value on every card row, from the same
+  // numbers the listing page shows.
+  const valueKeys = listings.map((listing) => marketValueKeyForListing(listing)).filter((key): key is MarketValueKey => key !== null);
+  const marketValues = useMarketValues(valueKeys);
   return (
     <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       {listings.map((listing) => (
-        <ListingCard key={listing.id} listing={listing} />
+        <ListingCard key={listing.id} listing={listing} marketValues={marketValues} />
       ))}
     </ul>
   );

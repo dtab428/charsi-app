@@ -1,6 +1,7 @@
 import { pickVariant, saleAverages } from "./facts";
 import { editionOf, endsLabel, listedLabel, money, quoteDate, type Edition } from "./format";
 import { affiliateUrl, altSearchUrl, cardmarketSearchUrl, fanaticsSearchUrl, ebaySearchUrl, facebookSearchUrl, finishTerm, goldinSearchUrl, httpsHref, tcgplayerProductUrl, tcgplayerSearchUrl, type Grading } from "./links";
+import { dealBand, pctOfMarket, type DealBand } from "./market-value";
 import type { Listing, ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "./types";
 import { isWear, WEAR_LABEL, type Wear } from "./wear";
 
@@ -40,6 +41,14 @@ export type FeedRow = {
   /** A link row standing in for absent listings (e.g. "No live listings
       right now") — rendered as a single quiet line, not a full card. */
   quiet?: boolean;
+  /**
+   * Slice 18C (§34.7): % of market value for a live eBay row — the
+   * row's price against the comp estimate for this card+grade, with
+   * the market figure beside it. Absent when the estimate is hidden
+   * or when the row's currency is not USD (a % across currencies
+   * would be a made-up number).
+   */
+  pctOfMarket?: { pct: number; marketCents: number; band: DealBand } | null;
   at: number;
   order: number;
 };
@@ -74,6 +83,16 @@ export type FeedSummary = {
   /** Source + scope + freshness of the 7-day sold average, e.g.
       "Cardmarket · raw · As of Jul 12, 2026". Null with no average. */
   soldAvg7Note: string | null;
+  /**
+   * Slice 18C (§34.7): the comp estimate for the active view — the
+   * median of newest verified sales for the exact card+grade, from
+   * Charsi's own recorded sales. Null when the estimate is hidden or
+   * nothing is stored; compMarketNote says why ("Sales disagree — no
+   * comp estimate", "Thin market", or the sale count behind it).
+   * Optional so older summaries without comp data stay valid.
+   */
+  compMarket?: string | null;
+  compMarketNote?: string | null;
 };
 
 export type Feed = {
@@ -131,7 +150,7 @@ function time(value: string | null): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function listingRow(listing: Listing, kind: "auction" | "bin", index: number, show: MoneyFormat): FeedRow {
+function listingRow(listing: Listing, kind: "auction" | "bin", index: number, show: MoneyFormat, compMedianCents: number | null = null): FeedRow {
   // Dec 22 (live page check): the $35,000 PSA 8 sat under one "LIVE
   // NOW" heading with no format label — Dan could not tell it was Buy
   // It Now. Every live row says which format it is, first in its sub.
@@ -139,6 +158,13 @@ function listingRow(listing: Listing, kind: "auction" | "bin", index: number, sh
     kind === "auction"
       ? ["Auction", listing.bids != null ? `${listing.bids} ${listing.bids === 1 ? "bid" : "bids"}` : null, listing.shipping, listing.condition]
       : ["Buy It Now", listing.shipping, listing.condition];
+  // Slice 18C (§34.7): % of market value on the live row — the row's
+  // price against the comp estimate. USD only: the estimate is a USD
+  // figure, and a % across currencies would be invented. No estimate,
+  // no % — the row renders exactly as before.
+  const pct =
+    listing.currency === "USD" && listing.price != null ? pctOfMarket(Math.round(listing.price * 100), compMedianCents) : null;
+  const band = dealBand(pct);
   return {
     id: `${kind}-${listing.url}`,
     source: "ebay",
@@ -149,6 +175,7 @@ function listingRow(listing: Listing, kind: "auction" | "bin", index: number, sh
     when: kind === "auction" ? endsLabel(listing.endsAt) : listedLabel(listing.listedAt),
     href: affiliateUrl(listing.url),
     link: false,
+    pctOfMarket: pct != null && band != null && compMedianCents != null ? { pct, marketCents: compMedianCents, band } : null,
     at: kind === "auction" ? time(listing.endsAt) : time(listing.listedAt),
     order: index,
   };
@@ -252,6 +279,13 @@ export function buildFeed(input: {
   filters: Filters;
   format?: MoneyFormat;
   ask?: number | null;
+  /**
+   * Slice 18C (§34.7): the comp estimate for the active view — the
+   * median of newest verified sales for the exact card+grade, or
+   * nulls when hidden / nothing stored. Live eBay rows show their %
+   * of market value against it; the strip shows it as a stat.
+   */
+  comp?: { medianCents: number | null; estimateHidden: boolean; saleCount: number; thinMarket: boolean } | null;
 }): Feed {
   const { card, modifiers, quote, variantKey, auctions, buyNow, pin, filters } = input;
   const show = input.format ?? money;
@@ -485,8 +519,8 @@ export function buildFeed(input: {
     }
 
     if (keep("ebay")) {
-      const auctionRows = auctions.status === "live" ? auctions.listings.map((listing, index) => listingRow(listing, "auction", index, show)).sort((a, b) => a.at - b.at) : [];
-      const binRows = buyNow.status === "live" ? buyNow.listings.map((listing, index) => listingRow(listing, "bin", index, show)).sort((a, b) => b.at - a.at) : [];
+      const auctionRows = auctions.status === "live" ? auctions.listings.map((listing, index) => listingRow(listing, "auction", index, show, input.comp?.medianCents ?? null)).sort((a, b) => a.at - b.at) : [];
+      const binRows = buyNow.status === "live" ? buyNow.listings.map((listing, index) => listingRow(listing, "bin", index, show, input.comp?.medianCents ?? null)).sort((a, b) => b.at - a.at) : [];
       const asked = finishTerm(variant?.key);
       const edition = editionOf(variant?.key);
       const listedWear = openWear ? undefined : wear;
@@ -545,8 +579,8 @@ export function buildFeed(input: {
         at: TOP,
         order: 0,
       });
-      const auctionRows = auctions.status === "live" ? auctions.listings.map((listing, index) => listingRow(listing, "auction", index, show)).sort((a, b) => a.at - b.at) : [];
-      const binRows = buyNow.status === "live" ? buyNow.listings.map((listing, index) => listingRow(listing, "bin", index, show)).sort((a, b) => b.at - a.at) : [];
+      const auctionRows = auctions.status === "live" ? auctions.listings.map((listing, index) => listingRow(listing, "auction", index, show, input.comp?.medianCents ?? null)).sort((a, b) => a.at - b.at) : [];
+      const binRows = buyNow.status === "live" ? buyNow.listings.map((listing, index) => listingRow(listing, "bin", index, show, input.comp?.medianCents ?? null)).sort((a, b) => b.at - a.at) : [];
       const edition = editionOf(printing?.key);
       live.push(...(auctionRows.length > 0 ? auctionRows : [laneLinkRow(card, auctions, "auction", grading, 0, asked, undefined, edition)]));
       live.push(...(binRows.length > 0 ? binRows : [laneLinkRow(card, buyNow, "bin", grading, 1, asked, undefined, edition)]));
@@ -670,8 +704,20 @@ export function buildFeed(input: {
         return low === high ? show(low, liveGroup.currency) : `${show(low, liveGroup.currency)}–${show(high, liveGroup.currency)}`;
       })()
     : null;
+  // Slice 18C (§34.7): the comp estimate as a strip stat — the
+  // grade-scoped sold median from Charsi's own recorded sales, the
+  // durable fix the graded view's hero note used to call out. A hidden
+  // estimate shows "—" with the reason, never a number.
+  const compMedian = input.comp?.medianCents ?? null;
+  const compMarket = compMedian != null ? show(compMedian / 100, "USD") : null;
+  let compMarketNote: string | null = null;
+  if (input.comp) {
+    if (input.comp.estimateHidden) compMarketNote = "Sales disagree — no comp estimate";
+    else if (compMedian != null)
+      compMarketNote = `${input.comp.saleCount} recorded sale${input.comp.saleCount === 1 ? "" : "s"} · median${input.comp.thinMarket ? " · thin market" : ""}`;
+  }
   const summary: FeedSummary | null =
-    liveGroup || summaryMarket || summarySold7 != null || summaryMarketNote != null
+    liveGroup || summaryMarket || summarySold7 != null || summaryMarketNote != null || compMarket != null || compMarketNote != null
       ? {
           label: viewLabel,
           liveRange,
@@ -682,6 +728,8 @@ export function buildFeed(input: {
           marketWhen: summaryMarketWhen,
           soldAvg7: summarySold7 != null ? show(summarySold7, "EUR") : null,
           soldAvg7Note: summarySold7Note,
+          compMarket,
+          compMarketNote,
         }
       : null;
   return { ended, live, reference, more, notice, empty, summary };

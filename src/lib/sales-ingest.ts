@@ -144,6 +144,8 @@ export function priceSaleRowForCanonical(
   verified: boolean;
   /** Slice 18B (§34.2): marketplace-native id for the (source, source_item_id) dedupe. */
   sourceItemId: string;
+  /** Slice 18C (§34.7, migration 037): where the sale came from — 'collector' unless the canonical sale says otherwise. */
+  provenance: string;
 } | null {
   if (sale.allInPriceCents == null || sale.allInPriceCents <= 0) return null;
   if (!sale.itemId) return null;
@@ -168,10 +170,33 @@ export function priceSaleRowForCanonical(
     conditionRaw: sale.conditionRaw,
     verified: sale.verified ?? false,
     sourceItemId: sourceItemIdForCanonical(sale),
+    provenance: sale.provenance ?? "collector",
   };
 }
 
 type InsertableSaleRow = NonNullable<ReturnType<typeof priceSaleRowForCanonical>>;
+
+const EXTENDED_COLS_037 = [
+  "item_id",
+  "print_key",
+  "grade_scope",
+  "card_id",
+  "price_cents",
+  "sold_at",
+  "marketplace",
+  "source",
+  "url",
+  "title",
+  "buyer_premium_cents",
+  "hammer_price_cents",
+  "bid_count",
+  "cert_number",
+  "sale_type",
+  "condition_raw",
+  "verified",
+  "source_item_id",
+  "provenance",
+] as const;
 
 const EXTENDED_COLS_033 = [
   "item_id",
@@ -258,6 +283,8 @@ function insertRows(rows: InsertableSaleRow[], cols: readonly string[]): { place
           return row.verified;
         case "source_item_id":
           return row.sourceItemId;
+        case "provenance":
+          return row.provenance;
         default:
           return null;
       }
@@ -317,8 +344,8 @@ async function notifyWatchersForStoredRows(
  * unusable; per-source counts cover the stored rows only. The insert
  * is bare ON CONFLICT DO NOTHING, so either the item_id primary key
  * or the (source, source_item_id) unique index dedupes silently. A
- * missing table or pre-033 columns fall back down the chain (033 →
- * 025 → legacy 012) and return 0 instead of failing the caller.
+ * missing table or pre-037 columns fall back down the chain (037 →
+ * 033 → 025 → legacy 012) and return 0 instead of failing the caller.
  */
 export async function storeCanonicalSales(
   printKeyValue: string,
@@ -346,7 +373,7 @@ export async function storeCanonicalSales(
   // source; `stored` is the newly inserted total (a re-run that
   // hits ON CONFLICT reports stored 0 with the same perSource).
   for (const row of rows) perSource[row.source] = (perSource[row.source] ?? 0) + 1;
-  for (const cols of [EXTENDED_COLS_033, EXTENDED_COLS, LEGACY_COLS] as const) {
+  for (const cols of [EXTENDED_COLS_037, EXTENDED_COLS_033, EXTENDED_COLS, LEGACY_COLS] as const) {
     try {
       const insertedIds = await attempt(cols);
       // Slice 22 (§25): newly inserted rows notify watchers. Only

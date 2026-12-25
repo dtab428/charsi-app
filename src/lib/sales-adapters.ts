@@ -95,6 +95,13 @@ export type CanonicalSale = {
    * it to false and migration 033 carries it as `verified`.
    */
   verified?: boolean;
+  /**
+   * Slice 18C (§34.7, migration 037): where this sale came from —
+   * 'collector' for every API/collector row, 'chat-seeded' for rows
+   * loaded from Dan's chat history. Absent reads as 'collector' at
+   * the store; the column default covers rows written before 037.
+   */
+  provenance?: string | null;
 };
 
 function asCents(value: unknown): number | null {
