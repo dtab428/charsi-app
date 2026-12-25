@@ -18,6 +18,7 @@ import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNot
 import { feeFramingLine } from "@/lib/server-billing";
 import { getNotificationPreferences, saveNotificationPreferences, type NotificationPreferences } from "@/lib/notifications";
 import { connectAccount, getConnectedAccount, listConnectedAccounts, SOCIAL_PROVIDERS, unlinkAccount, verifyAccount, type SocialProvider } from "@/lib/social-accounts";
+import { parseDigestCadence } from "@/lib/wishlist-digest";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 
@@ -151,6 +152,14 @@ async function saveNotificationPrefs(formData: FormData) {
     push: false,
     sms: false,
     mutedTypes: formData.getAll("muted").filter((value): value is string => typeof value === "string"),
+    // Wishlist digest (Dec 25, ~03:34am): opt-in, off by default.
+    // The last-sent timestamp is never carried by the form — the
+    // save preserves whatever is stored (see
+    // saveNotificationPreferences), so read it back here to keep
+    // the prefs object complete.
+    digestEnabled: formData.get("digestEnabled") === "on",
+    digestCadence: parseDigestCadence(formData.get("digestCadence")),
+    digestLastSentAt: (await getNotificationPreferences(user.id).catch(() => null))?.digestLastSentAt ?? null,
   };
   try {
     const saved = await saveNotificationPreferences(user.id, prefs);
@@ -665,7 +674,7 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
               below. Discord DMs are on by default; email is opt-in. The bell’s number is everything new since your last visit — opening the
               bell or this page marks them seen. How fast: Charsi listings and Discord posts alert right away; eBay is checked every 15 minutes,
               so eBay listings and sales can take a while to surface — eBay has no push feed, so instant eBay alerts aren’t possible. See the
-              full feed and your saved searches on the{" "}
+              full feed on the{" "}
               <Link href="/notifications" className="text-[#ecd0ab] hover:underline">
                 notifications page
               </Link>
@@ -697,8 +706,6 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                   ["bid_received", "Bids on my auctions"],
                   ["favorite_listing", "New listings for my wishlist"],
                   ["favorite_sale", "Sales of cards on my wishlist"],
-                  ["saved_search_listing", "New listings for my saved searches"],
-                  ["saved_search_sale", "Sales for my saved searches"],
                 ] as const
               ).map(([value, label]) => (
                 <label key={value} className="flex items-center gap-2">
@@ -706,6 +713,25 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                 </label>
               ))}
               <p className="text-xs text-[#b3a694]">Sales, order updates, and ticket replies can’t be muted — they’re the money-critical ones.</p>
+            </fieldset>
+            <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
+              <legend className="text-[#f3ecdf]">Wishlist check-in (optional)</legend>
+              <p className="text-xs text-[#b3a694]">
+                An occasional DM from the bot, just checking in on your wishlist — at most once a week, never more. Your instant alerts for new
+                listings and sales don’t change.
+              </p>
+              <label className="flex min-h-11 items-center gap-2">
+                <input type="checkbox" name="digestEnabled" defaultChecked={notificationPrefs.digestEnabled} className="h-5 w-5 shrink-0 accent-[#d4a574]" /> Send me the occasional
+                wishlist check-in by Discord DM
+              </label>
+              <span className="flex items-center gap-4 pl-7">
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="digestCadence" value="weekly" defaultChecked={notificationPrefs.digestCadence === "weekly"} /> Weekly
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="digestCadence" value="monthly" defaultChecked={notificationPrefs.digestCadence === "monthly"} /> Monthly
+                </label>
+              </span>
             </fieldset>
             {notificationsNotice ? <p className="text-sm text-[#ecd0ab]">{notificationsNotice}</p> : null}
             <Button type="submit">Save notifications</Button>

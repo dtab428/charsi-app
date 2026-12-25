@@ -4,6 +4,7 @@ import {
   saveNotificationPreferences,
   type NotificationPreferences,
 } from "@/lib/notifications";
+import { parseDigestCadence } from "@/lib/wishlist-digest";
 
 /**
  * Per-user notification channel toggles (slice 22, spec §25). Discord
@@ -55,6 +56,12 @@ export async function POST(request: Request) {
     // SMS has no sender yet — same rule as push.
     sms: false,
     mutedTypes: Array.isArray(input.mutedTypes) ? input.mutedTypes.filter((type): type is string => typeof type === "string" && EVENT_TYPES.includes(type)) : [],
+    // Wishlist digest (Dec 25, ~03:34am): opt-in, off unless the
+    // caller explicitly asks for it. Last-sent is never accepted
+    // from the caller — the save preserves what is stored.
+    digestEnabled: input.digestEnabled === true,
+    digestCadence: parseDigestCadence(input.digestCadence),
+    digestLastSentAt: null,
   };
   try {
     const saved = await saveNotificationPreferences(checked.user.id, prefs);

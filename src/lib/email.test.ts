@@ -32,16 +32,72 @@ test("one new listing gets a singular subject and a named greeting", () => {
   const email = buildAlertEmail("Dan", [listing()]);
   assert.equal(email.subject, "New listing for Dragonite on Charsi");
   assert.match(email.text, /^Hi Dan,/);
-  assert.match(email.text, /Dragonite · 1st edition holo — \$300\.00 — https:\/\/charsi\.example\/listings\/abc/);
-  assert.match(email.html, /<a href="https:\/\/charsi\.example\/listings\/abc">Dragonite<\/a> · 1st edition holo — \$300\.00/);
+  assert.match(email.text, /Hey — here's what just showed up for you:/);
+  assert.match(email.text, /• Dragonite · 1st edition holo — \$300\.00/);
+  assert.match(email.text, /https:\/\/charsi\.example\/listings\/abc/);
+  assert.match(email.html, /<a href="https:\/\/charsi\.example\/listings\/abc" style="display:block;font-size:16px;font-weight:600[^"]*">Dragonite · 1st edition holo<\/a>/);
+  assert.match(email.html, /View listing →/);
 });
 
 test("several listings get a count subject and one line each", () => {
   const email = buildAlertEmail("Dan", [listing(), listing({ cardName: "Charizard", printLabel: "", priceCents: 12550 })]);
   assert.equal(email.subject, "2 new listings for cards on your Charsi wishlist");
-  assert.match(email.text, /Dragonite · 1st edition holo — \$300\.00/);
-  assert.match(email.text, /Charizard — \$125\.50/);
+  assert.match(email.text, /• Dragonite · 1st edition holo — \$300\.00/);
+  assert.match(email.text, /• Charizard — \$125\.50/);
   assert.match(email.text, /Turn them off from your account page/);
+});
+
+// Rich alert content (Dec 25, ~01:28am): set, number, grade, thumbnail
+// and a big tappable button — not just "Rayquaza — $price".
+test("a rich listing shows set, number, grade, thumbnail and a big button", () => {
+  const email = buildAlertEmail("Dan", [
+    listing({
+      cardName: "Rayquaza ex",
+      printLabel: "reverse holo",
+      priceCents: 6999,
+      setName: "EX Deoxys",
+      setNumber: "22",
+      gradeLabel: "PSA 8",
+      thumbnailUrl: "https://images.example/rayquaza.jpg",
+    }),
+  ]);
+  assert.match(email.text, /• Rayquaza ex — EX Deoxys #22 · reverse holo · PSA 8 — \$69\.99/);
+  assert.match(email.html, /Rayquaza ex — EX Deoxys #22 · reverse holo · PSA 8/);
+  assert.match(email.html, /<img src="https:\/\/images\.example\/rayquaza\.jpg"/);
+  assert.match(email.html, /min-height:48px/);
+  assert.match(email.html, /View listing →/);
+});
+
+test("an unresolved card says so instead of guessing a set or number", () => {
+  const email = buildAlertEmail("Dan", [listing({ unresolved: true })]);
+  assert.match(email.text, /Couldn't match this one to a card in the catalog/);
+  assert.match(email.html, /Couldn't match this one to a card in the catalog/);
+  assert.match(email.text, /• Dragonite · 1st edition holo — \$300\.00/);
+});
+
+test("a priceless listing reads Best Offer and a zero price says price not shown", () => {
+  assert.match(buildAlertEmail("Dan", [listing({ priceCents: null })]).text, /Best Offer/);
+  assert.match(buildAlertEmail("Dan", [listing({ priceCents: 0 })]).text, /price not shown/);
+});
+
+// Dec 25, ~01:43am: the Shining Mew alert read "ひかるミュウ" — a raw
+// Japanese catalog name. Alerts show the English name / listing title.
+test("a Japanese catalog name falls back to the listing's English title", () => {
+  const email = buildAlertEmail("Dan", [
+    listing({
+      cardName: "ひかるミュウ",
+      printLabel: "",
+      priceCents: 192992,
+      setName: "CoroCoro Comic Promos",
+      setNumber: "151",
+      gradeLabel: "PSA 8",
+      listingTitle: "2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded",
+    }),
+  ]);
+  assert.doesNotMatch(email.subject, /ひかるミュウ/);
+  assert.doesNotMatch(email.text, /ひかるミュウ/);
+  assert.doesNotMatch(email.html, /ひかるミュウ/);
+  assert.match(email.text, /2001 Pokemon Japanese Promo Shining Mew #151 CoroCoro Comics Holo PSA 8 Graded — CoroCoro Comic Promos #151 · PSA 8 — \$1929\.92/);
 });
 
 test("an empty user name falls back to a generic greeting", () => {

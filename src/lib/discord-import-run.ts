@@ -1,8 +1,8 @@
-import type { IndexedCatalog } from "./catalog";
+import { toPublic, type IndexedCatalog } from "./catalog";
 import { listAllInBucket, listCollection } from "./collection-store";
 import { matchCollectionEntry, prefillFromCollection } from "./collection-match";
 import { buildCompsSnapshot } from "./comps-snapshot";
-import { buildAlertDMEmbeds, buildAlertDMLead, discordConfigured, sendDiscordDM } from "./discord";
+import { buildAlertDMComponents, buildAlertDMEmbeds, buildAlertDMLead, discordConfigured, sendDiscordDM } from "./discord";
 import { enrichDiscordPlan, planDiscordImport, type DraftCandidate } from "./discord-import";
 import { messageToTradePost, type DiscordMessage } from "./discord-scrape";
 import { isMessageImported, recordImport } from "./discord-scrape-store";
@@ -18,7 +18,7 @@ import {
   recordDiscordDmFailure,
   recordSentAlerts,
 } from "./favorites-store";
-import { createListing } from "./marketplace-store";
+import { createListing, getListingPhotoUrls } from "./marketplace-store";
 import { printLabel } from "./prints";
 import type { ImportMatch } from "./reddit-import";
 
@@ -330,15 +330,37 @@ export async function sendWishlistDMsForDrafts(input: {
     for (const [userId, listings] of matches) {
       const preference = channelsByUser.get(userId) ?? { channel: "email" as const, dmFailures: 0 };
       if (!channelSendsDiscord(preference.channel) || preference.dmFailures >= DISCORD_DM_MAX_FAILURES) continue;
-      const alertListings = listings.map((listing) => ({
-        cardName: input.catalog.cards.find((card) => card.id === listing.cardId)?.name ?? listing.cardId,
-        printLabel: printLabel(listing.printSlug),
-        // A priceless draft has no price to show — the DM line reads
-        // "price not shown" for 0.
-        priceCents: listing.priceCents ?? 0,
-        url: `${input.origin}/listings/${listing.id}`,
-      }));
-      const dm = await sendDiscordDM(userId, buildAlertDMEmbeds(alertListings), undefined, buildAlertDMLead(alertListings));
+      // Rich identity (Dec 25, ~01:28am): set + number from the catalog,
+      // the copy's grade, and the draft's own photo first with the
+      // catalog art behind it — same shape as the cron's alerts.
+      const photos = await getListingPhotoUrls(listings.map((listing) => listing.id)).catch(() => new Map<string, string>());
+      const alertListings = listings.map((listing) => {
+        const raw = input.catalog.cards.find((card) => card.id === listing.cardId);
+        const pub = raw ? toPublic(input.catalog, raw) : null;
+        return {
+          // English display name (Dec 25, ~01:43am): the catalog alias
+          // ("Shining Mew"), never the raw native name ("ひかるミュウ").
+          cardName: pub?.name ?? listing.cardId,
+          printLabel: printLabel(listing.printSlug),
+          // A priceless draft has no price to show — the DM line reads
+          // "price not shown" for 0.
+          priceCents: listing.priceCents ?? 0,
+          url: `${input.origin}/listings/${listing.id}`,
+          setName: pub?.setName,
+          setNumber: pub?.number,
+          gradeLabel: listing.company && listing.grade ? `${listing.company} ${listing.grade}` : "Raw",
+          thumbnailUrl: photos.get(listing.id) ?? pub?.small ?? undefined,
+          unresolved: raw ? undefined : true,
+        };
+      });
+      // Human lead from the NL bot (main) names the card + price; the
+      // link buttons are the rich-alert tap targets (Dec 25, ~01:30am).
+      const dm = await sendDiscordDM(
+        userId,
+        buildAlertDMEmbeds(alertListings),
+        buildAlertDMComponents(alertListings),
+        buildAlertDMLead(alertListings),
+      );
       if (dm.ok) {
         out.sent += 1;
         await clearDiscordDmFailures(userId);

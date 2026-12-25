@@ -17,7 +17,7 @@ import { finishOf, releaseYear, reverseStamp } from "@/lib/format";
 import { WEAR_LABEL, isWear } from "@/lib/wear";
 import type { PriceQuote, PublicCard } from "@/lib/types";
 
-type Entry = {
+export type Entry = {
   id: string;
   cardId: string;
   kind: "raw" | "graded";
@@ -29,6 +29,10 @@ type Entry = {
   addedAt: number;
   certNumber?: string | null;
   slabPhotos?: string[];
+  maxPriceCents?: number | null;
+  /** Per-copy alert toggles (Dec 25, ~02:46am) — absent means ON. */
+  notifyNew?: boolean;
+  notifySold?: boolean;
   card: PublicCard;
 };
 
@@ -125,6 +129,43 @@ function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/ap
   );
 }
 
+/**
+ * Per-copy alert toggles (Dec 25, ~02:46am — the wishlist is the only
+ * watch now that saved searches are gone). Wishlist tiles only: flip
+ * "notify me on new listings" / "notify me when one sells" for this
+ * copy and it sticks via PATCH. Both on by default; turning one off
+ * keeps the copy on the wishlist, it just stays quiet.
+ */
+export function AlertToggles({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/api/wishlist"; onSaved: (entries: Entry[]) => void }) {
+  const [saving, setSaving] = useState(false);
+  async function flip(key: "notifyNew" | "notifySold", next: boolean) {
+    setSaving(true);
+    try {
+      const response = await fetch(endpoint, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry.id, [key]: next }) });
+      const payload = (await response.json().catch(() => ({}))) as { entries?: Entry[]; error?: string };
+      if (!response.ok || !payload.entries) {
+        toast.error(payload.error ?? "That didn’t save.");
+        return;
+      }
+      onSaved(payload.entries);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="mt-3 flex flex-col gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-2">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm text-[#f3ecdf]">
+        <input type="checkbox" checked={entry.notifyNew !== false} disabled={saving} onChange={(event) => void flip("notifyNew", event.target.checked)} className="h-5 w-5 shrink-0 accent-[#d4a574]" />
+        Notify me on new listings
+      </label>
+      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm text-[#f3ecdf]">
+        <input type="checkbox" checked={entry.notifySold !== false} disabled={saving} onChange={(event) => void flip("notifySold", event.target.checked)} className="h-5 w-5 shrink-0 accent-[#d4a574]" />
+        Notify me when one sells
+      </label>
+    </div>
+  );
+}
+
 function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable, newCount }: { entry: Entry; value: number | null; onQuantity: (entry: Entry, quantity: number) => void; onRemove: (entry: Entry) => void; onSaved: (entries: Entry[]) => void; endpoint: "/api/collection" | "/api/wishlist"; listable: boolean; newCount?: number }) {
   const { format } = useCurrency();
   const finish = finishOf(entry.printing);
@@ -192,6 +233,7 @@ function Tile({ entry, value, onQuantity, onRemove, onSaved, endpoint, listable,
           </p>
         ) : null}
         {value != null ? <p className="mt-2 text-sm text-[#b3a694]">Near Mint market {format(value, "USD")} each</p> : null}
+        {endpoint === "/api/wishlist" ? <AlertToggles entry={entry} endpoint={endpoint} onSaved={onSaved} /> : null}
         {/*
           Actions flow right after the tile content, never bottom-pinned:
           a tall slab image sets the tile height, and mt-auto here used to

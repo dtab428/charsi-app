@@ -38,6 +38,15 @@ export type Favorite = {
    * under this price when it is set.
    */
   maxPriceCents: number | null;
+  /**
+   * Per-card alert toggles (Dec 25, ~02:46am — the wishlist is the
+   * only watch now that saved searches are gone). Resolved from the
+   * wishlist entry in favoritesFromEntries; absent on the entry means
+   * ON. A favorite with notifyNew false never alerts on new listings;
+   * notifySold false never alerts on sales.
+   */
+  notifyNew: boolean;
+  notifySold: boolean;
 };
 
 export type FavoriteCount = Favorite & { newCount: number };
@@ -190,6 +199,9 @@ export function favoritesFromEntries(entries: CollectionEntry[]): Favorite[] {
       printSlug: entry.printing ?? "",
       grade,
       maxPriceCents: typeof entry.maxPriceCents === "number" && Number.isFinite(entry.maxPriceCents) ? entry.maxPriceCents : null,
+      // The wishlist entry's alert toggles ride along (absent means on).
+      notifyNew: entry.notifyNew !== false,
+      notifySold: entry.notifySold !== false,
     };
     const key = `${favorite.cardId}::${favorite.printSlug}::${grade ? `${grade.company}${grade.grade}` : ""}::${favorite.maxPriceCents ?? ""}`;
     if (seen.has(key)) continue;
@@ -248,7 +260,7 @@ export async function markSeen(userId: string, cardId?: string, printSlug?: stri
   const favorites: Favorite[] =
     cardId === undefined
       ? favoritesFromEntries(await listCollection(userId, "wishlists")).slice(0, MAX_FAVORITES_PER_RUN)
-      : [{ cardId, printSlug: printSlug ?? "", grade: null, maxPriceCents: null }];
+      : [{ cardId, printSlug: printSlug ?? "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true }];
   if (favorites.length === 0) return;
   const params: unknown[] = [userId];
   const values = favorites
@@ -424,6 +436,11 @@ export function matchNewListings(favorites: Favorite[], listings: RecentListing[
   const sinceMs = since.getTime();
   const matched: MatchedFavorite[] = [];
   for (const favorite of favorites) {
+    // A wishlist copy with "notify me on new listings" off never
+    // alerts — the copy stays on the wishlist, it just stays quiet.
+    // Absent means on (a Favorite built without the fields, e.g. an
+    // older caller, still alerts — only an explicit false silences it).
+    if (favorite.notifyNew === false) continue;
     const fresh = listings.filter((listing) => {
       if (listing.cardId !== favorite.cardId) return false;
       if (favorite.printSlug !== "" && listing.printSlug !== favorite.printSlug) return false;

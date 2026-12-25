@@ -30,8 +30,8 @@ function user(userId: string, favorites: Favorite[]): WishlistUser {
   return { userId, favorites };
 }
 
-const psa8: Favorite = { cardId: "karens-umbreon", printSlug: "holo", grade: { company: "PSA", grade: "8" }, maxPriceCents: null };
-const bare: Favorite = { cardId: "karens-umbreon", printSlug: "", grade: null, maxPriceCents: null };
+const psa8: Favorite = { cardId: "karens-umbreon", printSlug: "holo", grade: { company: "PSA", grade: "8" }, maxPriceCents: null, notifyNew: true, notifySold: true };
+const bare: Favorite = { cardId: "karens-umbreon", printSlug: "", grade: null, maxPriceCents: null, notifyNew: true, notifySold: true };
 
 describe("wishlistMatchesForDrafts", () => {
   it("a grade-scoped match fires", () => {
@@ -40,7 +40,7 @@ describe("wishlistMatchesForDrafts", () => {
   });
 
   it("a wrong grade does not fire", () => {
-    const psa9: Favorite = { cardId: "karens-umbreon", printSlug: "holo", grade: { company: "PSA", grade: "9" }, maxPriceCents: null };
+    const psa9: Favorite = { cardId: "karens-umbreon", printSlug: "holo", grade: { company: "PSA", grade: "9" }, maxPriceCents: null, notifyNew: true, notifySold: true };
     const matches = wishlistMatchesForDrafts([draft()], [user("222222222222222222", [psa9])], new Map(), SINCE);
     assert.equal(matches.size, 0);
   });

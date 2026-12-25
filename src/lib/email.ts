@@ -18,6 +18,30 @@ export type AlertListing = {
   priceCents: number | null;
   url: string;
   /**
+   * Rich alert content (Dec 25, ~01:28am — Dan could not tell the four
+   * "Rayquaza — $price" alerts apart): the set, set number, grade and
+   * thumbnail that identify the card. Callers fill these from the
+   * catalog + listing photo / eBay image; anything unknown stays
+   * absent and is never invented.
+   */
+  /** Set name from the catalog, e.g. "EX Deoxys". Absent when unknown. */
+  setName?: string;
+  /** Set number from the catalog, e.g. "22". Absent when unknown. */
+  setNumber?: string;
+  /** Grading on the copy, e.g. "PSA 8", or "Raw" for an ungraded copy. Absent when unknown. */
+  gradeLabel?: string;
+  /** Thumbnail: the listing's own photo first, else the catalog art. Null/absent when none exists. */
+  thumbnailUrl?: string | null;
+  /** True when the card could not be resolved from the catalog — the alert says so instead of guessing a set or number. */
+  unresolved?: boolean;
+  /**
+   * The listing's own title (eBay listings, Dec 25 ~01:43am): the
+   * English fallback when the catalog has no English display name
+   * for the card — the alert never shows a raw non-English catalog
+   * name alone.
+   */
+  listingTitle?: string;
+  /**
    * Timestamp-photo badge (slice 9, spec §15.3): the listing was
    * published from a Discord draft with an attested timestamp photo.
    * The DM embed marks the line with it; the email builder ignores it.
@@ -30,6 +54,49 @@ export type AlertListing = {
    */
   sellerBadged?: boolean;
 };
+
+/**
+ * The name an alert shows for a listing (Dec 25, ~01:43am — the
+ * Shining Mew alert read "ひかるミュウ"): the catalog's English
+ * display name (the alias, e.g. "Shining Mew") when the card name
+ * reads in English, else the listing's own English title when one is
+ * available. An alert never shows a raw non-English catalog name
+ * alone. With neither, the card name stands as-is — a name in
+ * Japanese with a set number and grade still beats no name at all.
+ */
+export function alertDisplayName(listing: AlertListing): string {
+  return hasLatinLetters(listing.cardName) || !listing.listingTitle ? listing.cardName : listing.listingTitle;
+}
+
+/**
+ * The identifying title for an alerted listing: name, set and number,
+ * grade. Missing parts are dropped, never invented; an unresolved card
+ * keeps just its name (the detail line below says it could not be
+ * matched). e.g. "Rayquaza ex — EX Deoxys #22 · PSA 8".
+ */
+export function alertListingTitle(listing: AlertListing): string {
+  const displayName = alertDisplayName(listing);
+  const set = [listing.setName, listing.setNumber ? `#${listing.setNumber}` : ""].filter(Boolean).join(" ");
+  const head = set ? `${displayName} — ${set}` : displayName;
+  return [head, listing.printLabel || null, listing.gradeLabel || null].filter(Boolean).join(" · ");
+}
+
+/** True when the name has any Latin letter — i.e. it reads in English, not a raw CJK/kana catalog name. */
+function hasLatinLetters(name: string): boolean {
+  return /[A-Za-z]/.test(name);
+}
+
+/** The price as shown in an alert line: "$69.99", "Best Offer" when priceless, "price not shown" when 0. */
+export function alertListingPriceText(listing: AlertListing): string {
+  if (listing.priceCents === null) return "Best Offer";
+  if (listing.priceCents > 0) return dollars(listing.priceCents);
+  return "price not shown";
+}
+
+/** One honest detail line for an unresolved card: no set, no number, and it says so. */
+export function alertListingUnresolvedNote(listing: AlertListing): string | null {
+  return listing.unresolved ? "Couldn't match this one to a card in the catalog — set and number unknown." : null;
+}
 
 export type AlertEmail = {
   subject: string;
@@ -64,6 +131,16 @@ function escapeHtml(value: string): string {
  * Pure builder for the "new listings for your favorites" summary email.
  * One email per user, listing every new match. userName may be '' — the
  * greeting falls back to "Hi there".
+ *
+ * Rich content (Dec 25, ~01:28am): every listing carries its name, set,
+ * set number, grade, price, thumbnail and link — Dan's 1:26am alerts
+ * said only "Rayquaza — $price" four times and he could not tell which
+ * card any of them was. The intro talks like a person ("Hey — here's
+ * what just showed up for you"), and each listing is a big tappable
+ * block (Dec 25, ~01:30am — the old inline text links were hard to tap
+ * on a phone): the whole card is the link, with a large "View listing"
+ * button underneath. An unresolved card says so instead of guessing a
+ * set or number.
  */
 export function buildAlertEmail(userName: string, newListings: AlertListing[]): AlertEmail {
   const name = userName.trim();
@@ -71,31 +148,41 @@ export function buildAlertEmail(userName: string, newListings: AlertListing[]): 
   const count = newListings.length;
   const subject =
     count === 1
-      ? `New listing for ${newListings[0]?.cardName ?? "a card on your wishlist"} on Charsi`
+      ? `New listing for ${newListings[0] ? alertDisplayName(newListings[0]) : "a card on your wishlist"} on Charsi`
       : `${count} new listings for cards on your Charsi wishlist`;
-  const lines = newListings.map(
-    (listing) =>
-      `- ${listing.cardName}${listing.printLabel ? ` · ${listing.printLabel}` : ""} — ${listing.priceCents === null ? "Best Offer" : dollars(listing.priceCents)} — ${listing.url}`,
-  );
-  const text = [
-    greeting,
-    "",
-    count === 1 ? "A card on your wishlist has a new listing:" : "Cards on your wishlist have new listings:",
-    "",
-    ...lines,
-    "",
-    "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page.",
-  ].join("\n");
+  const intro = "Hey — here's what just showed up for you:";
+  const lines = newListings.map((listing) => {
+    const title = alertListingTitle(listing);
+    const unresolved = alertListingUnresolvedNote(listing);
+    return [
+      `• ${title} — ${alertListingPriceText(listing)}`,
+      ...(unresolved ? [`  ${unresolved}`] : []),
+      `  ${listing.url}`,
+    ].join("\n");
+  });
+  const text = [greeting, "", intro, "", ...lines, "", "You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page."].join("\n");
   const items = newListings
-    .map(
-      (listing) =>
-        `<li><a href="${escapeHtml(listing.url)}">${escapeHtml(listing.cardName)}</a>${listing.printLabel ? ` · ${escapeHtml(listing.printLabel)}` : ""} — ${listing.priceCents === null ? "Best Offer" : escapeHtml(dollars(listing.priceCents))}</li>`,
-    )
+    .map((listing) => {
+      const title = alertListingTitle(listing);
+      const unresolved = alertListingUnresolvedNote(listing);
+      const thumb =
+        listing.thumbnailUrl?.trim() && /^https?:\/\//.test(listing.thumbnailUrl.trim())
+          ? `<img src="${escapeHtml(listing.thumbnailUrl.trim())}" alt="" width="72" style="display:block;width:72px;height:auto;border-radius:8px;" />`
+          : "";
+      const price = alertListingPriceText(listing);
+      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 12px;border:1px solid #e5ddd0;border-radius:12px;"><tr><td style="padding:12px;">${
+        thumb ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:top;padding-right:12px;">${thumb}</td><td style="vertical-align:top;">` : ""
+      }<a href="${escapeHtml(listing.url)}" style="display:block;font-size:16px;font-weight:600;line-height:1.35;color:#14110e;text-decoration:none;">${escapeHtml(title)}</a><p style="margin:6px 0 0;font-size:15px;color:#14110e;">${escapeHtml(price)}</p>${
+        unresolved ? `<p style="margin:6px 0 0;font-size:13px;color:#6b5d4f;">${escapeHtml(unresolved)}</p>` : ""
+      }<a href="${escapeHtml(listing.url)}" style="display:block;margin-top:12px;padding:14px 16px;min-height:48px;background:#14110e;color:#f3ecdf;text-align:center;font-size:16px;font-weight:600;border-radius:10px;text-decoration:none;">View listing →</a>${
+        thumb ? `</td></tr></table>` : ""
+      }</td></tr></table>`;
+    })
     .join("");
   const html = [
     `<p>${escapeHtml(greeting)}</p>`,
-    `<p>${count === 1 ? "A card on your wishlist has a new listing:" : "Cards on your wishlist have new listings:"}</p>`,
-    `<ul>${items}</ul>`,
+    `<p>${escapeHtml(intro)}</p>`,
+    items,
     `<p>You're getting this because you turned on listing alerts on Charsi. Turn them off from your account page.</p>`,
   ].join("");
   return { subject, text, html };
