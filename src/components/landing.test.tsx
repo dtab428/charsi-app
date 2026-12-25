@@ -73,9 +73,39 @@ test("landing animated panels reserve fixed height so loops cannot shift layout"
 
 test("landing CSS defines the keyframe loops and respects reduced motion", () => {
   const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-  for (const keyframe of ["landing-hero-message", "landing-hero-listing", "landing-node", "landing-digest", "landing-step"]) {
+  for (const keyframe of [
+    "landing-hero-message",
+    "landing-hero-listing",
+    "landing-node",
+    "landing-digest",
+    "landing-step",
+    "landing-sparkle",
+    "landing-float",
+    "landing-drift",
+    "desk-enter",
+  ]) {
     assert.ok(css.includes(`@keyframes ${keyframe}`), `missing keyframe ${keyframe}`);
   }
   assert.ok(css.includes("prefers-reduced-motion: reduce"), "missing reduced-motion handling");
   assert.ok(css.includes("animation: none"), "reduced motion must disable the loops");
+  // The polish loops must also be switched off under reduced motion.
+  const reduced = css.slice(css.indexOf("prefers-reduced-motion: reduce"));
+  for (const cls of ["landing-sparkle", "landing-float", "landing-drift", "desk-enter"]) {
+    assert.ok(reduced.includes(cls), `reduced motion must disable .${cls}`);
+  }
+});
+
+test("landing renders twinkling sparkle SVGs in the hero", () => {
+  const rendered = html();
+  const sparkles = rendered.match(/landing-sparkle/g) ?? [];
+  // Hero (5) + final CTA (3): the page must read as animated at a glance.
+  assert.ok(sparkles.length >= 8, `expected at least 8 sparkle SVGs, found ${sparkles.length}`);
+  assert.match(rendered, /<svg[^>]*landing-sparkle/);
+  assert.match(rendered, /landing-float/);
+});
+
+test("signed-in Desk fades in once on mount", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.ok(css.includes(".desk-enter"), "missing .desk-enter class");
+  assert.ok(css.includes("animation: desk-enter 0.45s ease-out both"), "desk-enter must be a short one-shot");
 });

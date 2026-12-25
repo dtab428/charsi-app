@@ -284,6 +284,54 @@
   }
 }
 
+/* Landing polish (Dec 24) — continuous, always-on motion so the page
+ * reads as animated at a glance, not only after a 9s crossfade. Twinkles
+ * and floats are transform/opacity only, so they stay cheap on phones. */
+@keyframes landing-sparkle {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.55) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1) rotate(20deg);
+  }
+}
+
+@keyframes landing-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes landing-drift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(6px, -10px);
+  }
+}
+
+/* Desk (signed-in homepage) entrance — one short fade-rise on mount, so
+ * the page Dan actually sees every day has a touch of motion too. */
+@keyframes desk-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .landing-hero-message {
   animation: landing-hero-message 9s ease-in-out infinite;
 }
@@ -306,6 +354,22 @@
 
 .landing-step {
   animation: landing-step 9s ease-in-out infinite;
+}
+
+.landing-sparkle {
+  animation: landing-sparkle 3.2s ease-in-out infinite;
+}
+
+.landing-float {
+  animation: landing-float 6s ease-in-out infinite;
+}
+
+.landing-drift {
+  animation: landing-drift 7s ease-in-out infinite;
+}
+
+.desk-enter {
+  animation: desk-enter 0.45s ease-out both;
 }
 
 /* Scroll reveal: hidden only when JS is running (root gets
@@ -332,7 +396,11 @@
   .landing-hero-arrow,
   .landing-node,
   .landing-digest,
-  .landing-step {
+  .landing-step,
+  .landing-sparkle,
+  .landing-float,
+  .landing-drift,
+  .desk-enter {
     animation: none;
   }
 

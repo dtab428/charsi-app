@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMe } from "@/components/account-menu";
 
 /**
@@ -136,9 +136,44 @@ function DiscordMessage({ author, channel, children }: { author: string; channel
   );
 }
 
+/** A tiny four-point star that twinkles — pure SVG + CSS, transform and
+ *  opacity only, so it stays cheap on phones. Staggered durations and
+ *  delays keep the twinkles from syncing into a blink. */
+function Sparkle({
+  size = 16,
+  className = "",
+  style,
+}: {
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <svg
+      className={`landing-sparkle pointer-events-none absolute ${className}`}
+      style={style}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden
+    >
+      <path d="M12 2 L14.5 9.5 L22 12 L14.5 14.5 L12 22 L9.5 14.5 L2 12 L9.5 9.5 Z" />
+    </svg>
+  );
+}
+
 function HeroVisual() {
   return (
-    <div className="relative mx-auto flex min-h-[320px] w-full max-w-[560px] items-center justify-center sm:min-h-[360px]" aria-hidden>
+    <div
+      className="landing-float relative mx-auto flex min-h-[320px] w-full max-w-[560px] items-center justify-center sm:min-h-[360px]"
+      aria-hidden
+    >
+      <Sparkle size={16} className="top-[6%] left-[6%] text-[#f0e2c8]" style={{ animationDuration: "3.2s", animationDelay: "0s" }} />
+      <Sparkle size={12} className="top-[14%] right-[8%] text-white/70" style={{ animationDuration: "2.8s", animationDelay: "1.1s" }} />
+      <Sparkle size={14} className="bottom-[20%] left-[2%] text-[#f0e2c8]/80" style={{ animationDuration: "3.8s", animationDelay: "0.6s" }} />
+      <Sparkle size={18} className="right-[4%] bottom-[6%] text-[#f0e2c8]" style={{ animationDuration: "3.4s", animationDelay: "1.8s" }} />
+      <Sparkle size={10} className="top-[44%] left-[12%] text-white/60" style={{ animationDuration: "2.6s", animationDelay: "2.2s" }} />
       <div className="landing-hero-message absolute inset-x-0 flex flex-col items-center gap-3">
         <DiscordMessage author="harapenyo" channel="buy-sell-trade">
           FS: Karen&rsquo;s Umbreon PSA 8, Japanese VS. Clean copy, front + back photos in thread. $3,697 OBO.
@@ -496,7 +531,10 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-[1200px] px-4 pt-6 pb-16 text-center sm:pb-24">
+        <section className="relative mx-auto max-w-[1200px] px-4 pt-6 pb-16 text-center sm:pb-24">
+          <Sparkle size={16} className="top-[2%] left-[10%] hidden text-[#f0e2c8] sm:block" style={{ animationDuration: "3.4s", animationDelay: "0.4s" }} />
+          <Sparkle size={12} className="top-[8%] right-[12%] hidden text-white/70 sm:block" style={{ animationDuration: "2.9s", animationDelay: "1.5s" }} />
+          <Sparkle size={14} className="top-[22%] left-[20%] hidden text-[#f0e2c8]/80 md:block" style={{ animationDuration: "3.7s", animationDelay: "2.1s" }} />
           <h2 className="landing-reveal mx-auto max-w-2xl font-serif text-4xl leading-tight italic sm:text-5xl">
             Turn your server into a marketplace.
           </h2>
