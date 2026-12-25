@@ -54,6 +54,13 @@ export type Order = {
   paymentMethod: string | null;
   /** True for the slice-1 demo rows; real checkout orders are false. */
   isDemo: boolean;
+  /**
+   * Catalog card art for the row (the `small` image). Real orders get
+   * it from order-store via the listing's card id; demo and legacy
+   * orders resolve it by name in order-images.ts instead. Null when
+   * there is no art — the row renders the name tile.
+   */
+  imageUrl?: string | null;
   /** A buyer asked for a refund and the seller hasn't decided yet (real orders only). */
   refundRequested?: boolean;
   /**

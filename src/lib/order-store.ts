@@ -110,6 +110,7 @@ function toOrder(row: OrderDbRow, viewerId: string): Order {
     cardName: card?.name ?? row.cardId,
     printLabel: printLabel(row.printSlug),
     condition,
+    imageUrl: card?.small ?? null,
     priceCents: row.finalCents,
     status: row.status,
     role,

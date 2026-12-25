@@ -15,6 +15,8 @@ test("order details show the order number, card, price, timeline and demo note",
   assert.match(markup, /demo-1001/);
   assert.match(markup, /Charizard ex/);
   assert.match(markup, /Holo/);
+  // The header carries the card art, not just the name.
+  assert.match(markup, /<img[^>]*alt="Charizard ex"/);
   assert.match(markup, /\$750/);
   assert.match(markup, /Ordered/);
   assert.match(markup, /Shipped/);
