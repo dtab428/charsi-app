@@ -1,6 +1,7 @@
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
 import { getListing, updateListing } from "@/lib/marketplace-store";
+import { notifyWatchersForListing } from "@/lib/notifications";
 import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
@@ -89,6 +90,10 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     );
   }
   try {
+    // Slice 22: the publish is the instant watcher event — a draft
+    // going active is a brand-new listing. Read the prior status
+    // first, or a reprice of an already-active listing would re-ping.
+    const prior = await getListing(id).catch(() => null);
     const listing = await updateListing(id, checked.user.id, {
       priceCents,
       status,
@@ -103,6 +108,24 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
       timestampPhotoUrl,
     });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    if (status === "active" && prior?.status !== "active" && listing.cardId) {
+      await notifyWatchersForListing(
+        {
+          id: listing.id,
+          cardId: listing.cardId,
+          printSlug: listing.printSlug,
+          priceCents: listing.priceCents,
+          sellerName: listing.sellerName,
+          sellerId: listing.sellerId,
+          createdAt: listing.createdAt,
+          company: listing.company ?? null,
+          grade: listing.grade ?? null,
+          cardName: listing.card?.name ?? listing.cardId,
+          wear: listing.wear ?? null,
+        },
+        appOrigin(request),
+      ).catch(() => undefined);
+    }
     // "Winner didn't pay": a reserved auction released to ended cancels
     // any unpaid order on it (design Q5). Best-effort — the listing
     // change already landed, and a missing migration 009 is a no-op.

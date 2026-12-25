@@ -5,6 +5,8 @@ import { parseGuildId, parseListingParams } from "@/lib/listing-filters";
 import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { asNotes, asPhotoUrls, asPriceCents, asQuantity, listingUrl, mergePhotos } from "@/lib/marketplace";
 import { createListing, listListings, listListingsPage } from "@/lib/marketplace-store";
+import { notifyWatchersForListing } from "@/lib/notifications";
+import { appOrigin } from "@/lib/session";
 import type { ListingStatus } from "@/lib/marketplace";
 import { DEFAULT_AUCTION_DURATION_DAYS, asAuctionDurationDays } from "@/lib/auctions";
 import { asProductTitle, isProductType, parseProductDetails, type ProductType } from "@/lib/product-types";
@@ -201,6 +203,28 @@ export async function POST(request: Request) {
       // themselves, owned and attested, no claim flow.
       origin: "manual",
     });
+    // Slice 22: a manual create goes live immediately, so it is the
+    // instant watcher event — no publish step to wait for. Non-card
+    // products never take this path.
+    if (listing.status === "active") {
+      const cardName = getCatalog().cards.find((card) => card.id === entry.cardId)?.name ?? entry.cardId;
+      await notifyWatchersForListing(
+        {
+          id: listing.id,
+          cardId: entry.cardId,
+          printSlug: entry.printing ?? "normal",
+          priceCents,
+          sellerName: checked.user.name,
+          sellerId: checked.user.id,
+          createdAt: listing.createdAt,
+          company: entry.company ?? null,
+          grade: entry.grade ?? null,
+          cardName,
+          wear: wear ?? null,
+        },
+        appOrigin(request),
+      ).catch(() => undefined);
+    }
     return Response.json({ listing, url: listingUrl(listing.id) }, { status: 201, headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);

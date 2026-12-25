@@ -7,15 +7,21 @@ import { printLabel } from "./prints";
 import type { Listing } from "./types";
 
 /**
- * Server-only eBay new-listing alerts (feature 1). The daily
- * favorites-alerts cron runs an eBay pass inside its per-user loop: for
- * each user's favorited cards it searches eBay for listings created in
- * the last 25 hours and folds the matches into the same summary email
- * as the Charsi listings. eBay alerts are email-only — they never touch
+ * Server-only eBay new-listing alerts (feature 1). The favorites-alerts
+ * cron runs an eBay pass inside its per-user loop: for each user's
+ * favorited cards it searches eBay for listings created in the last
+ * 25 hours and folds the matches into the same summary as the Charsi
+ * listings. eBay alerts are email-only — they never touch
  * favorite_last_seen, so the wishlist blue dot stays Charsi-only — and
  * dedupe lives in ebay_listing_alerts, not listing_alerts (whose
  * listing_id is a UUID foreign key to listings and cannot hold eBay
  * item IDs). See db/migrations/006_ebay_alerts.sql.
+ *
+ * Cadence (Dan, Dec 24 ~11:49pm + Dec 25 ~00:08am): the cron runs
+ * every 15 minutes — eBay has no push feed, so 15-minute polling in
+ * small batches is the fast lane, and the run backs off on walls
+ * (a failed Browse call just skips that favorite this run). Never
+ * claim instant eBay detection.
  *
  * Every function throws DatabaseUnavailableError when DATABASE_URL is
  * not set — the cron route turns that into a 503 with setup
@@ -24,10 +30,22 @@ import type { Listing } from "./types";
  * eBay for that run instead of failing the Charsi alerts.
  */
 
-/** How many favorites the eBay pass searches per cron run, across all users. */
-export const EBAY_ALERT_MAX_FAVORITES_PER_RUN = 10;
-/** How many of one user's favorites the eBay pass searches per run. */
-export const EBAY_ALERT_MAX_PER_USER = 2;
+/**
+ * How many eBay checks the pass runs per cron run, across all users.
+ * Slice 22 raised this to 20: at the 15-minute cadence that is at
+ * most 1,920 Browse calls/day if every run is full — the budget guard
+ * for the eBay app quota (unverified for this app; lower it if eBay
+ * walls us). The delivery step searches every grade of a selected
+ * (card, print) key, so one key can cost several Browse calls.
+ */
+export const EBAY_ALERT_MAX_FAVORITES_PER_RUN = 20;
+/**
+ * How many of one user's eBay checks run per cron run. 10 covers
+ * Dan's eight scanner cards (nine (card, print) keys) in a single
+ * run; with more alert users the total cap binds first and watches
+ * rotate. Lower this if more users join and one user starves the rest.
+ */
+export const EBAY_ALERT_MAX_PER_USER = 10;
 /** The freshness window, in hours — the same ~25h the Charsi pass uses. */
 export const EBAY_ALERT_FRESHNESS_HOURS = 25;
 
@@ -60,7 +78,7 @@ export type EbayScanResult = {
 /**
  * Pure: which favorites this run should search. Never-checked favorites
  * come first, then stalest first; capped at maxTotal overall and
- * maxPerUser per user, so a huge wishlist rotates through over days
+ * maxPerUser per user, so a huge wishlist rotates through over runs
  * instead of burning a Browse call per favorite per run. Ties keep
  * first-seen order (Array sort is stable).
  */
@@ -82,6 +100,26 @@ export function selectEbayChecks(candidates: EbayFavoriteCheck[], maxTotal: numb
     picked.push(candidate);
   }
   return picked;
+}
+
+/**
+ * Pure: collapse the candidate pool to one entry per eBay check key
+ * (user :: card :: print). A favorite and a saved search on the same
+ * card + print + grade are the same Browse query, and two grades of
+ * one card share the check-time record anyway — without this, Dan's
+ * 19 favorites + 19 searches would fill the per-user cap with
+ * duplicates and half his watches would never be selected. First
+ * occurrence wins; same-key candidates carry the same lastCheckedAt,
+ * so the choice is arbitrary.
+ */
+export function dedupeEbayChecks(candidates: EbayFavoriteCheck[]): EbayFavoriteCheck[] {
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    const key = `${candidate.userId}::${candidate.cardId}::${candidate.printSlug}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**

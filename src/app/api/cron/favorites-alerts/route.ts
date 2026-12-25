@@ -5,6 +5,7 @@ import { ebayConfigured } from "@/lib/ebay";
 import {
   EBAY_ALERT_MAX_FAVORITES_PER_RUN,
   EBAY_ALERT_MAX_PER_USER,
+  dedupeEbayChecks,
   findNewEbayListings,
   getEbayCheckTimes,
   recordSentEbayAlerts,
@@ -31,6 +32,7 @@ import {
   recordSentAlerts,
 } from "@/lib/favorites-store";
 import { cronGuard, dbErrorResponse } from "@/lib/market-guard";
+import { emitNotification, listActiveSavedSearches, type SavedSearch } from "@/lib/notifications";
 import { printLabel } from "@/lib/prints";
 import { appOrigin } from "@/lib/session";
 import { finalizeExpiredAuctions, sendReservedReminder } from "@/lib/auction-notify";
@@ -39,13 +41,15 @@ import { sweepStaleReservations } from "@/lib/order-store";
 
 /**
  * Vercel Cron: notify users about new listings for their favorited cards.
- * Called daily (or on whatever schedule is configured) with
- * `Authorization: Bearer <CRON_SECRET>`.
+ * Runs every 15 minutes (vercel.json `schedules`, slice 22 — the fast
+ * lane for eBay; Charsi listings and Discord posts alert instantly at
+ * publish time, eBay is polled because it has no push feed). Called
+ * with `Authorization: Bearer <CRON_SECRET>`.
  *
  * One summary per user, only for listings created in the last 25
  * hours that the user has not already been told about — Charsi
  * listings and new eBay listings for the same favorites, in the same
- * message. The eBay pass searches at most 10 favorites per run (max 2
+ * message. The eBay pass searches at most 20 checks per run (max 10
  * per user), stalest first, and is best-effort: it never marks
  * favorites seen, so the wishlist blue dot stays Charsi-only.
  *
@@ -62,6 +66,17 @@ import { sweepStaleReservations } from "@/lib/order-store";
  * soft-reservations on fixed-price listings (design Q1), and sends the
  * +3/+7 day reminders to sellers of reserved auctions. It skips quietly
  * until migration 008 is applied.
+ *
+ * Slice 22: the Charsi pass is FORWARD-ONLY — a listing created before
+ * the favorite was added never alerts (the instant hook at publish
+ * covers new listings; this cron is its backstop). Saved searches join
+ * the eBay pass only (card-scoped, grade-filtered, each with its own
+ * forward-only window from when the search was created); their Charsi
+ * matches come from the instant hook, not this cron, so nothing
+ * double-pings. Condition is NOT enforced on eBay in v1 (a favorite
+ * carries no condition) — a saved-search eBay alert may include other
+ * conditions. Every successful summary also lands one row in the
+ * notification feed (the bell), so the feed stays the source of truth.
  *
  * Bounded: at most 50 users and 200 listings per run. One bad user or
  * send never fails the whole run. Returns
@@ -117,6 +132,21 @@ export async function GET(request: Request) {
     const wishlists = await listAllInBucket("wishlists");
     const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
     const favoritesByUser = new Map(users.map((user) => [user.userId, favoritesFromEntries(byUser.get(user.userId) ?? []).slice(0, MAX_FAVORITES_PER_RUN)]));
+    // Slice 22: card-scoped saved searches with notify_new join the
+    // eBay pass (free-text searches can't be eBay-checked — there is
+    // no card to search for). Best-effort: a missing migration 035
+    // just means no searches yet.
+    const searchesByUser = new Map<string, SavedSearch[]>();
+    try {
+      for (const search of await listActiveSavedSearches(500)) {
+        if (!search.cardId) continue;
+        const list = searchesByUser.get(search.userId) ?? [];
+        list.push(search);
+        searchesByUser.set(search.userId, list);
+      }
+    } catch {
+      // No searches this run.
+    }
     const cardIds = [...new Set(users.flatMap((user) => (favoritesByUser.get(user.userId) ?? []).map((favorite) => favorite.cardId)))].slice(0, 1000);
     const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
     const recent = await listRecentActiveListings(cardIds, since, 200);
@@ -144,7 +174,24 @@ export async function GET(request: Request) {
           ...favorite,
           lastCheckedAt: checkTimes.get(`${favorite.userId}::${favorite.cardId}::${favorite.printSlug}`) ?? null,
         }));
-        const toCheck = selectEbayChecks(candidates, EBAY_ALERT_MAX_FAVORITES_PER_RUN, EBAY_ALERT_MAX_PER_USER);
+        // Saved searches enter the same candidate pool (same 20/run +
+        // 10/user caps), keyed by user::card::print — a search is a
+        // watch on one card + print, like a favorite. The check time
+        // is shared with a favorite on the same key, so a card already
+        // checked recently rotates like any other favorite. A favorite
+        // and a search on the same key are the same Browse query, so
+        // the pool is deduped to one entry per key before selection.
+        for (const user of users) {
+          for (const search of searchesByUser.get(user.userId) ?? []) {
+            candidates.push({
+              userId: user.userId,
+              cardId: search.cardId as string,
+              printSlug: search.printSlug ?? "",
+              lastCheckedAt: checkTimes.get(`${user.userId}::${search.cardId}::${search.printSlug ?? ""}`) ?? null,
+            });
+          }
+        }
+        const toCheck = selectEbayChecks(dedupeEbayChecks(candidates), EBAY_ALERT_MAX_FAVORITES_PER_RUN, EBAY_ALERT_MAX_PER_USER);
         ebayCheckKeys = new Set(toCheck.map((entry) => `${entry.userId}::${entry.cardId}::${entry.printSlug}`));
       }
     } catch {
@@ -158,7 +205,8 @@ export async function GET(request: Request) {
     for (const user of users) {
       try {
         const favorites = favoritesByUser.get(user.userId) ?? [];
-        if (favorites.length === 0) {
+        const userSearches = searchesByUser.get(user.userId) ?? [];
+        if (favorites.length === 0 && userSearches.length === 0) {
           skipped += 1;
           continue;
         }
@@ -167,7 +215,26 @@ export async function GET(request: Request) {
           recent.map((listing) => listing.id),
         );
         const matched = matchNewListings(favorites, recent, alreadySent, since);
-        const listings: AlertListing[] = matched.flatMap((favorite) =>
+        // Slice 22, FORWARD-ONLY: a listing created before the
+        // favorite was added is the past — drop it from this run's
+        // matches. (The wishlist blue-dot "new" state is untouched;
+        // this clamp applies to alerts only.) The key formula matches
+        // favoritesFromEntries exactly.
+        const addedAtByKey = new Map<string, number>();
+        for (const entry of byUser.get(user.userId) ?? []) {
+          const gradeKey = entry.kind === "graded" && entry.company && entry.grade ? `${entry.company.toUpperCase()}${entry.grade}` : "";
+          const key = `${entry.cardId}::${entry.printing ?? ""}::${gradeKey}::${typeof entry.maxPriceCents === "number" ? entry.maxPriceCents : ""}`;
+          if (!addedAtByKey.has(key) || entry.addedAt < addedAtByKey.get(key)!) addedAtByKey.set(key, entry.addedAt);
+        }
+        const matchedForward = matched
+          .map((favorite) => {
+            const key = `${favorite.cardId}::${favorite.printSlug}::${favorite.grade ? `${favorite.grade.company}${favorite.grade.grade}` : ""}::${favorite.maxPriceCents ?? ""}`;
+            const addedAt = addedAtByKey.get(key);
+            if (addedAt == null) return favorite;
+            return { ...favorite, listings: favorite.listings.filter((listing) => Date.parse(listing.createdAt) >= addedAt) };
+          })
+          .filter((favorite) => favorite.listings.length > 0);
+        const listings: AlertListing[] = matchedForward.flatMap((favorite) =>
           favorite.listings.map((listing) => ({
             cardName: catalog.cards.find((card) => card.id === listing.cardId)?.name ?? listing.cardId,
             printLabel: printLabel(listing.printSlug),
@@ -187,6 +254,7 @@ export async function GET(request: Request) {
         // folded into the same email. A failed eBay scan still sends
         // whatever the Charsi pass found.
         let ebaySentRows: { ebayItemId: string; cardId: string; printSlug: string }[] = [];
+        let viaSearch = false;
         try {
           const ebayFavorites = favorites.filter((favorite) => ebayCheckKeys.has(`${user.userId}::${favorite.cardId}::${favorite.printSlug}`));
           if (ebayFavorites.length > 0) {
@@ -195,10 +263,44 @@ export async function GET(request: Request) {
             listings.push(...ebay.alertListings);
             ebaySentRows = ebay.sentRows;
           }
+          // Slice 22: saved searches get their own eBay call each —
+          // one call per search, with `since` clamped to when the
+          // search was created, so a search never digs into the past.
+          // Grade passes through as the pseudo-favorite's grade
+          // (enforced by the Browse search itself), as does the print
+          // slug; condition is NOT enforced on eBay in v1, so a
+          // condition-scoped search may surface other conditions here.
+          const searchChecks = userSearches.filter((search) => ebayCheckKeys.has(`${user.userId}::${search.cardId}::${search.printSlug ?? ""}`));
+          for (const search of searchChecks) {
+            try {
+              const searchSince = new Date(Math.max(since.getTime(), Date.parse(search.createdAt)));
+              const pseudoFavorite = {
+                cardId: search.cardId as string,
+                printSlug: search.printSlug ?? "",
+                grade: search.gradeCompany && search.grade ? { company: search.gradeCompany, grade: search.grade } : null,
+                maxPriceCents: search.maxPriceCents,
+              };
+              const result = await findNewEbayListings(user.userId, [pseudoFavorite], catalog, searchSince);
+              ebayChecked += result.checked;
+              if (result.alertListings.length > 0) viaSearch = true;
+              listings.push(...result.alertListings);
+              ebaySentRows.push(...result.sentRows);
+            } catch {
+              // One bad search never stops the rest.
+            }
+          }
         } catch {
           // eBay is best-effort; the Charsi listings still go out.
         }
-        if (listings.length === 0) {
+        // A favorite and a search on the same card can surface the
+        // same eBay listing — dedupe by URL before delivery.
+        const seenUrls = new Set<string>();
+        const uniqueListings = listings.filter((listing) => {
+          if (seenUrls.has(listing.url)) return false;
+          seenUrls.add(listing.url);
+          return true;
+        });
+        if (uniqueListings.length === 0) {
           skipped += 1;
           continue;
         }
@@ -219,7 +321,7 @@ export async function GET(request: Request) {
         }
         let delivered = false;
         if (wantDm) {
-          const dm = await sendDiscordDM(user.userId, buildAlertDMEmbeds(listings));
+          const dm = await sendDiscordDM(user.userId, buildAlertDMEmbeds(uniqueListings));
           if (dm.ok) {
             delivered = true;
             dmSent += 1;
@@ -232,7 +334,7 @@ export async function GET(request: Request) {
         if (wantEmail && user.email) {
           // The cron caller only knows the Discord id, not the user's name,
           // so the greeting falls back to "Hi there".
-          const email = buildAlertEmail("", listings);
+          const email = buildAlertEmail("", uniqueListings);
           const result = await sendEmail({ to: user.email, ...email });
           if (result.ok) delivered = true;
         }
@@ -242,9 +344,25 @@ export async function GET(request: Request) {
         }
         await recordSentAlerts(
           user.userId,
-          matched.flatMap((favorite) => favorite.listings.map((listing) => listing.id)),
+          matchedForward.flatMap((favorite) => favorite.listings.map((listing) => listing.id)),
         );
         await recordSentEbayAlerts(user.userId, ebaySentRows);
+        // Slice 22: the summary lands in the feed too (one row per
+        // user per day), so the bell shows what the DM/email already
+        // said. Best-effort — a missing migration 035 just skips it.
+        const firstNames = uniqueListings.slice(0, 3).map((listing) => listing.cardName);
+        await emitNotification(
+          {
+            userId: user.userId,
+            type: "favorite_listing",
+            title: `${uniqueListings.length} new listing${uniqueListings.length === 1 ? "" : "s"} for your wishlist${viaSearch ? " and saved searches" : ""}`,
+            body: firstNames.join(", ") + (uniqueListings.length > 3 ? `, and ${uniqueListings.length - 3} more.` : "."),
+            link: "/notifications",
+            refType: "favorites_alert",
+            refId: `${user.userId}::${new Date().toISOString().slice(0, 10)}`,
+          },
+          origin,
+        ).catch(() => undefined);
         sent += 1;
       } catch {
         // One bad user must not fail the whole run.

@@ -1,7 +1,9 @@
 import { dbErrorResponse, guardAuthed, guardWrite, noStore, readBody } from "@/lib/market-guard";
 import { getListing } from "@/lib/marketplace-store";
+import { emitNotification } from "@/lib/notifications";
 import { getOrderRow } from "@/lib/order-store";
 import { defaultTicketStore, parseTicketMessage, ticketCanAssign, ticketCanClose, ticketCanReply } from "@/lib/tickets";
+import { appOrigin } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
 
@@ -73,6 +75,22 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     if (!message) return Response.json({ error: "Write a reply between 1 and 1,000 characters." }, { status: 400 });
     const reply = await defaultTicketStore.reply(id, checked.user.id, checked.user.name, message);
     if (!reply) return Response.json({ error: "That ticket is closed." }, { status: 409 });
+    // Slice 22: a reply from someone else pings the reporter — the
+    // reporter replying to their own ticket notifies nobody. Best-effort.
+    if (checked.user.id !== ticket.reporterId) {
+      await emitNotification(
+        {
+          userId: ticket.reporterId,
+          type: "ticket_reply",
+          title: `Reply on your ticket: ${ticket.subject}`,
+          body: `${checked.user.name} replied: “${message.slice(0, 200)}${message.length > 200 ? "…" : ""}”`,
+          link: `/support/tickets/${id}`,
+          refType: "ticket",
+          refId: id,
+        },
+        appOrigin(request),
+      ).catch(() => undefined);
+    }
     return Response.json({ reply }, { status: 201, headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);

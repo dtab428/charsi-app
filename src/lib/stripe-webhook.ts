@@ -30,6 +30,7 @@ import { payDropClaim, releaseDropClaim } from "./drops";
 import { announceSale, saleCardLabel } from "./sales-announcements";
 import { deliverProductPurchase } from "./product-delivery";
 import { emitCharsiWebhook, type CharsiWebhookEventType } from "./charsi-webhooks";
+import { emitNotification } from "./notifications";
 import { recordCharsiInternalSale, removeCharsiInternalSale } from "./sales-ingest";
 import type { OrderStatus } from "./orders";
 
@@ -232,8 +233,14 @@ async function sendTo(userId: string, email: { subject: string; text: string; ht
  * unpaid→paid transition, so a redelivered webhook never announces
  * twice; announceSale never throws, so a failed post never fails
  * the order. Instant and Charsi-native — never a cron.
+ *
+ * Slice 22: buyer + seller each get a `sale_completed` feed row
+ * (bell + DM), deduped on the order id. The rows skip the email
+ * channel: the checkout branch already sends payment-received emails
+ * to both, and the payment_intent branch never emailed — the feed +
+ * DM is new coverage there, not a lost email.
  */
-async function announceConfirmedSale(input: { sellerId: string; listingId: string; amountCents: number; origin: string }): Promise<void> {
+async function announceConfirmedSale(input: { sellerId: string; buyerId: string; orderId: string; listingId: string; amountCents: number; origin: string }): Promise<void> {
   const listing = await getListing(input.listingId).catch(() => null);
   if (!listing) return;
   await announceSale({
@@ -243,6 +250,34 @@ async function announceConfirmedSale(input: { sellerId: string; listingId: strin
     sellerName: listing.sellerName,
     listingUrl: `${input.origin}/listings/${input.listingId}`,
   });
+  const cardLabel = saleCardLabel(listing);
+  const amount = `$${(input.amountCents / 100).toFixed(2)}`;
+  await emitNotification(
+    {
+      userId: input.buyerId,
+      type: "sale_completed",
+      title: `Your purchase is confirmed: ${cardLabel} for ${amount}`,
+      body: `You bought ${cardLabel} for ${amount}. The seller will ship it — watch your orders for tracking.`,
+      link: `/account/orders/${input.orderId}`,
+      refType: "order",
+      refId: input.orderId,
+      skipChannels: ["email"],
+    },
+    input.origin,
+  ).catch(() => undefined);
+  await emitNotification(
+    {
+      userId: input.sellerId,
+      type: "sale_completed",
+      title: `Your item sold: ${cardLabel} for ${amount}`,
+      body: `${cardLabel} sold for ${amount}. Ship it and mark it shipped so the buyer can track it.`,
+      link: `/account/orders/${input.orderId}`,
+      refType: "order",
+      refId: input.orderId,
+      skipChannels: ["email"],
+    },
+    input.origin,
+  ).catch(() => undefined);
 }
 
 async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
@@ -348,12 +383,13 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
           grade: soldListing.grade,
           certNumber: soldListing.certNumber,
           listingType: soldListing.listingType,
+          listingUrl: `${origin}/listings/${listingId}`,
         }).catch(() => undefined);
       }
       // Slice 10: same gate, same reason — the sale is announced only
       // on the first confirmed payment, never on a redelivery. A drop
       // sale announces too: it is a confirmed sale, for one unit.
-      await announceConfirmedSale({ sellerId, listingId, amountCents, origin });
+      await announceConfirmedSale({ sellerId, buyerId, orderId: order.id, listingId, amountCents, origin });
       // Slice 16: the sale is confirmed — emit sale.completed once.
       // The dedupe key is the order id, so a redelivered webhook (or
       // an API confirm re-run) never emits the same sale twice.
@@ -431,7 +467,7 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
       // confirmed payment. The origin is the request origin (the
       // dispatch passes it); the announcement link just needs the
       // listing path.
-      await announceConfirmedSale({ sellerId: order.sellerId, listingId: order.listingId, amountCents: intent.amount, origin });
+      await announceConfirmedSale({ sellerId: order.sellerId, buyerId: order.buyerId, orderId: order.id, listingId: order.listingId, amountCents: intent.amount, origin });
       // Slice 16: same sale.completed funnel as checkout.completed —
       // the dedupe key (order id) is what keeps the two paths from
       // emitting the same sale twice.
@@ -456,6 +492,7 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
           grade: soldListing.grade,
           certNumber: soldListing.certNumber,
           listingType: soldListing.listingType,
+          listingUrl: `${origin}/listings/${order.listingId}`,
         }).catch(() => undefined);
       }
     }

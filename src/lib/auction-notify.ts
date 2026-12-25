@@ -5,11 +5,11 @@ import {
   buildAuctionClosedSellerEmail,
   buildAuctionNoBidsEmail,
   buildAuctionWonEmail,
-  buildOutbidEmail,
   buildReservedReminderEmail,
   sendEmail,
 } from "./email";
 import { getAlertSettings } from "./favorites-store";
+import { emitNotification } from "./notifications";
 import { printLabel } from "./prints";
 import type { ListingRow } from "./marketplace";
 
@@ -69,6 +69,42 @@ export async function notifyAuctionClosed(notice: AuctionCloseNotice, origin: st
   const cardName = cardNameFor(notice.cardId);
   const label = printLabel(notice.printSlug);
   const url = `${origin}/listings/${notice.listingId}`;
+  // Slice 22: the close also lands in the feed (bell + DM). The
+  // transactional emails below stay as they are — the feed rows skip
+  // the email channel so nobody gets the same news twice. No feed row
+  // for an end with no bids: the seller email covers it, and there is
+  // no sale to report.
+  if (notice.outcome === "reserved") {
+    const amount = `$${((notice.amountCents ?? 0) / 100).toFixed(2)}`;
+    if (notice.winnerId) {
+      await emitNotification(
+        {
+          userId: notice.winnerId,
+          type: "sale_completed",
+          title: `You won ${cardName} for ${amount}`,
+          body: `Your bid won the auction for ${cardName}${label ? ` · ${label}` : ""}. The seller will ship it to you.`,
+          link: `/listings/${notice.listingId}`,
+          refType: "listing",
+          refId: notice.listingId,
+          skipChannels: ["email"],
+        },
+        origin,
+      ).catch(() => undefined);
+    }
+    await emitNotification(
+      {
+        userId: notice.sellerId,
+        type: "sale_completed",
+        title: `Your auction sold: ${cardName} for ${amount}`,
+        body: `${notice.winnerName ?? "The winning bidder"} won ${cardName}${label ? ` · ${label}` : ""} for ${amount}.`,
+        link: `/listings/${notice.listingId}`,
+        refType: "listing",
+        refId: notice.listingId,
+        skipChannels: ["email"],
+      },
+      origin,
+    ).catch(() => undefined);
+  }
   if (notice.outcome === "reserved" && notice.winnerId) {
     const winnerEmail = await emailFor(notice.winnerId);
     if (winnerEmail) {
@@ -105,26 +141,6 @@ export async function notifyAuctionClosed(notice: AuctionCloseNotice, origin: st
       ...buildAuctionNoBidsEmail({ sellerName: notice.sellerName, cardName, printLabel: label, url }),
     }).catch(() => undefined);
   }
-}
-
-/** Tell the previous highest bidder they were outbid, with the new minimum. Best-effort; never throws. */
-export async function notifyOutbid(
-  input: { listingId: string; cardId: string; printSlug: string; bidderId: string; bidderName: string; currentBidCents: number; minimumCents: number },
-  origin: string = defaultSiteOrigin(),
-): Promise<void> {
-  const email = await emailFor(input.bidderId);
-  if (!email) return;
-  await sendEmail({
-    to: email,
-    ...buildOutbidEmail({
-      bidderName: input.bidderName,
-      cardName: cardNameFor(input.cardId),
-      printLabel: printLabel(input.printSlug),
-      amountCents: input.currentBidCents,
-      minimumCents: input.minimumCents,
-      url: `${origin}/listings/${input.listingId}`,
-    }),
-  }).catch(() => undefined);
 }
 
 /**

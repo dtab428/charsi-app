@@ -1,0 +1,1000 @@
+import { listAllInBucket } from "./collection-store";
+import { CHARSI_GOLD, discordConfigured, sendDiscordDM, type DiscordEmbed } from "./discord";
+import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { emailConfigured, sendEmail, type AlertEmail } from "./email";
+import {
+  favoritesFromEntries,
+  getAlertSettings,
+  getSentListingIds,
+  matchNewListings,
+  recordSentAlerts,
+  type Favorite,
+  type RecentListing,
+} from "./favorites-store";
+import { gradeScope } from "./price-history";
+import { printKey, printLabel } from "./prints";
+import { asPrintSlug } from "./marketplace";
+
+/**
+ * Notification center (slice 22, spec §25). One feed is the source of
+ * truth: one row per event per user in the `notifications` table
+ * (migration 035), and delivery channels fan out from the row —
+ * Discord DM (ON by default), email (opt-in), browser push (opt-in,
+ * part 2 of slice 22), SMS (opt-in, LATER — no sender yet).
+ *
+ * Every function here is best-effort and never throws for a missing
+ * migration, a missing email, or a failed send — a notification must
+ * never break the offer, bid, or sale that created it. The one
+ * exception is a genuinely unavailable database
+ * (DatabaseUnavailableError), which propagates so the caller can
+ * answer 503. Until migration 035 is applied every function skips
+ * quietly (isDbNotSetupError).
+ *
+ * One event → one notification record → fan out to enabled channels;
+ * never one notification per channel in the bell. The unique key
+ * (user, type, ref) dedupes redelivered webhooks and double emits.
+ */
+
+/** Event kinds the feed carries. No counter-offer kind yet — the app has no counter-offer flow; add it with the flow, not before. */
+export type NotificationType =
+  | "offer_received"
+  | "offer_accepted"
+  | "offer_declined"
+  | "outbid"
+  | "bid_received"
+  | "sale_completed"
+  | "order_shipped"
+  | "ticket_reply"
+  | "favorite_listing"
+  | "favorite_sale"
+  | "saved_search_listing"
+  | "saved_search_sale";
+
+export type NotificationRow = {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  link: string;
+  refType: string | null;
+  refId: string | null;
+  isRead: boolean;
+  createdAt: string;
+};
+
+export type NotificationPreferences = {
+  /** Discord DM — ON by default (Dan, Dec 22). */
+  discordDm: boolean;
+  /** Email — opt-in (Dan, Dec 22). */
+  email: boolean;
+  /** Browser push — opt-in; wired in slice 22 part 2 (web-push). */
+  push: boolean;
+  /** SMS — opt-in, LATER; no sender yet, so the settings toggle stays disabled until one exists. */
+  sms: boolean;
+  /** Event kinds the user silenced (e.g. ["outbid"]) — everything else still notifies. */
+  mutedTypes: string[];
+};
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  discordDm: true,
+  email: false,
+  push: false,
+  sms: false,
+  mutedTypes: [],
+};
+
+export type SavedSearch = {
+  id: string;
+  userId: string;
+  name: string;
+  /** Watch target kind: 'card' today; 'pack' / 'box' later (sealed product). The matcher only implements 'card' — a pack/box watch is stored, never matched, until that branch exists. */
+  targetType: "card" | "pack" | "box";
+  /** Null for a free-text-only search. */
+  cardId: string | null;
+  query: string;
+  maxPriceCents: number | null;
+  /** Optional print filter (e.g. 'reverse-holo'): '' watches every print, a slug matches only that print. */
+  printSlug: string;
+  /** Optional grade filter (e.g. PSA + 9) — both must be set to filter. */
+  gradeCompany: string | null;
+  grade: string | null;
+  /** Optional raw-condition filter (e.g. Near Mint) — graded listings never match a condition filter. */
+  condition: string | null;
+  notifyNew: boolean;
+  notifySold: boolean;
+  createdAt: string;
+};
+
+type NotificationDbRow = {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  ref_type: string | null;
+  ref_id: string | null;
+  is_read: boolean;
+  created_at: Date;
+};
+
+function toRow(row: NotificationDbRow): NotificationRow {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    type: row.type as NotificationType,
+    title: row.title,
+    body: row.body,
+    link: row.link,
+    refType: row.ref_type,
+    refId: row.ref_id,
+    isRead: row.is_read,
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+  };
+}
+
+const NOTIFICATION_COLS =
+  `id, user_id AS "userId", type, title, body, link, ref_type AS "refType", ref_id AS "refId", is_read AS "isRead", created_at AS "createdAt"`;
+
+/** The email address on file for a user (their listing-alerts address), or null. */
+export async function notificationEmailFor(userId: string): Promise<string | null> {
+  try {
+    const settings = await getAlertSettings(userId);
+    return settings?.email?.trim() ? settings.email : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getNotificationPreferences(userId: string): Promise<NotificationPreferences> {
+  try {
+    const row = await dbOne<{
+      discord_dm: boolean;
+      email: boolean;
+      push: boolean;
+      sms: boolean;
+      muted_types: string[] | null;
+    }>(`SELECT discord_dm, email, push, sms, muted_types FROM notification_preferences WHERE user_id = $1`, [userId]);
+    if (!row) return { ...DEFAULT_NOTIFICATION_PREFERENCES, mutedTypes: [] };
+    return {
+      discordDm: row.discord_dm,
+      email: row.email,
+      push: row.push,
+      sms: row.sms,
+      mutedTypes: Array.isArray(row.muted_types) ? row.muted_types : [],
+    };
+  } catch (error) {
+    if (isDbNotSetupError(error)) return { ...DEFAULT_NOTIFICATION_PREFERENCES, mutedTypes: [] };
+    throw error;
+  }
+}
+
+export async function saveNotificationPreferences(userId: string, prefs: NotificationPreferences): Promise<NotificationPreferences | null> {
+  try {
+    const row = await dbOne<{
+      discord_dm: boolean;
+      email: boolean;
+      push: boolean;
+      sms: boolean;
+      muted_types: string[] | null;
+    }>(
+      `INSERT INTO notification_preferences (user_id, discord_dm, email, push, sms, muted_types, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
+       ON CONFLICT (user_id) DO UPDATE SET discord_dm = EXCLUDED.discord_dm, email = EXCLUDED.email, push = EXCLUDED.push, sms = EXCLUDED.sms, muted_types = EXCLUDED.muted_types, updated_at = now()
+       RETURNING discord_dm, email, push, sms, muted_types`,
+      [userId, prefs.discordDm, prefs.email, prefs.push, prefs.sms, prefs.mutedTypes],
+    );
+    if (!row) return null;
+    return {
+      discordDm: row.discord_dm,
+      email: row.email,
+      push: row.push,
+      sms: row.sms,
+      mutedTypes: Array.isArray(row.muted_types) ? row.muted_types : [],
+    };
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+export type EmitInput = {
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body?: string;
+  link?: string;
+  /** What the event is about — ('offer', offerId), ('listing', listingId), ('order', orderId), ('ticket', ticketId). */
+  refType?: string;
+  refId?: string;
+  /**
+   * Email override. When given, this exact email goes out instead of the
+   * generic title/body one — callers with a richer template (outbid
+   * minimum bid, auction won) pass theirs here.
+   */
+  email?: AlertEmail | null;
+  /**
+   * "preference" (default): email goes out only when the user opted into
+   * email notifications. "transactional": email goes out whenever an
+   * address is on file, ignoring the opt-in — for events that already
+   * had that contract before the feed existed (outbid, auction close),
+   * so slice 22 never silently stops an email someone already got.
+   */
+  emailMode?: "preference" | "transactional";
+  /** Channels to skip even when enabled — for callers that already sent that channel themselves. */
+  skipChannels?: ("email" | "discord")[];
+};
+
+export type EmitResult = {
+  /** False when the row already existed (same event key) or migration 035 is not applied. */
+  created: boolean;
+  duplicate?: boolean;
+  notSetup?: boolean;
+  delivered: { discordDm: boolean; email: boolean };
+};
+
+/** Pure: one DM embed for a notification — title, body, and the link to act on. */
+export function buildNotificationDMEmbed(input: { title: string; body: string; link: string }): DiscordEmbed {
+  const description = input.link ? `${input.body}\n\n[View on Charsi](${input.link})` : input.body;
+  return {
+    title: input.title,
+    description,
+    color: CHARSI_GOLD,
+    footer: { text: "You're getting this because you turned on notifications on Charsi. Turn them off from your account page." },
+  };
+}
+
+/**
+ * Record one notification and fan it out to the user's enabled
+ * channels. Best-effort — never throws for a missing table, a missing
+ * email, or a failed send. A duplicate event key (same user, type,
+ * ref) creates nothing and sends nothing.
+ */
+export async function emitNotification(input: EmitInput, origin = "https://charsi-app.vercel.app"): Promise<EmitResult> {
+  const delivered = { discordDm: false, email: false };
+  const body = input.body ?? "";
+  const link = input.link ?? "";
+  let created = false;
+  try {
+    const row = await dbOne<{ id: string }>(
+      `INSERT INTO notifications (user_id, type, title, body, link, ref_type, ref_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (user_id, type, ref_type, ref_id) WHERE ref_type IS NOT NULL AND ref_id IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [input.userId, input.type, input.title, body, link, input.refType ?? null, input.refId ?? null],
+    );
+    created = row !== null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return { created: false, notSetup: true, delivered };
+    throw error;
+  }
+  if (!created) {
+    // No ref key to dedupe on (no refType/refId given) means the insert
+    // above always returns a row; created false here is a true
+    // duplicate — nothing more to send.
+    return { created: false, duplicate: true, delivered };
+  }
+  const prefs = await getNotificationPreferences(input.userId).catch((): NotificationPreferences => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, mutedTypes: [] }));
+  if (prefs.mutedTypes.includes(input.type)) return { created: true, delivered };
+  const skip = new Set(input.skipChannels ?? []);
+  if (prefs.discordDm && !skip.has("discord") && discordConfigured()) {
+    const dm = await sendDiscordDM(input.userId, [buildNotificationDMEmbed({ title: input.title, body, link: link.startsWith("http") ? link : `${origin}${link}` })]).catch(() => ({ configured: false, ok: false }));
+    delivered.discordDm = dm.ok;
+  }
+  if (!skip.has("email") && emailConfigured()) {
+    const address = await notificationEmailFor(input.userId);
+    const wantsEmail = input.emailMode === "transactional" ? address !== null : prefs.email && address !== null;
+    if (wantsEmail && address) {
+      const email = input.email ?? {
+        subject: input.title,
+        text: link ? `${body}\n\n${link.startsWith("http") ? link : `${origin}${link}`}` : body,
+        html: `<p>${body}</p>${link ? `<p><a href="${link.startsWith("http") ? link : `${origin}${link}`}">View on Charsi</a></p>` : ""}`,
+      };
+      const result = await sendEmail({ to: address, ...email }).catch(() => ({ configured: true, ok: false }));
+      delivered.email = result.ok === true;
+    }
+  }
+  // Browser push fans out here in slice 22 part 2 (web-push); the push
+  // preference column already exists, but no subscription can exist
+  // yet, so nothing is silently skipped.
+  return { created: true, delivered };
+}
+
+export async function listNotifications(
+  userId: string,
+  options: { limit?: number; unreadOnly?: boolean } = {},
+): Promise<NotificationRow[]> {
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  try {
+    // Unread = since the last visit (see countUnreadNotifications):
+    // created after last_seen_at and not individually marked read.
+    // No last-seen row yet (never opened the bell) falls back to the
+    // per-row flag alone, so nothing is hidden.
+    const lastSeen = options.unreadOnly ? await getLastSeenAt(userId) : null;
+    const unreadClause = !options.unreadOnly
+      ? ""
+      : lastSeen
+        ? "AND is_read = FALSE AND created_at > $3"
+        : "AND is_read = FALSE";
+    const params: (string | number)[] = [userId, limit];
+    if (lastSeen) params.push(lastSeen);
+    const rows = await dbQuery<NotificationDbRow>(
+      `SELECT ${NOTIFICATION_COLS} FROM notifications WHERE user_id = $1 ${unreadClause} ORDER BY created_at DESC LIMIT $2`,
+      params,
+    );
+    return rows.map(toRow);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/**
+ * The user's last bell visit, or null when they never opened it (or
+ * migration 035 is not applied yet). Null means "everything unread
+ * counts" — never hide notifications for lack of a row.
+ */
+async function getLastSeenAt(userId: string): Promise<string | null> {
+  try {
+    const row = await dbOne<{ last_seen_at: Date | string }>(
+      `SELECT last_seen_at FROM notification_last_seen WHERE user_id = $1`,
+      [userId],
+    );
+    if (!row) return null;
+    return row.last_seen_at instanceof Date ? row.last_seen_at.toISOString() : String(row.last_seen_at);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * The bell's number (Dan, Dec 25 ~00:15am): notifications NEW SINCE
+ * THE USER'S LAST VISIT — created after last_seen_at, and not
+ * individually marked read. Opening the bell stamps last_seen_at
+ * (markAllNotificationsRead), which resets this to zero. A
+ * notification that arrives while the bell is open stays unread
+ * until it is clicked or the bell is opened again.
+ */
+export async function countUnreadNotifications(userId: string): Promise<number> {
+  try {
+    const lastSeen = await getLastSeenAt(userId);
+    const row = lastSeen
+      ? await dbOne<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM notifications WHERE user_id = $1 AND is_read = FALSE AND created_at > $2`,
+          [userId, lastSeen],
+        )
+      : await dbOne<{ count: string }>(`SELECT COUNT(*)::text AS count FROM notifications WHERE user_id = $1 AND is_read = FALSE`, [userId]);
+    return Number(row?.count ?? 0);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return 0;
+    throw error;
+  }
+}
+
+export async function markNotificationRead(userId: string, id: string): Promise<boolean> {
+  try {
+    const row = await dbOne<{ id: string }>(`UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2 RETURNING id`, [id, userId]);
+    return row !== null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Mark the whole feed read — and stamp the visit (Dan, Dec 25
+ * ~00:15am): opening the bell sets last_seen_at = now, so the bell's
+ * "since last visit" count resets to zero. The per-row flag is set
+ * too, so the center's read dots and the unread-only list agree.
+ * The last-seen upsert is best-effort when the table is missing; the
+ * row update below then answers 0 the same way it always did.
+ */
+export async function markAllNotificationsRead(userId: string): Promise<number> {
+  try {
+    await dbOne<{ user_id: string }>(
+      `INSERT INTO notification_last_seen (user_id, last_seen_at) VALUES ($1, now())
+       ON CONFLICT (user_id) DO UPDATE SET last_seen_at = now() RETURNING user_id`,
+      [userId],
+    ).catch(() => null);
+    const rows = await dbQuery<{ id: string }>(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE RETURNING id`, [userId]);
+    return rows.length;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return 0;
+    throw error;
+  }
+}
+
+// --- Saved searches (eBay-style) ---
+
+type SavedSearchDbRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  target_type: string | null;
+  card_id: string | null;
+  query: string;
+  max_price_cents: number | null;
+  print_slug: string | null;
+  grade_company: string | null;
+  grade: string | null;
+  condition: string | null;
+  notify_new: boolean;
+  notify_sold: boolean;
+  created_at: Date;
+};
+
+function toSavedSearch(row: SavedSearchDbRow): SavedSearch {
+  const targetType = row.target_type === "pack" || row.target_type === "box" ? row.target_type : "card";
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    targetType,
+    cardId: row.card_id,
+    query: row.query,
+    maxPriceCents: row.max_price_cents,
+    printSlug: row.print_slug ?? "",
+    gradeCompany: row.grade_company,
+    grade: row.grade,
+    condition: row.condition,
+    notifyNew: row.notify_new,
+    notifySold: row.notify_sold,
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+  };
+}
+
+const SAVED_SEARCH_COLS =
+  `id, user_id AS "userId", name, target_type AS "targetType", card_id AS "cardId", query, max_price_cents AS "maxPriceCents", print_slug AS "printSlug", grade_company AS "gradeCompany", grade, condition, notify_new AS "notifyNew", notify_sold AS "notifySold", created_at AS "createdAt"`;
+
+export async function listSavedSearches(userId: string): Promise<SavedSearch[]> {
+  try {
+    const rows = await dbQuery<SavedSearchDbRow>(`SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE user_id = $1 ORDER BY created_at DESC`, [userId]);
+    return rows.map(toSavedSearch);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** All notify_new searches across users, for the instant match at publish time. Bounded — the matcher is a scan, not a per-user lookup. */
+export async function listActiveSavedSearches(limit = 500): Promise<SavedSearch[]> {
+  try {
+    const rows = await dbQuery<SavedSearchDbRow>(
+      `SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE notify_new = TRUE ORDER BY created_at ASC LIMIT $1`,
+      [limit],
+    );
+    return rows.map(toSavedSearch);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** All notify_sold searches across users, for the sale hook. */
+export async function listSaleSavedSearches(limit = 500): Promise<SavedSearch[]> {
+  try {
+    const rows = await dbQuery<SavedSearchDbRow>(
+      `SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE notify_sold = TRUE ORDER BY created_at ASC LIMIT $1`,
+      [limit],
+    );
+    return rows.map(toSavedSearch);
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+export function parseSavedSearchInput(input: { name?: unknown; targetType?: unknown; cardId?: unknown; query?: unknown; maxPriceCents?: unknown; printSlug?: unknown; gradeCompany?: unknown; grade?: unknown; condition?: unknown; notifyNew?: unknown; notifySold?: unknown }): {
+  name: string;
+  targetType: "card" | "pack" | "box";
+  cardId: string | null;
+  query: string;
+  maxPriceCents: number | null;
+  printSlug: string;
+  gradeCompany: string | null;
+  grade: string | null;
+  condition: string | null;
+  notifyNew: boolean;
+  notifySold: boolean;
+} | null {
+  const name = typeof input.name === "string" ? input.name.trim().slice(0, 120) : "";
+  if (!name) return null;
+  const targetType = input.targetType === "pack" || input.targetType === "box" ? input.targetType : "card";
+  const cardId = typeof input.cardId === "string" && input.cardId.trim() ? input.cardId.trim().slice(0, 80) : null;
+  const query = typeof input.query === "string" ? input.query.trim().slice(0, 200) : "";
+  if (!cardId && !query) return null;
+  let maxPriceCents: number | null = null;
+  if (typeof input.maxPriceCents === "number" && Number.isFinite(input.maxPriceCents) && input.maxPriceCents > 0) {
+    maxPriceCents = Math.floor(input.maxPriceCents);
+  }
+  // Print filter: a valid slug only ('reverse-holo'). Anything else
+  // (free text, caps, spaces) is dropped to '' — every print — not
+  // guessed, so a typo never silently narrows the watch.
+  const printSlug = asPrintSlug(typeof input.printSlug === "string" ? input.printSlug.trim().toLowerCase() : input.printSlug) ?? "";
+  // Grade filter: only meaningful as a pair (company + grade). A lone
+  // grade without a company, or vice versa, is dropped, not guessed.
+  const gradeCompanyRaw = typeof input.gradeCompany === "string" ? input.gradeCompany.trim().toUpperCase().slice(0, 20) : "";
+  const gradeRaw = typeof input.grade === "string" ? input.grade.trim().slice(0, 20) : "";
+  const gradeCompany = gradeCompanyRaw && gradeRaw ? gradeCompanyRaw : null;
+  const grade = gradeCompanyRaw && gradeRaw ? gradeRaw : null;
+  const condition = typeof input.condition === "string" && input.condition.trim() ? input.condition.trim().slice(0, 40) : null;
+  return {
+    name,
+    targetType,
+    cardId,
+    query,
+    maxPriceCents,
+    printSlug,
+    gradeCompany,
+    grade,
+    condition,
+    notifyNew: input.notifyNew !== false,
+    notifySold: input.notifySold === true,
+  };
+}
+
+export async function createSavedSearch(userId: string, input: ReturnType<typeof parseSavedSearchInput> & object): Promise<SavedSearch | null> {
+  if (!input) return null;
+  try {
+    const row = await dbOne<SavedSearchDbRow>(
+      `INSERT INTO saved_searches (user_id, name, target_type, card_id, query, max_price_cents, print_slug, grade_company, grade, condition, notify_new, notify_sold)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${SAVED_SEARCH_COLS}`,
+      [userId, input.name, input.targetType, input.cardId, input.query, input.maxPriceCents, input.printSlug, input.gradeCompany, input.grade, input.condition, input.notifyNew, input.notifySold],
+    );
+    return row ? toSavedSearch(row) : null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+export async function deleteSavedSearch(userId: string, id: string): Promise<boolean> {
+  try {
+    const row = await dbOne<{ id: string }>(`DELETE FROM saved_searches WHERE id = $1 AND user_id = $2 RETURNING id`, [id, userId]);
+    return row !== null;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+export type SearchableListing = {
+  cardId: string;
+  cardName: string;
+  printLabel: string;
+  /** Print slug ('reverse-holo'), '' when unknown — a print-scoped search only matches its own slug. */
+  printSlug?: string;
+  priceCents: number;
+  /** Grading on the listing, null for a raw copy. */
+  company?: string | null;
+  grade?: string | null;
+  /** Raw condition (wear), null for a graded copy. */
+  wear?: string | null;
+};
+
+/**
+ * Pure: does a saved search match this listing? A card-scoped search
+ * only matches that card; a free-text query needs every word (longer
+ * than one letter) to appear in the card name or print label; a max
+ * price caps it. A listing with no price (0) passes the cap — there is
+ * nothing to compare.
+ *
+ * Watchbird filters (Dan, Dec 24 ~11:48pm): a grade filter matches
+ * only listings at that company + grade (case-insensitive company);
+ * a condition filter matches only raw listings whose wear equals it
+ * (case-insensitive) — a graded listing never matches a condition
+ * filter, because a slab has no condition. A print filter matches
+ * only listings at that print slug ('reverse-holo'); a blank print
+ * watches every print. A non-card target never matches: packs and
+ * boxes are not built yet, and a watch must not pretend it fired.
+ *
+ * Naming note: collectors say "Gold Star" but the catalog names those
+ * cards "Star" (Espeon Star, POP Series 5) — the query normalizes
+ * "gold star" / "goldstar" to "star" so a saved search for the name
+ * Dan actually uses still matches.
+ */
+export function savedSearchMatchesListing(
+  search: Pick<SavedSearch, "targetType" | "cardId" | "query" | "maxPriceCents" | "printSlug" | "gradeCompany" | "grade" | "condition">,
+  listing: SearchableListing,
+): boolean {
+  if (search.targetType !== "card") return false;
+  if (search.cardId && listing.cardId !== search.cardId) return false;
+  if (search.printSlug && (listing.printSlug ?? "") !== search.printSlug) return false;
+  if (search.gradeCompany || search.grade) {
+    if (!listing.company || !listing.grade) return false;
+    if (search.gradeCompany && listing.company.toUpperCase() !== search.gradeCompany.toUpperCase()) return false;
+    if (search.grade && listing.grade.trim() !== search.grade.trim()) return false;
+  }
+  if (search.condition) {
+    if (!listing.wear) return false;
+    if (listing.wear.trim().toLowerCase() !== search.condition.trim().toLowerCase()) return false;
+  }
+  const haystack = `${listing.cardName} ${listing.printLabel}`.toLowerCase();
+  const normalizedQuery = search.query.toLowerCase().replace(/gold\s*star/g, "star");
+  const words = normalizedQuery.split(/\s+/).filter((word) => word.length > 1);
+  for (const word of words) {
+    if (!haystack.includes(word)) return false;
+  }
+  if (search.maxPriceCents != null && listing.priceCents > 0 && listing.priceCents > search.maxPriceCents) return false;
+  return true;
+}
+
+/** One observed sale, in the shape the watch pipeline consumes. */
+export type WatchedSale = {
+  /** Stable dedupe id for the sale (house item id, or charsi:<orderId>). */
+  itemId: string;
+  cardId: string;
+  cardName: string;
+  printSlug: string;
+  /** Grading on the sold copy, null for a raw copy. */
+  gradeCompany: string | null;
+  grade: string | null;
+  /** Raw condition of the sold copy, null for a graded copy. */
+  conditionRaw: string | null;
+  priceCents: number;
+  /** ISO timestamp the sale happened (null = unknown, treat as now). */
+  soldAt: string | null;
+  /** Where the sale can be seen — the link Dan wants kept forever. */
+  url: string | null;
+  marketplace: string;
+};
+
+/**
+ * Pure: parse a price_sales grade_scope back into company + grade.
+ * "PSA-9" → { company: "PSA", grade: "9" }; "raw" → nulls.
+ */
+export function parseGradeScope(gradeScope: string | null): { company: string | null; grade: string | null } {
+  if (!gradeScope || gradeScope === "raw") return { company: null, grade: null };
+  const sep = gradeScope.indexOf("-");
+  if (sep <= 0) return { company: null, grade: null };
+  return { company: gradeScope.slice(0, sep).toUpperCase(), grade: gradeScope.slice(sep + 1) };
+}
+
+/** The last recorded sale for the same card/grade before this one — the comparison point in a sale alert. */
+export type PreviousSale = {
+  priceCents: number;
+  /** ISO timestamp, or null when the stored row has no date. */
+  soldAt: string | null;
+  marketplace: string;
+};
+
+/**
+ * Pure: the body of a sale alert. Dan, Dec 25 ~00:00: the alert is
+ * not just "this sold for $X" — it carries the previous sale for the
+ * same card/grade alongside it, price and date, so the user instantly
+ * sees increase vs decrease from the two numbers. No arrow, no
+ * percent — the two numbers imply it. No previous sale on record:
+ * the sentence is omitted, not faked.
+ */
+export function formatSaleAlertBody(sale: WatchedSale, previous: PreviousSale | null): string {
+  const label = `${sale.cardName}${sale.printSlug ? ` · ${printLabel(sale.printSlug)}` : ""}`;
+  const base = `${label} sold for $${(sale.priceCents / 100).toFixed(2)} on ${sale.marketplace}.`;
+  if (!previous) return base;
+  const soldMs = previous.soldAt ? Date.parse(previous.soldAt) : Number.NaN;
+  const date = Number.isFinite(soldMs)
+    ? new Date(soldMs).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+    : null;
+  return `${base} Last sold $${(previous.priceCents / 100).toFixed(2)}${date ? ` on ${date}` : ""}.`;
+}
+
+/**
+ * The previous sale for the same card + print + grade scope, from the
+ * same deduped price_sales store the sale itself just landed in. The
+ * new sale's own row is excluded (it was just inserted), and only
+ * sales that happened before this one count — a later-dated row is
+ * not "previous". No window cap: the store keeps sales forever, so
+ * the previous sale for a vintage card may be years old. Best-effort:
+ * a missing table or any lookup failure returns null, and the alert
+ * goes out without the comparison instead of not going out at all.
+ */
+export async function getPreviousSale(sale: WatchedSale): Promise<PreviousSale | null> {
+  try {
+    const scope = gradeScope(sale.gradeCompany && sale.grade ? { company: sale.gradeCompany, grade: sale.grade } : null);
+    const key = printKey(sale.cardId, sale.printSlug);
+    const row = await dbOne<{ price_cents: number; sold_at: Date | string | null; marketplace: string }>(
+      `SELECT price_cents, sold_at, marketplace FROM price_sales
+       WHERE card_id = $1 AND print_key = $2 AND grade_scope = $3 AND item_id <> $4
+         AND ($5::timestamptz IS NULL OR sold_at < $5::timestamptz)
+       ORDER BY sold_at DESC NULLS LAST LIMIT 1`,
+      [sale.cardId, key, scope, sale.itemId, sale.soldAt],
+    );
+    if (!row) return null;
+    return {
+      priceCents: row.price_cents,
+      soldAt: row.sold_at instanceof Date ? row.sold_at.toISOString() : (row.sold_at ?? null),
+      marketplace: row.marketplace,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure: does a saved search with notify_sold match this sale? Same
+ * filters as the listing matcher (card / query / max price / grade /
+ * condition), plus FORWARD-ONLY: the sale must have happened at or
+ * after the search was created. A sale that predates the watch is the
+ * past — the watchbird never digs into it.
+ */
+export function savedSearchMatchesSale(
+  search: Pick<SavedSearch, "targetType" | "cardId" | "query" | "maxPriceCents" | "printSlug" | "gradeCompany" | "grade" | "condition" | "createdAt">,
+  sale: WatchedSale,
+): boolean {
+  if (sale.soldAt) {
+    const soldMs = Date.parse(sale.soldAt);
+    const createdMs = Date.parse(search.createdAt);
+    if (Number.isFinite(soldMs) && Number.isFinite(createdMs) && soldMs < createdMs) return false;
+  }
+  return savedSearchMatchesListing(search, {
+    cardId: sale.cardId,
+    cardName: sale.cardName,
+    printLabel: printLabel(sale.printSlug),
+    printSlug: sale.printSlug,
+    priceCents: sale.priceCents,
+    company: sale.gradeCompany,
+    grade: sale.grade,
+    wear: sale.conditionRaw,
+  });
+}
+
+/**
+ * Pure: does a wishlist favorite match this sale? Card + print (a
+ * blank printSlug watches every print) + grade scope + max price, plus
+ * FORWARD-ONLY against the favorite's addedAt: a sale that predates
+ * the watch is the past.
+ */
+export function favoriteMatchesSale(
+  favorite: Favorite,
+  sale: WatchedSale,
+  addedAtMs: number | null,
+): boolean {
+  if (sale.soldAt && addedAtMs != null) {
+    const soldMs = Date.parse(sale.soldAt);
+    if (Number.isFinite(soldMs) && soldMs < addedAtMs) return false;
+  }
+  if (favorite.cardId !== sale.cardId) return false;
+  if (favorite.printSlug && favorite.printSlug !== sale.printSlug) return false;
+  if (favorite.grade) {
+    if (!sale.gradeCompany || !sale.grade) return false;
+    if (favorite.grade.company.toUpperCase() !== sale.gradeCompany.toUpperCase()) return false;
+    if (favorite.grade.grade !== sale.grade) return false;
+  }
+  if (favorite.maxPriceCents != null && sale.priceCents > 0 && sale.priceCents > favorite.maxPriceCents) return false;
+  return true;
+}
+
+// --- Instant watcher matching (Charsi-native, spec §25) ---
+
+export type WatcherMatchResult = {
+  favoriteNotified: number;
+  searchNotified: number;
+  notSetup: boolean;
+};
+
+/**
+ * The instant hook: a listing just went active — tell everyone
+ * watching it, right now, instead of waiting for the daily cron.
+ * Favorites match through the same matcher + dedupe table the cron
+ * uses (matchNewListings + recordSentAlerts), so the cron never
+ * re-sends what this already sent. Saved searches match on card /
+ * query / max price. Best-effort — never throws.
+ */
+export async function notifyWatchersForListing(
+  listing: RecentListing & { cardName: string; wear?: string | null },
+  origin: string,
+): Promise<WatcherMatchResult> {
+  const result: WatcherMatchResult = { favoriteNotified: 0, searchNotified: 0, notSetup: false };
+  // Priceless listings carry priceCents null (Best Offer, migration
+  // 031) — treat as 0 here; the bodies below already say "price not
+  // shown" for 0, and the matchers treat 0 as "nothing to compare".
+  const priceCents = listing.priceCents ?? 0;
+  try {
+    // Favorites (wishlist) — one notification per watcher, deduped by
+    // the (user, favorite_listing, listing, id) event key.
+    const wishlists = await listAllInBucket("wishlists").catch(() => []);
+    const byUser = new Map(wishlists.map((entry) => [entry.userId, entry.entries]));
+    for (const [userId, entries] of byUser) {
+      try {
+        if (userId === listing.sellerId) continue;
+        const favorites = favoritesFromEntries(entries);
+        if (favorites.length === 0) continue;
+        const sentIds = await getSentListingIds(userId, [listing.id]).catch(() => new Set<string>());
+        const matched = matchNewListings(favorites, [listing], sentIds, new Date(Date.parse(listing.createdAt) - 60_000));
+        if (matched.length === 0) continue;
+        const emitted = await emitNotification(
+          {
+            userId,
+            type: "favorite_listing",
+            title: `New listing for your wishlist: ${listing.cardName}`,
+            body: `${listing.cardName}${listing.printSlug ? ` · ${printLabel(listing.printSlug)}` : ""} — ${priceCents > 0 ? `$${(priceCents / 100).toFixed(2)}` : "price not shown"} from ${listing.sellerName}.`,
+            link: `/listings/${listing.id}`,
+            refType: "listing",
+            refId: listing.id,
+          },
+          origin,
+        );
+        if (emitted.created) {
+          result.favoriteNotified += 1;
+          await recordSentAlerts(userId, [listing.id]).catch(() => undefined);
+        } else if (emitted.notSetup) {
+          result.notSetup = true;
+        }
+      } catch {
+        // One bad watcher never stops the rest.
+      }
+    }
+    // Saved searches with notify_new.
+    const searches = await listActiveSavedSearches();
+    for (const search of searches) {
+      try {
+        if (search.userId === listing.sellerId) continue;
+        if (!search.notifyNew) continue;
+        if (
+          !savedSearchMatchesListing(search, {
+            cardId: listing.cardId,
+            cardName: listing.cardName,
+            printLabel: printLabel(listing.printSlug),
+            printSlug: listing.printSlug,
+            priceCents,
+            company: listing.company ?? null,
+            grade: listing.grade ?? null,
+            wear: listing.wear ?? null,
+          })
+        ) {
+          continue;
+        }
+        const emitted = await emitNotification(
+          {
+            userId: search.userId,
+            type: "saved_search_listing",
+            title: `New listing for your saved search “${search.name}”`,
+            body: `${listing.cardName}${listing.printSlug ? ` · ${printLabel(listing.printSlug)}` : ""} — ${priceCents > 0 ? `$${(priceCents / 100).toFixed(2)}` : "price not shown"} from ${listing.sellerName}.`,
+            link: `/listings/${listing.id}`,
+            refType: "saved_search_listing",
+            refId: `${search.id}::${listing.id}`,
+          },
+          origin,
+        );
+        if (emitted.created) result.searchNotified += 1;
+        else if (emitted.notSetup) result.notSetup = true;
+      } catch {
+        // One bad search never stops the rest.
+      }
+    }
+  } catch (error) {
+    if (isDbNotSetupError(error)) return { favoriteNotified: 0, searchNotified: 0, notSetup: true };
+    // Anything else (wishlist store down, catalog missing) is also
+    // best-effort — the publish already landed.
+  }
+  return result;
+}
+
+/**
+ * The sale hook: a card just sold — tell everyone watching it, right
+ * now. Watches are the watchbird (Dan, Dec 24 ~11:48pm): a saved
+ * search with notify_sold, and a wishlist favorite (a favorite IS a
+ * watch — it fires `favorite_sale` too). Forward-only is enforced
+ * inside the matchers, so a sale that predates the watch never pings.
+ * One sale → one row per watcher (dedupe key: search::sale / user
+ * favorite_sale + sale id). Best-effort — never throws.
+ *
+ * Cadence (Dan, Dec 24 ~11:49pm, reaffirmed ~11:54pm): this hook is
+ * the event-driven path — Charsi sales fire it instantly at payment;
+ * house sales fire it at ingest (storeCanonicalSales). On Discord
+ * the gateway worker is the real-time path (MESSAGE_CREATE → draft
+ * immediately) and the 15-min pull is only the backstop. eBay stays
+ * spaced out (15-minute favorites-alerts cron; the hourly chat
+ * scanner is the other eBay path) — never trade speed for getting
+ * blocked. No throttling: a hot card selling often means a chatty
+ * bot, and that is expected.
+ */
+export async function notifyWatchersForSaleRecord(
+  sale: WatchedSale,
+  origin: string = "https://charsi-app.vercel.app",
+): Promise<{ favoriteNotified: number; searchNotified: number; notSetup: boolean }> {
+  const result = { favoriteNotified: 0, searchNotified: 0, notSetup: false };
+  try {
+    // One lookup per sale, shared by every watcher: the previous sale
+    // for this card/grade, so each alert can show "$X, last sold $Y
+    // on [date]". Best-effort — null just means no comparison line.
+    const previous = await getPreviousSale(sale).catch(() => null);
+    const body = formatSaleAlertBody(sale, previous);
+    // Favorites (wishlist) — a favorite is a watch on that card.
+    const wishlists = await listAllInBucket("wishlists").catch(() => []);
+    for (const entry of wishlists) {
+      try {
+        const favorites = favoritesFromEntries(entry.entries);
+        if (favorites.length === 0) continue;
+        // Forward-only per favorite: the earliest addedAt of any
+        // wishlist entry that produced this favorite key. The key
+        // formula matches favoritesFromEntries exactly, so the lookup
+        // lines up with the favorites it produced.
+        const addedAtByKey = new Map<string, number>();
+        for (const raw of entry.entries) {
+          const gradeKey = raw.kind === "graded" && raw.company && raw.grade ? `${raw.company.toUpperCase()}${raw.grade}` : "";
+          const key = `${raw.cardId}::${raw.printing ?? ""}::${gradeKey}::${typeof raw.maxPriceCents === "number" ? raw.maxPriceCents : ""}`;
+          const added = typeof raw.addedAt === "number" ? raw.addedAt : null;
+          if (added != null && (!addedAtByKey.has(key) || added < addedAtByKey.get(key)!)) addedAtByKey.set(key, added);
+        }
+        const matched = favorites.filter((favorite) => {
+          const key = `${favorite.cardId}::${favorite.printSlug}::${favorite.grade ? `${favorite.grade.company}${favorite.grade.grade}` : ""}::${favorite.maxPriceCents ?? ""}`;
+          return favoriteMatchesSale(favorite, sale, addedAtByKey.get(key) ?? null);
+        });
+        if (matched.length === 0) continue;
+        const emitted = await emitNotification(
+          {
+            userId: entry.userId,
+            type: "favorite_sale",
+            title: `A card on your wishlist just sold: ${sale.cardName}`,
+            body,
+            link: sale.url ?? "/notifications",
+            refType: "favorite_sale",
+            refId: `${entry.userId}::${sale.itemId}`,
+          },
+          origin,
+        );
+        if (emitted.created) result.favoriteNotified += 1;
+        else if (emitted.notSetup) result.notSetup = true;
+      } catch {
+        // One bad watcher never stops the rest.
+      }
+    }
+    // Saved searches with notify_sold.
+    const searches = await listSaleSavedSearches();
+    for (const search of searches) {
+      try {
+        if (!savedSearchMatchesSale(search, sale)) continue;
+        const emitted = await emitNotification(
+          {
+            userId: search.userId,
+            type: "saved_search_sale",
+            title: `A card from your saved search “${search.name}” just sold`,
+            body,
+            link: sale.url ?? "/notifications",
+            refType: "saved_search_sale",
+            refId: `${search.id}::${sale.itemId}`,
+          },
+          origin,
+        );
+        if (emitted.created) result.searchNotified += 1;
+        else if (emitted.notSetup) result.notSetup = true;
+      } catch {
+        // One bad search never stops the rest.
+      }
+    }
+  } catch (error) {
+    if (isDbNotSetupError(error)) return { favoriteNotified: 0, searchNotified: 0, notSetup: true };
+  }
+  return result;
+}
+
+/**
+ * Charsi-native sale entry: a listing just sold on Charsi. Builds the
+ * WatchedSale record and fans out through notifyWatchersForSaleRecord.
+ * orderId makes the dedupe key stable across webhook redelivery.
+ */
+export async function notifyWatchersForSale(
+  listing: RecentListing & { cardName: string; wear?: string | null },
+  amountCents: number,
+  origin: string,
+  orderId?: string,
+): Promise<{ favoriteNotified: number; searchNotified: number; notSetup: boolean }> {
+  return notifyWatchersForSaleRecord(
+    {
+      itemId: `charsi:${orderId ?? listing.id}`,
+      cardId: listing.cardId,
+      cardName: listing.cardName,
+      printSlug: listing.printSlug,
+      gradeCompany: listing.company ?? null,
+      grade: listing.grade ?? null,
+      conditionRaw: listing.wear ?? null,
+      priceCents: amountCents,
+      soldAt: new Date().toISOString(),
+      url: `${origin}/listings/${listing.id}`,
+      marketplace: "charsi",
+    },
+    origin,
+  );
+}
