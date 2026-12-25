@@ -59,6 +59,10 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
   const grade = textField(input.grade);
   const certNumber = textField(input.certNumber);
   const kind = input.kind === undefined ? undefined : input.kind === "raw" || input.kind === "graded" ? input.kind : false;
+  // Dec 24: picking the card for an unmatched draft. Draft-only in the
+  // store (it resets print + grading); the store also rejects a card
+  // id that isn't in the catalog.
+  const cardId = input.cardId === undefined ? undefined : typeof input.cardId === "string" && input.cardId.trim() !== "" ? input.cardId.trim() : false;
   // Slice 9 (spec §15.3): the timestamp-photo attestation on publish.
   // Only read when publishing a Discord draft — the store's gate is the
   // authority, these are just passed through. A non-boolean checkbox
@@ -76,10 +80,11 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     grade === false ||
     certNumber === false ||
     kind === false ||
-    (priceCents === undefined && status === undefined && photos === undefined && !hasEdit)
+    cardId === false ||
+    (priceCents === undefined && status === undefined && photos === undefined && cardId === undefined && !hasEdit)
   ) {
     return Response.json(
-      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, cancelled, or ended, up to 6 photo URLs, or draft details (wear, kind, company, grade, cert number)." },
+      { error: "Nothing to change — send a price between $0.50 and $100,000, a status of active, sold, cancelled, or ended, up to 6 photo URLs, draft details (wear, kind, company, grade, cert number), or a card id for an unmatched draft." },
       { status: 400 },
     );
   }
@@ -93,6 +98,7 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
       company,
       grade,
       certNumber,
+      cardId,
       attestTimestamp,
       timestampPhotoUrl,
     });

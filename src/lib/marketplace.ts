@@ -54,6 +54,50 @@ export function isListingOrigin(value: unknown): value is ListingOrigin {
   return value === "auto" || value === "manual";
 }
 
+/**
+ * One card inside a lot listing (Dec 24): several cards sold together
+ * for one price. The lot's own row carries the first card in cardId
+ * (photo/search) and the full contents here, in lot_items JSONB.
+ */
+export type LotItem = {
+  cardId: string;
+  name: string;
+  setName: string;
+  number: string;
+  printSlug: string;
+  kind: ListingKind;
+  company: string | null;
+  grade: string | null;
+  quantity: number;
+};
+
+/**
+ * Parse a lot_items JSONB value into LotItems. Defensive: anything
+ * malformed reads as no lot, never an error and never a guessed card.
+ */
+export function parseLotItems(value: unknown): LotItem[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const items: LotItem[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") return null;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.cardId !== "string" || record.cardId === "") return null;
+    if (typeof record.name !== "string" || record.name === "") return null;
+    items.push({
+      cardId: record.cardId,
+      name: record.name,
+      setName: typeof record.setName === "string" ? record.setName : "",
+      number: typeof record.number === "string" ? record.number : "",
+      printSlug: typeof record.printSlug === "string" ? record.printSlug : "normal",
+      kind: record.kind === "graded" ? "graded" : "raw",
+      company: typeof record.company === "string" ? record.company : null,
+      grade: typeof record.grade === "string" ? record.grade : null,
+      quantity: typeof record.quantity === "number" && record.quantity > 0 ? Math.floor(record.quantity) : 1,
+    });
+  }
+  return items.length > 0 ? items : null;
+}
+
 export type ListingRow = {
   id: string;
   sellerId: string;
@@ -79,7 +123,7 @@ export type ListingRow = {
    * (deliberate dual-use, design Q2) so existing price filters/sorts
    * keep working — it is never a buyable price for an auction; the
    * listing page shows "Starting bid" instead. Never NULL for an
-   * auction.
+   * auction. Never render a null price as $0.
    */
   priceCents: number | null;
   currency: string;
@@ -119,6 +163,12 @@ export type ListingRow = {
    * which show the card name. Absent before migration 022.
    */
   title: string | null;
+  /**
+   * The cards in a lot listing (Dec 24, migration 031). Null for a
+   * single-card listing. A lot's cardId is its first card; this is the
+   * full contents.
+   */
+  lotItems: LotItem[] | null;
   /** How the listing was created (§21): 'auto' (bot-ingested) or 'manual' (user-created). Absent on rows read before migration 015 — the column defaults to 'manual' there, and every pre-015 listing was user-created. */
   origin?: ListingOrigin | null;
   /** Comps snapshot at ingest (§19.3), from confirmed sales only. Absent when there were no stored sales to snapshot, or before migration 015. */

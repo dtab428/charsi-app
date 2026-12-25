@@ -20,6 +20,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!listing) return Response.json({ error: "No listing like that." }, { status: 404 });
     const info = await getDropInfo(id);
     if (!info) return Response.json({ error: "That listing isn't a drop." }, { status: 404 });
+    // A claim is one unit at the listing price — a priceless listing
+    // has no price to claim at.
+    if (listing.priceCents === null) {
+      return Response.json({ error: "This listing has no price yet — make an offer and ask the seller to set one." }, { status: 409, headers: noStore });
+    }
     const result = await claimDropUnit(id, checked.user.id);
     if (!result.ok) {
       const status = result.reason === "not-setup" ? 503 : result.reason === "not-a-drop" ? 404 : 409;
