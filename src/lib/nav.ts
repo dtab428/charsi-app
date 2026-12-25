@@ -1,3 +1,21 @@
+import {
+  ArrowLeftRight,
+  ChartLine,
+  CirclePlus,
+  Heart,
+  House,
+  Info,
+  Layers,
+  LifeBuoy,
+  Newspaper,
+  Package,
+  Server,
+  Settings,
+  Store,
+  Tag,
+  type LucideIcon,
+} from "lucide-react";
+
 /**
  * Site map + nav enumeration (spec §38.3).
  *
@@ -8,6 +26,14 @@
  * the mobile menu shows the full list; the footer shows the full list
  * grouped by section.
  *
+ * Grouping (Dan, Dec 24): fourteen links in one flat list is hard on the
+ * eyes, so every link belongs to one of three groups — Marketplace, Your
+ * account, Support & info — and carries a small SVG icon as a visual cue.
+ * The groups are the same on the mobile menu and the footer, and nothing
+ * is removed or hidden: grouping organizes the list, it never drops a
+ * link out of reach. The desktop pill row keeps its own short order
+ * (PILL_ORDER in account-menu.tsx) and shows the same icons.
+ *
  * Placement decisions (Dan, Dec 22):
  * - Seller Dashboard gets a HEADER link, visible to everyone — non-sellers
  *   just see its empty state.
@@ -16,36 +42,43 @@
  * - /listings IS the all-servers feed (every server's active listings, with
  *   a per-server filter) — the nav item surfaces it under that name rather
  *   than building a second feed.
- * - Server digests (§27 / slice 24) are NOT built yet; /servers/digests is
- *   their nav home, listing each server with the digest marked coming.
+ * - Server digests (§27 / slice 24) are built (Dec 24): /servers/digests
+ *   lists each server's latest digest, and /servers/digests/[guildId]
+ *   shows the digest, its archive, and content search.
  */
 
 export type NavPlacement = "header" | "menu" | "footer";
+
+export type NavGroup = "Marketplace" | "Your account" | "Support & info";
 
 export type NavLink = {
   href: string;
   label: string;
   /** Where the link appears. `menu` is the mobile hamburger menu. */
   placement: NavPlacement[];
+  /** Which group the link sits under in the menu and footer. */
+  group: NavGroup;
+  /** Small SVG icon shown next to the label (lucide, aria-hidden). */
+  icon: LucideIcon;
   /** Short note for the footer / site map; omitted on the header. */
   blurb?: string;
 };
 
 export const NAV_LINKS: NavLink[] = [
-  { href: "/", label: "Desk", placement: ["menu", "footer"], blurb: "Your home — search, price, and lay down a list." },
-  { href: "/listings", label: "Marketplace", placement: ["header", "menu", "footer"], blurb: "All listings across every server." },
-  { href: "/servers", label: "Servers", placement: ["menu", "footer"], blurb: "Every Discord server on Charsi — browse a server, see its listings." },
-  { href: "/servers/digests", label: "Server digests", placement: ["menu", "footer"], blurb: "The week in each server, in one digest (coming with slice 24)." },
-  { href: "/servers/join", label: "Add your server", placement: ["menu", "footer"], blurb: "Enlist your Discord server — free 30-day pilot, then $19/mo + 2% per sale (seller pays, ~5% total with Stripe)." },
-  { href: "/trades", label: "Trades", placement: ["header", "menu", "footer"], blurb: "Import a trade post as a draft listing." },
-  { href: "/collection", label: "My Collection", placement: ["header", "menu", "footer"] },
-  { href: "/wishlist", label: "My Wishlist", placement: ["header", "menu", "footer"] },
-  { href: "/account/listings", label: "My Listings", placement: ["menu", "footer"], blurb: "Your listings and offers." },
-  { href: "/account/orders", label: "Order History", placement: ["menu", "footer"], blurb: "What you bought and sold." },
-  { href: "/account/seller", label: "Seller Dashboard", placement: ["header", "menu", "footer"], blurb: "Revenue, coupons, referrals, giveaways — empty state until you sell." },
-  { href: "/account", label: "Account", placement: ["header", "menu", "footer"], blurb: "Settings, alerts, payouts, and your servers." },
-  { href: "/support/tickets", label: "Support", placement: ["menu", "footer"], blurb: "Your support tickets — open one from an order." },
-  { href: "/about", label: "About", placement: ["header", "menu", "footer"], blurb: "What Charsi is — turning Discord into a marketplace." },
+  { href: "/", label: "Desk", placement: ["menu", "footer"], group: "Support & info", icon: House, blurb: "Your home — search, price, and lay down a list." },
+  { href: "/listings", label: "Marketplace", placement: ["header", "menu", "footer"], group: "Marketplace", icon: Store, blurb: "All listings across every server." },
+  { href: "/servers", label: "Servers", placement: ["menu", "footer"], group: "Marketplace", icon: Server, blurb: "Every Discord server on Charsi — browse a server, see its listings." },
+  { href: "/servers/digests", label: "Server digests", placement: ["menu", "footer"], group: "Marketplace", icon: Newspaper, blurb: "The week in each server, in one digest." },
+  { href: "/servers/join", label: "Add your server", placement: ["menu", "footer"], group: "Marketplace", icon: CirclePlus, blurb: "Enlist your Discord server — free 30-day pilot, then $19/mo + 2% per sale (seller pays, ~5% total with Stripe)." },
+  { href: "/trades", label: "Trades", placement: ["header", "menu", "footer"], group: "Marketplace", icon: ArrowLeftRight, blurb: "Import a trade post as a draft listing." },
+  { href: "/collection", label: "My Collection", placement: ["header", "menu", "footer"], group: "Your account", icon: Layers },
+  { href: "/wishlist", label: "My Wishlist", placement: ["header", "menu", "footer"], group: "Your account", icon: Heart },
+  { href: "/account/listings", label: "My Listings", placement: ["menu", "footer"], group: "Your account", icon: Tag, blurb: "Your listings and offers." },
+  { href: "/account/orders", label: "Order History", placement: ["menu", "footer"], group: "Your account", icon: Package, blurb: "What you bought and sold." },
+  { href: "/account/seller", label: "Seller Dashboard", placement: ["header", "menu", "footer"], group: "Your account", icon: ChartLine, blurb: "Revenue, coupons, referrals, giveaways — empty state until you sell." },
+  { href: "/account", label: "Account", placement: ["header", "menu", "footer"], group: "Your account", icon: Settings, blurb: "Settings, alerts, payouts, and your servers." },
+  { href: "/support/tickets", label: "Support", placement: ["menu", "footer"], group: "Support & info", icon: LifeBuoy, blurb: "Your support tickets — open one from an order." },
+  { href: "/about", label: "About", placement: ["header", "menu", "footer"], group: "Support & info", icon: Info, blurb: "What Charsi is — turning Discord into a marketplace." },
 ];
 
 /** Desktop pill row: the links that fit the header without crowding it. */
@@ -54,18 +87,14 @@ export const HEADER_PILL_LINKS: NavLink[] = NAV_LINKS.filter((link) => link.plac
 /** Mobile hamburger menu: every link, nothing drops out of reach. */
 export const MENU_LINKS: NavLink[] = NAV_LINKS;
 
-/** Footer groups, in display order. */
-export const FOOTER_SECTIONS: { heading: string; links: NavLink[] }[] = [
-  {
-    heading: "Marketplace",
-    links: NAV_LINKS.filter((link) => ["/listings", "/servers", "/servers/digests", "/servers/join", "/trades"].includes(link.href)),
-  },
-  {
-    heading: "Your account",
-    links: NAV_LINKS.filter((link) => ["/account/listings", "/account/orders", "/account/seller", "/account", "/collection", "/wishlist"].includes(link.href)),
-  },
-  {
-    heading: "Support & info",
-    links: NAV_LINKS.filter((link) => ["/support/tickets", "/about", "/"].includes(link.href)),
-  },
-];
+/** Group order, shared by the mobile menu and the footer. */
+export const NAV_GROUPS: NavGroup[] = ["Marketplace", "Your account", "Support & info"];
+
+/** Mobile menu sections: the full list, grouped — same headings as the footer. */
+export const MENU_SECTIONS: { heading: NavGroup; links: NavLink[] }[] = NAV_GROUPS.map((heading) => ({
+  heading,
+  links: NAV_LINKS.filter((link) => link.group === heading),
+}));
+
+/** Footer groups, in display order — same groups as the mobile menu. */
+export const FOOTER_SECTIONS: { heading: NavGroup; links: NavLink[] }[] = MENU_SECTIONS;

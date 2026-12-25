@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
-import { HEADER_PILL_LINKS, MENU_LINKS } from "@/lib/nav";
+import { HEADER_PILL_LINKS, MENU_SECTIONS } from "@/lib/nav";
 
 export type Me = {
   configured: boolean;
@@ -132,7 +132,8 @@ export function AccountMenu() {
           rendered nav, outside the sign-in conditional below. */}
       <nav aria-label="Site" className="hidden items-center gap-2 md:flex">
         {headerPills.map((link) => (
-          <Pressable key={link.href} href={link.href} sameTab className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+          <Pressable key={link.href} href={link.href} sameTab className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
+            <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
             {link.label}
           </Pressable>
         ))}
@@ -150,16 +151,24 @@ export function AccountMenu() {
       </button>
       <div className="hidden items-center gap-2 md:flex">{authBlock(false)}</div>
       {menuOpen ? (
-        <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex flex-col items-start gap-1 border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
-          {MENU_LINKS.map((link) => (
-            <Pressable
-              key={link.href}
-              href={link.href}
-              sameTab
-              className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10"
-            >
-              {link.label}
-            </Pressable>
+        <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-4rem)] flex-col items-start gap-4 overflow-y-auto border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+          {MENU_SECTIONS.map((section) => (
+            <div key={section.heading} className="w-full">
+              <h2 className="mb-1 px-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{section.heading}</h2>
+              <div className="flex flex-col items-start gap-1">
+                {section.links.map((link) => (
+                  <Pressable
+                    key={link.href}
+                    href={link.href}
+                    sameTab
+                    className="inline-flex h-9 w-full items-center gap-2 rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10"
+                  >
+                    <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
+                    {link.label}
+                  </Pressable>
+                ))}
+              </div>
+            </div>
           ))}
           <div className="w-full pt-1">{authBlock(true)}</div>
         </div>

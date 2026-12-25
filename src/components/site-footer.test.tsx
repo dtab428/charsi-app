@@ -25,6 +25,12 @@ test("footer groups the map under section headings", () => {
   }
 });
 
+test("footer shows an icon next to every link", () => {
+  const rendered = html();
+  const icons = rendered.match(/<svg/g) ?? [];
+  assert.ok(icons.length >= NAV_LINKS.length, `footer should render an icon per link, found ${icons.length}`);
+});
+
 test("footer keeps the Desk attribution line", () => {
   const rendered = html();
   assert.match(rendered, /Card data and images are © Pokémon/);

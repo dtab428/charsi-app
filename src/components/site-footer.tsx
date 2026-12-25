@@ -18,7 +18,8 @@ export function SiteFooter() {
               <ul className="flex flex-col gap-1.5">
                 {section.links.map((link) => (
                   <li key={link.href}>
-                    <Link href={link.href} className="text-sm text-[#f3ecdf] hover:underline">
+                    <Link href={link.href} className="inline-flex items-center gap-1.5 text-sm text-[#f3ecdf] hover:underline">
+                      <link.icon className="size-3.5 shrink-0 text-[#d4a574]" aria-hidden />
                       {link.label}
                     </Link>
                     {link.blurb ? <p className="text-xs text-[#b3a694]">{link.blurb}</p> : null}
