@@ -361,6 +361,26 @@ test("the desk thumbnail strip sticks below the header at every width", () => {
   assert.ok(html.includes("Jump to Rayquaza C LV.X"), "second thumbnail jumps to its card");
 });
 
+test("the desk thumbnail strip highlights the card currently in view", () => {
+  // Scroll-spy (Dec 25): on a long desk the strip marks the card under
+  // it with a gold ring, so Dan can see which section he is in. Only
+  // one thumbnail is ever active, and the highlight is the same ring
+  // on mobile and desktop (the strip is the same element at both).
+  const rayquaza: PublicCard = { ...card, id: "dpp-DP47", name: "Rayquaza C LV.X", number: "DP47" };
+  const plain = renderToStaticMarkup(<DeskNav items={[{ key: "a", card }, { key: "b", card: rayquaza }]} />);
+  assert.ok(!plain.includes("aria-current"), "no thumbnail is active without an active key");
+  const html = renderToStaticMarkup(<DeskNav items={[{ key: "a", card }, { key: "b", card: rayquaza }]} activeKey="b" />);
+  const activeAt = html.indexOf('aria-current="true"');
+  assert.ok(activeAt > -1, "the active thumbnail is marked aria-current");
+  assert.equal((html.match(/aria-current="true"/g) ?? []).length, 1, "only one thumbnail is active at a time");
+  const buttonAt = html.lastIndexOf("<button", activeAt);
+  const buttonTag = html.slice(buttonAt, html.indexOf(">", buttonAt));
+  assert.ok(buttonTag.includes("ring-2"), "the active thumbnail has a visible ring");
+  assert.ok(buttonTag.includes("ring-[#f0d7a4]"), "the ring is the gold accent");
+  assert.ok(buttonTag.includes('data-nav-key="b"'), "the active button is the one for the active card");
+  assert.ok(html.indexOf("Jump to Rayquaza C LV.X") > activeAt - 200, "the jump target is unchanged by the highlight");
+});
+
 test("card jump targets clear the measured header plus the sticky strip", () => {
   // Clicking a thumbnail scrolls the card to the top of the viewport; the
   // old 224px margin guessed the header height the same way the old
