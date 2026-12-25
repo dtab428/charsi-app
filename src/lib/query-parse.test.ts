@@ -108,12 +108,12 @@ describe("parseNaturalQuery — one-line natural queries (Dec 25)", () => {
 describe("canonicalQueryLine — what a tapped suggestion writes back", () => {
   test("grade + name + number", () => {
     const parsed = parseNaturalQuery("PSA 8 Karen's Umbreon");
-    assert.equal(canonicalQueryLine(parsed, "Karen's Umbreon", "091"), "PSA 8 Karen's Umbreon 091");
+    assert.equal(canonicalQueryLine(parsed, "Karen's Umbreon", "091"), "Karen's Umbreon 091 · PSA 8");
   });
 
   test("condition word survives at the end", () => {
     const parsed = parseNaturalQuery("near mint charizard");
-    assert.equal(canonicalQueryLine(parsed, "Charizard", "004"), "near mint Charizard 004");
+    assert.equal(canonicalQueryLine(parsed, "Charizard", "004"), "Charizard 004 · Near Mint");
   });
 
   test("plain name + number, no qualifiers", () => {
@@ -123,16 +123,16 @@ describe("canonicalQueryLine — what a tapped suggestion writes back", () => {
 
   test("raw survives at the end", () => {
     const parsed = parseNaturalQuery("raw moonbreon");
-    assert.equal(canonicalQueryLine(parsed, "Umbreon VMAX", "215"), "raw Umbreon VMAX 215");
+    assert.equal(canonicalQueryLine(parsed, "Umbreon VMAX", "215"), "Umbreon VMAX 215 · Raw");
   });
 
   test("the finish survives the pick (Dec 25, Dan on voice)", () => {
     const parsed = parseNaturalQuery("Deoxys Rayquaza 22 reverse");
-    assert.equal(canonicalQueryLine(parsed, "Rayquaza", "22"), "reverse holo Rayquaza 22");
+    assert.equal(canonicalQueryLine(parsed, "Rayquaza", "22"), "Rayquaza 22 · Reverse holo");
     const graded = parseNaturalQuery("PSA 8 reverse holo rayquaza");
-    assert.equal(canonicalQueryLine(graded, "Rayquaza", "22"), "PSA 8 reverse holo Rayquaza 22");
+    assert.equal(canonicalQueryLine(graded, "Rayquaza", "22"), "Rayquaza 22 · Reverse holo · PSA 8");
     const nonHolo = parseNaturalQuery("non-holo dragonite");
-    assert.equal(canonicalQueryLine(nonHolo, "Dragonite", "43"), "non-holo Dragonite 43");
+    assert.equal(canonicalQueryLine(nonHolo, "Dragonite", "43"), "Dragonite 43 · Non-holo");
   });
 
   test("the picked line resolves to the asked printing, not the default", () => {
@@ -144,5 +144,27 @@ describe("canonicalQueryLine — what a tapped suggestion writes back", () => {
     assert.equal(resolved.number, "22");
     // parseList records the number but leaves it in the tokens list.
     assert.deepEqual(resolved.tokens, ["rayquaza", "22"]);
+  });
+
+  test("every qualifier combo round-trips through parseList (Dec 25, name-first format)", () => {
+    const cases: { query: string; name: string; number: string; finish: string | null; grade: string | null; condition: string | null; raw: boolean }[] = [
+      { query: "PSA 8 Karen's Umbreon", name: "Karen's Umbreon", number: "091", finish: null, grade: "8", condition: null, raw: false },
+      { query: "near mint charizard", name: "Charizard", number: "004", finish: null, grade: null, condition: "NM", raw: false },
+      { query: "raw umbreon vmax", name: "Umbreon VMAX", number: "215", finish: null, grade: null, condition: null, raw: true },
+      { query: "non-holo dragonite", name: "Dragonite", number: "43", finish: "normal", grade: null, condition: null, raw: false },
+      { query: "PSA 8 reverse holo near mint rayquaza", name: "Rayquaza", number: "22", finish: "reverse", grade: "8", condition: "NM", raw: false },
+    ];
+    for (const expected of cases) {
+      const line = canonicalQueryLine(parseNaturalQuery(expected.query), expected.name, expected.number);
+      // Name first, number second — the line reads like a card.
+      assert.ok(line.startsWith(`${expected.name} ${expected.number}`), line);
+      const [resolved] = parseList(line);
+      assert.ok(resolved, line);
+      assert.equal(resolved.finish, expected.finish, line);
+      assert.equal(resolved.number, expected.number, line);
+      assert.equal(resolved.grading?.grade ?? null, expected.grade, line);
+      assert.equal(resolved.condition, expected.condition, line);
+      assert.equal(resolved.rawCondition, expected.raw, line);
+    }
   });
 });

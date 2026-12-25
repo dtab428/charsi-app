@@ -14,6 +14,42 @@ export type SessionUser = {
   provider: "discord";
 };
 
+/**
+ * TEST-ONLY login bypass (Dan, Dec 25, 2026): the cloud test browser
+ * cannot do Dan's Discord passkey, so testing the signed-in Desk was
+ * locked out. The bypass lets a preview deployment (or local dev)
+ * treat the visitor as a clearly-fake test user — TEMPORARY, for
+ * testing only, NEVER production.
+ *
+ * The gate is two parts, both required:
+ *   1. CHARSI_TEST_BYPASS=1 (or "true") is set in the environment.
+ *   2. The deployment is NOT production: VERCEL_ENV must not be
+ *      "production", and a non-Vercel host must not run
+ *      NODE_ENV=production. (Vercel preview deployments run
+ *      NODE_ENV=production, so NODE_ENV alone must not decide —
+ *      VERCEL_ENV is the production signal there, and Vercel sets it
+ *      itself; it cannot be overridden by a project variable.)
+ * Production ALWAYS requires a real Discord login: with
+ * VERCEL_ENV=production the bypass is refused no matter what the
+ * flag says. See docs/test-login-bypass.md, and the gating tests in
+ * session.test.ts — if either ever weakens, the tests fail first.
+ */
+export const TEST_BYPASS_USER_ID = "100000000000000001";
+
+export function testBypassEnabled(): boolean {
+  const flag = process.env.CHARSI_TEST_BYPASS?.trim().toLowerCase();
+  if (flag !== "1" && flag !== "true") return false;
+  if (process.env.VERCEL_ENV === "production") return false;
+  if (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production") return false;
+  return true;
+}
+
+/** The fake test user the bypass signs in as — never a real Discord id. */
+export function testBypassUser(): SessionUser | null {
+  if (!testBypassEnabled()) return null;
+  return { id: TEST_BYPASS_USER_ID, name: "Test User", avatar: null, provider: "discord" };
+}
+
 const production = process.env.NODE_ENV === "production";
 
 export function missingDiscord(): string[] {
@@ -79,7 +115,9 @@ export async function currentUser(): Promise<SessionUser | null> {
   if (session && /^[0-9]{5,25}$/.test(session.id)) {
     return { id: session.id, name: String(session.name).slice(0, 80), avatar: session.avatar ?? null, provider: "discord" };
   }
-  return null;
+  // No session: the test-only bypass (preview/dev only, never
+  // production — see testBypassEnabled) may stand in as a fake user.
+  return testBypassUser();
 }
 
 export function sessionCookie(user: SessionUser) {

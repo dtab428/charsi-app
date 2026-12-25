@@ -75,27 +75,31 @@ export function stripTrailingStages(tokens: string[]): string[] {
 
 /**
  * The line a suggestion writes back into the Desk list when the user
- * taps it: qualifiers first, then the exact card name and number, so
- * the resolver lands on the picked print without guessing. The
- * condition word round-trips through parseList as the filter, and the
- * finish word round-trips as the printing — a tap must never drop a
- * finish the user typed ("Deoxys Rayquaza 22 reverse" picks the
- * reverse holo, not the default print).
- * e.g. { PSA 8 } + Karen's Umbreon 091 → "PSA 8 Karen's Umbreon 091";
- * { Near Mint } + Charizard 004 → "near mint Charizard 004";
- * { Reverse Holo } + Rayquaza 22 → "reverse holo Rayquaza 22".
+ * taps it: the exact card name and number FIRST, then the qualifiers
+ * (finish, grade, condition) after a separator, so the line reads
+ * like a card, not a search query — "non-holo Dragonite 43" read
+ * strangely on a phone (Dec 25, Dan on voice). The qualifiers still
+ * round-trip through parseList as the filter/printing — a tap must
+ * never drop a finish the user typed ("Deoxys Rayquaza 22 reverse"
+ * picks the reverse holo, not the default print) — because the
+ * resolver strips qualifiers wherever they sit in the line, and the
+ * " · " separator normalizes away to a space.
+ * e.g. { PSA 8 } + Karen's Umbreon 091 → "Karen's Umbreon 091 · PSA 8";
+ * { Near Mint } + Charizard 004 → "Charizard 004 · Near Mint";
+ * { Reverse Holo } + Rayquaza 22 → "Rayquaza 22 · Reverse holo".
+ * The set name stays OUT of the line on purpose: its number would be
+ * mistaken for the card number by the resolver's trailing-number rule.
  */
 export function canonicalQueryLine(parsed: ParsedQuery, name: string, number: string | null): string {
-  const parts: string[] = [];
-  if (parsed.grade) {
-    parts.push(`${parsed.grade.company}${parsed.grade.grade ? ` ${parsed.grade.grade}` : ""}`);
-  }
-  if (parsed.condition) parts.push(WEAR_LABEL[parsed.condition].toLowerCase());
-  else if (parsed.rawCondition) parts.push("raw");
+  const head = number ? `${name} ${number}` : name;
+  const qualifiers: string[] = [];
   if (parsed.finish) {
-    parts.push(parsed.finish === "reverse" ? "reverse holo" : parsed.finish === "holo" ? "holo" : "non-holo");
+    qualifiers.push(parsed.finish === "reverse" ? "Reverse holo" : parsed.finish === "holo" ? "Holo" : "Non-holo");
   }
-  parts.push(name);
-  if (number) parts.push(number);
-  return parts.join(" ");
+  if (parsed.grade) {
+    qualifiers.push(`${parsed.grade.company}${parsed.grade.grade ? ` ${parsed.grade.grade}` : ""}`);
+  }
+  if (parsed.condition) qualifiers.push(WEAR_LABEL[parsed.condition]);
+  else if (parsed.rawCondition) qualifiers.push("Raw");
+  return qualifiers.length > 0 ? `${head} · ${qualifiers.join(" · ")}` : head;
 }

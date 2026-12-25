@@ -20,6 +20,26 @@ export type SearchPick = {
 };
 
 /**
+ * Where the dropdown anchors (Dec 25, Dan on phone): it sits just
+ * below the CARET line, not below the whole box — the old `top-full`
+ * anchor left it stranded far from the line the user was typing on
+ * once lines were deleted above it. The Desk measures each line's
+ * real visual height (lines wrap now) and passes the computed top;
+ * these helpers are the pure math, so the re-anchor is testable
+ * without a browser.
+ */
+export function caretLineTopPx(lineHeights: number[], lineIndex: number): number {
+  let top = 0;
+  for (let i = 0; i < lineIndex && i < lineHeights.length; i += 1) top += lineHeights[i] ?? 0;
+  return top;
+}
+
+/** Dropdown top, in px from the wrapper's top: below the caret line, minus how far the box scrolled. */
+export function dropdownAnchorTopPx(args: { lineTop: number; lineHeight: number; scrollTop: number; gap?: number }): number {
+  return args.lineTop - args.scrollTop + args.lineHeight + (args.gap ?? 8);
+}
+
+/**
  * Desk search autocomplete (Dec 25, 2026): wraps the Desk list box.
  * As the user types the line under the caret, a dropdown of catalog
  * matches appears — tap one (or arrow down + Enter) instead of
@@ -67,6 +87,26 @@ export type SearchPick = {
  * line then shows as "needs a variant" in the gutter and the Board
  * asks for the printing after the pull. Nothing is ever silently
  * defaulted: a matched line is an exact card AND an exact finish.
+ *
+ * Follow-ups (Dec 25, ~2:45pm, Dan on his phone, 390px):
+ * - The dropdown anchors to the CARET line (anchorTopPx, from the
+ *   Desk's measured line heights), not the bottom of the box — after
+ *   deleting lines it used to sit far below where the user was
+ *   typing. The anchor glides (top transitions) instead of jumping.
+ * - A tap applies AT ONCE: the line is written back immediately with
+ *   the card picked, and the printings resolve after — the old code
+ *   waited on the /api/prices round-trip before writing anything,
+ *   so the tap felt dead for about a second.
+ * - While a new fetch is in flight the previous results stay visible
+ *   (dimmed, with a shimmer "Updating matches…") instead of the list
+ *   blanking to a loading line and back — that swap was the jumpiness.
+ * - Refocus re-opens: tapping away from an unmatched line and back
+ *   re-runs the match, so the drawer always comes back.
+ * - Loading is always visible: shimmer text + a small spinner while
+ *   suggestions or printings load, never a still screen.
+ * - No jumping, ever: re-anchoring glides, content swaps dim and
+ *   fade, the chips row expands smoothly. Animations inform; they
+ *   never shove content around.
  */
 
 type SuggestPayload = {
@@ -78,12 +118,19 @@ export function SearchSuggest({
   line,
   disabled = false,
   className,
+  anchorTopPx = null,
   onSelect,
   children,
 }: {
   line: string;
   disabled?: boolean;
   className?: string;
+  /**
+   * Dropdown top in px from the wrapper's top, from the Desk's
+   * measured caret-line position. When null the dropdown falls back
+   * to sitting below the whole box (top-full) — the old anchor.
+   */
+  anchorTopPx?: number | null;
   onSelect: (line: string, pick?: SearchPick) => void;
   children: ReactNode;
 }) {
@@ -91,7 +138,10 @@ export function SearchSuggest({
   const name = parsed.name.trim();
   const show = !disabled && name.length >= 2;
   // Results are keyed by the query they were fetched for, so a stale
-  // list never renders for a new line — no state resets in the effect.
+  // fetch never overwrites a newer one — but the previous list stays
+  // visible (dimmed) while the next fetch is in flight, instead of
+  // blanking to a loading line and back. The dim + shimmer says the
+  // list is updating; the swap itself never opens or closes anything.
   const [result, setResult] = useState<{ q: string; suggestions: SearchSuggestion[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -112,34 +162,56 @@ export function SearchSuggest({
   // back to null) the first time the effect sees it, so typing the same
   // line again later still fetches normally.
   const pickedLineRef = useRef<string | null>(null);
+  // The same line, kept after consumption: refocus on a line that was
+  // already picked must NOT re-open the drawer, while refocus on a
+  // line that never got a pick MUST (Dec 25, Dan on phone). Cleared
+  // when the line changes away from it.
+  const lastPickedLineRef = useRef<string | null>(null);
   // The row expanded for a finish choice, and the feed's finishes per
   // card id (cached — expanding the same card twice never refetches).
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const expandedRef = useRef<string | null>(null);
   const [finishes, setFinishes] = useState<Record<string, { state: "loading" | "ready" | "failed"; finishes: Finish[] }>>({});
-  const suggestions = result?.q === line ? result.suggestions : [];
-  const tried = result?.q === line;
+  // The card whose finishes are loading after an immediate bare pick
+  // (see choose): the pick already landed on the line, the printing
+  // is still resolving. The ref is the guard the fetch completion
+  // checks — if the user picked another card or tapped away meanwhile,
+  // a late finish must never rewrite the line.
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pendingRef = useRef<string | null>(null);
+  const suggestions = result?.suggestions ?? [];
+  const stale = result != null && result.q !== line;
+  const tried = result != null;
 
   // Tap-outside closes (mobile): blur alone does not reliably fire on
   // touch, so a tap anywhere outside this wrapper closes the dropdown.
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setPendingId(null);
+        pendingRef.current = null;
+        setExpandedId(null);
+        expandedRef.current = null;
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
   useEffect(() => {
+    if (line !== lastPickedLineRef.current) lastPickedLineRef.current = null;
     if (!show) return;
     // No focus or no typing since focus: a restored/shared/sample list
     // must not pop the dropdown open on load.
     if (!focused || !typedSinceFocusRef.current) return;
     if (line === pickedLineRef.current) {
       // The line this effect ran for is the one the user just picked:
-      // no fetch, and stay closed even if a stale fetch resolved first.
+      // no fetch, and stay closed even if a stale fetch resolved first
+      // — unless a finish is still resolving for that pick, in which
+      // case the dropdown stays open on the pending row.
       pickedLineRef.current = null;
-      setOpen(false);
+      if (pendingRef.current === null) setOpen(false);
       return;
     }
     const id = requestId.current + 1;
@@ -175,7 +247,7 @@ export function SearchSuggest({
     };
   }, [line, show, focused]);
 
-  const pick = (suggestion: SearchSuggestion, finish?: LineFinish | null) => {
+  const pick = (suggestion: SearchSuggestion, finish?: LineFinish | null, keepOpen = false) => {
     // A finish passed in wins; otherwise the finish the user typed rides
     // along. An explicit null means "no finish" — the line is picked
     // bare and shows as needs-a-variant, never silently matched.
@@ -183,9 +255,14 @@ export function SearchSuggest({
     const lineParsed = chosenFinish === parsed.finish ? parsed : { ...parsed, finish: chosenFinish, stampRead: false };
     const next = canonicalQueryLine(lineParsed, suggestion.name, suggestion.kind === "card" ? suggestion.number : null);
     pickedLineRef.current = next;
-    setOpen(false);
-    setExpandedId(null);
-    expandedRef.current = null;
+    lastPickedLineRef.current = next;
+    if (!keepOpen) {
+      setOpen(false);
+      setPendingId(null);
+      pendingRef.current = null;
+      setExpandedId(null);
+      expandedRef.current = null;
+    }
     onSelect(
       next,
       suggestion.kind === "card"
@@ -229,6 +306,15 @@ export function SearchSuggest({
       return;
     }
     if (cached?.state === "loading") return;
+    // No cached finishes: the pick lands on the line AT ONCE — the
+    // user sees the match immediately — and the printings resolve
+    // after. Waiting on the /api/prices round-trip before writing
+    // anything back made the tap feel dead for about a second (Dec 25,
+    // Dan on phone). The bare pick shows as needs-a-variant in the
+    // gutter until the finish lands; nothing is silently defaulted.
+    pick(suggestion, null, true);
+    setPendingId(suggestion.id);
+    pendingRef.current = suggestion.id;
     setExpandedId(suggestion.id);
     expandedRef.current = suggestion.id;
     setFinishes((current) => ({ ...current, [suggestion.id]: { state: "loading", finishes: [] } }));
@@ -242,13 +328,22 @@ export function SearchSuggest({
         const payload = (await response.json()) as { quotes?: Record<string, PriceQuote | null> };
         const found = finishesForCard(payload.quotes?.[suggestion.id]?.variants ?? []);
         setFinishes((current) => ({ ...current, [suggestion.id]: { state: "ready", finishes: found } }));
-        // Only act on it if this row is still the one open — the user
-        // may have moved on to another card while it loaded.
-        if (expandedRef.current === suggestion.id) applyFinishes(suggestion, found);
+        // Only act on it if this pick is still the pending one — the
+        // user may have picked another card, or tapped away, while it
+        // loaded. A late finish must never rewrite the line.
+        if (pendingRef.current !== suggestion.id) return;
+        applyFinishes(suggestion, found);
       })
       .catch(() => {
         setFinishes((current) => ({ ...current, [suggestion.id]: { state: "failed", finishes: [] } }));
-        if (expandedRef.current === suggestion.id) pick(suggestion, null);
+        if (pendingRef.current !== suggestion.id) return;
+        // The bare pick already landed; the line stays finish-less
+        // (needs a variant) and the Board asks after the pull.
+        setPendingId(null);
+        pendingRef.current = null;
+        setExpandedId(null);
+        expandedRef.current = null;
+        setOpen(false);
       });
   };
 
@@ -268,6 +363,10 @@ export function SearchSuggest({
     } else if (event.key === "Escape") {
       event.preventDefault();
       setOpen(false);
+      setPendingId(null);
+      pendingRef.current = null;
+      setExpandedId(null);
+      expandedRef.current = null;
     }
   };
 
@@ -277,41 +376,68 @@ export function SearchSuggest({
       ref={wrapRef}
       className={`relative ${className ?? ""}`}
       onKeyDown={onKeyDown}
-      onFocus={() => setFocused(true)}
-      // Any real edit from the box — typing, paste, autocorrect, mobile
-      // keyboards — fires an input event. Programmatic setText (a
-      // restored list, a shared link, "Use a messy sample") does not.
-      onInput={() => {
-        typedSinceFocusRef.current = true;
+      onFocus={() => {
+        setFocused(true);
+        // Refocus on a line that never got a pick re-opens the drawer,
+        // so the match can still be made (Dec 25, Dan on phone: tap
+        // away by mistake, come back, the drawer must come back). A
+        // line that was already picked stays closed — the match is
+        // made; the user edits it to re-match.
+        if (line !== lastPickedLineRef.current) typedSinceFocusRef.current = true;
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setOpen(false);
           setFocused(false);
-          // Tapping back in without typing must not re-open it.
-          typedSinceFocusRef.current = false;
+          setPendingId(null);
+          pendingRef.current = null;
+          setExpandedId(null);
+          expandedRef.current = null;
         }
       }}
     >
       {children}
       {visible ? (
-        <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-2xl border border-[#241c14]/15 bg-[#efe6d4] text-[#241c14] shadow-[0_18px_45px_rgba(0,0,0,0.35)]">
-          {parsed.chips.length > 0 ? (
-            <p className="flex flex-wrap items-center gap-1.5 border-b border-[#241c14]/10 px-3 py-2 text-xs text-[#241c14]/70">
-              <span>Heard as:</span>
-              {parsed.chips.map((chip) => (
-                <span key={chip.label} className="rounded-full bg-[#241c14] px-2 py-0.5 text-[11px] font-semibold text-[#efe6d4]">
-                  {chip.label}
-                </span>
-              ))}
-            </p>
-          ) : null}
+        <div
+          className={`absolute inset-x-0 z-30 overflow-hidden rounded-2xl border border-[#241c14]/15 bg-[#efe6d4] text-[#241c14] shadow-[0_18px_45px_rgba(0,0,0,0.35)] ${anchorTopPx == null ? "top-full mt-2" : "transition-[top] duration-150 ease-out"}`}
+          style={anchorTopPx != null ? { top: anchorTopPx } : undefined}
+        >
+          <div
+            className={`grid transition-[grid-template-rows] duration-150 ease-out ${parsed.chips.length > 0 ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
+          >
+            <div className="overflow-hidden">
+              {parsed.chips.length > 0 ? (
+                <p className="flex flex-wrap items-center gap-1.5 border-b border-[#241c14]/10 px-3 py-2 text-xs text-[#241c14]/70">
+                  <span>Heard as:</span>
+                  {parsed.chips.map((chip) => (
+                    <span key={chip.label} className="rounded-full bg-[#241c14] px-2 py-0.5 text-[11px] font-semibold text-[#efe6d4]">
+                      {chip.label}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+            </div>
+          </div>
           {suggestions.length === 0 && (loading || !tried) ? (
-            <p className="px-3 py-3 text-sm text-[#241c14]/60">Looking through the catalog…</p>
+            <p className="px-3 py-3 text-sm text-[#241c14]/60">
+              <span className="charsi-shimmer-text">Looking through the catalog…</span>
+            </p>
           ) : suggestions.length === 0 ? (
             <p className="px-3 py-3 text-sm text-[#241c14]/70">No catalog match — pull the line as typed and the matcher will do its best.</p>
           ) : (
-            <ul role="listbox" aria-label="Catalog matches" className="max-h-[320px] overflow-y-auto py-1">
+            <>
+              {loading || stale ? (
+                <p className="flex items-center gap-2 px-3 pt-2 text-xs text-[#241c14]/60">
+                  <span className="charsi-spinner" aria-hidden="true" />
+                  <span className="charsi-shimmer-text">Updating matches…</span>
+                </p>
+              ) : null}
+              <ul
+                role="listbox"
+                aria-label="Catalog matches"
+                aria-busy={loading || stale}
+                className={`max-h-[320px] overflow-y-auto py-1 transition-opacity duration-150 ${loading || stale ? "opacity-60" : ""}`}
+              >
               {suggestions.map((suggestion, index) => (
                 <li key={`${suggestion.kind}:${suggestion.id}`} role="option" aria-selected={index === active}>
                   <button
@@ -344,9 +470,12 @@ export function SearchSuggest({
                     </span>
                   </button>
                   {expandedId === suggestion.id && suggestion.kind === "card" ? (
-                    <div className="border-t border-[#241c14]/10 px-3 py-2">
+                    <div className="border-t border-[#241c14]/10 px-3 py-2" aria-busy={pendingId === suggestion.id}>
                       {finishes[suggestion.id]?.state === "loading" ? (
-                        <p className="text-xs text-[#241c14]/60">Checking printings…</p>
+                        <p className="flex items-center gap-2 text-xs text-[#241c14]/60">
+                          <span className="charsi-spinner" aria-hidden="true" />
+                          <span className="charsi-shimmer-text">Checking printings…</span>
+                        </p>
                       ) : (
                         <>
                           <p className="text-xs font-semibold text-[#241c14]/70">Pick the printing:</p>
@@ -378,6 +507,7 @@ export function SearchSuggest({
                 </li>
               ))}
             </ul>
+            </>
           )}
         </div>
       ) : null}

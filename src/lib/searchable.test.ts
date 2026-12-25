@@ -77,6 +77,28 @@ describe("suggestItems — Desk autocomplete (Dec 25)", () => {
     assert.ok(!results.slice(0, 1).some((result) => result.id.startsWith("hgss3-")));
   });
 
+  test("gold star espeon ranks the Espeon ★ first — even mid-typing (Dec 25, Dan on phone)", () => {
+    // The bug: while typing, every ★ card tied (gold + star matched,
+    // the species token not yet exact) and the alphabetical tie-break
+    // put Alakazam ★ first until the very last letter landed. Prefix
+    // matching on the species token must break the tie as soon as the
+    // user has typed enough of it to tell the cards apart.
+    for (const query of ["gold star espeon", "gold star espe", "gold star esp", "gold star es"]) {
+      const results = suggestItems(catalog, query);
+      assert.ok(results.length > 0);
+      assert.equal(results[0]?.id, "pop5-16", `for query ${JSON.stringify(query)}`);
+      assert.equal(results[0]?.name, "Espeon ★");
+    }
+    // The mirror case: typing "alak" must already lift Alakazam ★.
+    const alak = suggestItems(catalog, "gold star alak");
+    assert.equal(alak[0]?.id, "ex14-99");
+    // With no species at all the tie is genuine — every ★ card scores
+    // the same and the order is alphabetical. That is fine.
+    const bare = suggestItems(catalog, "gold star");
+    assert.ok(bare.length > 0);
+    assert.ok(bare.every((result) => result.name.includes("★")));
+  });
+
   test("a card number in the query lifts the exact print", () => {
     const results = suggestItems(catalog, "karen's umbreon 091");
     assert.ok(results.length > 0);

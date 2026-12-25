@@ -74,10 +74,21 @@ function scoreTokens(
 ): number {
   if (displayNorm === qNorm) return 95;
   if (displayNorm.startsWith(qNorm)) return 85;
-  const matched = qTokens.filter((token) => tokens.has(token)).length;
+  // A query token matches a card token exactly, or as a prefix of one
+  // (the user is still typing it — "gold star espe" must already rank
+  // Espeon ★ above Alakazam ★, not tie alphabetically until the last
+  // letter lands). Single letters are exact-only: a bare "e" matching
+  // every token that starts with it is noise, not a signal.
+  const tokenMatches = (token: string) => {
+    if (tokens.has(token)) return true;
+    if (token.length < 2) return false;
+    for (const cardToken of tokens) if (cardToken.startsWith(token)) return true;
+    return false;
+  };
+  const matched = qTokens.filter(tokenMatches).length;
   if (matched === qTokens.length) return 75 + (displayNorm.includes(qNorm) ? 5 : 0);
   if (matched === 0) return 0;
-  const leftover = qTokens.filter((token) => !tokens.has(token));
+  const leftover = qTokens.filter((token) => !tokenMatches(token));
   const setHits = leftover.filter((token) => setTokens.has(token)).length;
   return 40 + matched * 10 + setHits * 5;
 }

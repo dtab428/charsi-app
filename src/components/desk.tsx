@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Board, typedView, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
-import { DeskLineGutter, lineMatchStates, type LinePick } from "@/components/desk-line-gutter";
+import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, type LinePick } from "@/components/desk-line-gutter";
 import { HoldingsProvider } from "@/components/holding-toggles";
-import { SearchSuggest, type SearchPick } from "@/components/search-suggest";
+import { SearchSuggest, caretLineTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,7 @@ import { deskShareFrom, deskShareHref, EMPTY_LINE, type DeskShare, type FilterSh
 import { withSharedCard, withSharedPrinting } from "@/lib/share-pick";
 import { useCurrency } from "@/components/currency";
 import { fileSlug, finishOf, reverseStamp, variantLabel } from "@/lib/format";
+import { oneCardPerLine } from "@/lib/parse";
 import { SAMPLE_LIST } from "@/lib/games";
 import { cardBands } from "@/lib/photo-bands";
 import { copyBlob, downloadBlob, firstCardBlob } from "@/lib/pictures";
@@ -189,7 +190,15 @@ export function DeskNav({ items, activeKey = null }: { items: { key: string; car
             if (!card) return null;
             const active = item.key === activeKey;
             return (
-              <li key={item.key} className="shrink-0">
+              // The li carries a solid tile behind the active thumbnail
+              // (Dec 25, Dan on phone: the gold ring was barely visible
+              // and clashed with the yellow borders of the card art
+              // itself). The tile is sky blue — a color that never
+              // appears on a card border — and every li reserves the
+              // same padding, so switching active never moves a
+              // thumbnail. Exactly one item is ever active (the
+              // scroll-spy sets a single activeNavKey).
+              <li key={item.key} className={`shrink-0 rounded-none p-1 transition-colors duration-150 ${active ? "bg-[#5ec8f2]" : "bg-transparent"}`}>
                 <button
                   type="button"
                   title={`${card.name} · ${card.setName} ${card.number}`}
@@ -197,7 +206,7 @@ export function DeskNav({ items, activeKey = null }: { items: { key: string; car
                   aria-current={active ? "true" : undefined}
                   data-nav-key={item.key}
                   onClick={() => document.getElementById(`desk-card-${item.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                  className={`block overflow-hidden rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4] ${active ? "border-[#f0d7a4] ring-2 ring-[#f0d7a4] shadow-[0_0_12px_rgba(240,215,164,0.45)]" : "border-white/15 hover:border-white/40"}`}
+                  className={`block overflow-hidden rounded-none border-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efe6d4] ${active ? "scale-110 border-[#14110e] shadow-[0_6px_16px_rgba(0,0,0,0.55)]" : "border-white/15 hover:border-white/40"}`}
                 >
                   <DeskThumb key={card.id} card={card} />
                 </button>
@@ -245,6 +254,33 @@ export function Desk() {
   // The gutter's scrolling column — the textarea's scroll sets its
   // transform, so each thumbnail stays on its own line.
   const gutterInnerRef = useRef<HTMLDivElement | null>(null);
+  // Measured visual heights of the textarea's logical lines (Dec 25,
+  // Dan on phone: the suggestion drawer anchored to the bottom of the
+  // whole box, far from the caret line after lines were deleted, and a
+  // long line ran off the edge unwrapped). A hidden mirror of the
+  // textarea — same width, same text classes, one div per logical
+  // line — is measured after every change, and the drawer anchors to
+  // the caret line's measured top. The mirror is invisible and never
+  // focusable; it only ever measures.
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const [lineHeights, setLineHeights] = useState<number[]>([]);
+  const [boxScrollTop, setBoxScrollTop] = useState(0);
+  useLayoutEffect(() => {
+    const mirror = mirrorRef.current;
+    if (!mirror) return;
+    setLineHeights(Array.from(mirror.children).map((child) => (child as HTMLElement).offsetHeight || GUTTER_LINE_HEIGHT_PX));
+  }, [text]);
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const mirror = mirrorRef.current;
+      if (!mirror) return;
+      setLineHeights(Array.from(mirror.children).map((child) => (child as HTMLElement).offsetHeight || GUTTER_LINE_HEIGHT_PX));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [title, setTitle] = useState("");
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [columns, setColumns] = useState<1 | 2>(1);
@@ -289,7 +325,13 @@ export function Desk() {
         setColumns(saved.columns === 2 ? 2 : 1);
       }
       setFilters(opened ? filtersFromShare(opened.filters, opened.lines) : validFilters(saved?.filters));
-      const opening = opened?.q || saved?.text || "";
+      // A restored list comes back one card per line (Dec 25, Dan on
+      // phone: a saved list restored as one long comma string and ran
+      // off the right edge). The save itself is newline-joined, but an
+      // older save — or a shared link — can still carry commas, so the
+      // restore normalizes either way. The textarea wraps too, so a
+      // long line can never run off the edge again.
+      const opening = oneCardPerLine(opened?.q || saved?.text || "");
       if (opening.trim()) {
         setText(opening);
         void pull(opening, Boolean(opened));
@@ -691,8 +733,26 @@ export function Desk() {
             </button>
           </div>
           <div className="mt-4 flex gap-2">
-            <DeskLineGutter lines={deskLines} matches={deskMatches} innerRef={gutterInnerRef} />
-            <SearchSuggest className="min-w-0 flex-1" line={caretLine.line} disabled={listening} onSelect={replaceCurrentLine}>
+            <DeskLineGutter lines={deskLines} matches={deskMatches} innerRef={gutterInnerRef} lineHeights={lineHeights} />
+            <SearchSuggest
+              className="min-w-0 flex-1"
+              line={caretLine.line}
+              disabled={listening}
+              onSelect={replaceCurrentLine}
+              anchorTopPx={(() => {
+                // The drawer sits just below the caret line (Dec 25,
+                // Dan on phone: it ended up far from the line after
+                // lines were deleted). Recomputed on every render, so
+                // typing, deleting, and pasting all re-anchor it; the
+                // dropdown glides to the new top instead of jumping.
+                const lineIndex = text.slice(0, caretLine.start).split("\n").length - 1;
+                return dropdownAnchorTopPx({
+                  lineTop: caretLineTopPx(lineHeights, lineIndex),
+                  lineHeight: lineHeights[lineIndex] ?? GUTTER_LINE_HEIGHT_PX,
+                  scrollTop: boxScrollTop,
+                });
+              })()}
+            >
               <Textarea
                 ref={textRef}
                 value={text}
@@ -704,12 +764,39 @@ export function Desk() {
                 onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
                 onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
                 onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onPaste={(event) => {
+                  // A pasted list comes in one card per line (Dec 25:
+                  // a comma-separated paste ran together on one line).
+                  // The paste is inserted at the caret, normalized, and
+                  // the caret lands after it — the drawer then opens
+                  // for the line under the caret, as after typing.
+                  const pasted = event.clipboardData.getData("text");
+                  if (!pasted.includes(",") && !pasted.includes(";")) return;
+                  event.preventDefault();
+                  const normalized = oneCardPerLine(pasted);
+                  const el = event.currentTarget;
+                  const start = el.selectionStart ?? 0;
+                  const end = el.selectionEnd ?? 0;
+                  const joined = `${text.slice(0, start)}${normalized}${text.slice(end)}`;
+                  setText(joined);
+                  const at = start + normalized.length;
+                  setCaret(at);
+                  requestAnimationFrame(() => {
+                    const target = textRef.current;
+                    if (!target) return;
+                    target.focus();
+                    target.setSelectionRange(at, at);
+                  });
+                }}
                 onScroll={(event) => {
-                  // Keep the gutter's thumbnails on their lines: one
-                  // logical line is one visual row (whitespace-nowrap),
-                  // so a plain translate by the textarea's scroll does it.
+                  // Keep the gutter's thumbnails on their lines: the
+                  // gutter column translates by the textarea's scroll.
+                  // The scroll position also re-anchors the drawer,
+                  // which sits just below the caret line.
                   const gutter = gutterInnerRef.current;
                   if (gutter) gutter.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+                  const next = event.currentTarget.scrollTop;
+                  setBoxScrollTop((current) => (current === next ? current : next));
                 }}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -719,8 +806,23 @@ export function Desk() {
                 }}
                 aria-label="Card list"
                 placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
-                className="min-h-52 resize-y whitespace-nowrap border-0 bg-transparent p-0 text-base leading-relaxed text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
+                className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed whitespace-pre-wrap break-words text-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
               />
+              {/* Hidden mirror of the textarea: same width, same text
+                  classes, one div per logical line — measured so the
+                  gutter slots and the drawer anchor sit on the lines
+                  as they actually render (a long line wraps now).
+                  aria-hidden, invisible, never focusable; it only
+                  ever measures. The SearchSuggest wrapper is relative
+                  and the textarea has no padding or border, so the
+                  mirror's top is the textarea's top. */}
+              <div ref={mirrorRef} aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0">
+                {text.split("\n").map((line, index) => (
+                  <div key={index} className="min-h-[26px] text-base leading-relaxed whitespace-pre-wrap break-words">
+                    {line || "\u00a0"}
+                  </div>
+                ))}
+              </div>
             </SearchSuggest>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">

@@ -126,3 +126,27 @@ test("a single-printing card resolves matched even with no finish typed", () => 
   const states = lineMatchStates(lines, {}, items, { "pop5-16": quote([variant("holofoil")]) });
   assert.equal(states[0]?.state, "matched");
 });
+
+test("gutter slots take the measured line heights, so a wrapped line keeps its thumbnail on its own row", () => {
+  // Dec 25, Dan on phone: lines wrapped, so a fixed 26px slot per
+  // logical line put the thumbnails on the wrong rows. The Desk
+  // measures each line's real height and passes it in; a two-row line
+  // gets a 52px slot, and the next slot starts below it.
+  const { createElement } = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { DeskLineGutter } = require("./desk-line-gutter");
+  const html = renderToStaticMarkup(
+    createElement(DeskLineGutter, {
+      lines: ["Gold star espeon", "a very long line that wraps onto a second row at 390px", "Charizard expedition"],
+      matches: [
+        { state: "unmatched", image: null, name: "Gold star espeon", finish: null },
+        { state: "unmatched", image: null, name: "a very long line", finish: null },
+        { state: "unmatched", image: null, name: "Charizard expedition", finish: null },
+      ],
+      innerRef: { current: null },
+      lineHeights: [26, 52, 26],
+    }),
+  ) as string;
+  const heights = [...html.matchAll(/height:(\d+)px/g)].map((match) => Number(match[1]));
+  assert.deepEqual(heights, [26, 52, 26]);
+});
