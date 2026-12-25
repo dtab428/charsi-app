@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { loadStripe, type Stripe } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { Button } from "@/components/ui/button";
-import { paymentMethodLabel, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
+import { paymentMethodLabel, type SavedPaymentMethod } from "@/lib/saved-payment-method-display";
 
 /**
  * Saved cards, picked or managed (Dan Dec 25, 2026, ~03:50am).

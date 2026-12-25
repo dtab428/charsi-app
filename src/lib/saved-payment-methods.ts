@@ -1,6 +1,12 @@
 import type { QueryResultRow } from "pg";
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
 import { getStripe } from "./stripe";
+import type { SavedPaymentMethod } from "./saved-payment-method-display";
+
+// Re-exported so existing server-side imports keep working; the
+// picker imports the display module directly (client-safe).
+export { paymentMethodLabel } from "./saved-payment-method-display";
+export type { SavedPaymentMethod } from "./saved-payment-method-display";
 
 /**
  * Saved cards for the server subscription (Dan Dec 25, 2026,
@@ -15,30 +21,18 @@ import { getStripe } from "./stripe";
  * Stripe payment-method id plus the display fields Stripe returns
  * (brand, last4, expiry) — never a card number. Stripe is the source
  * of truth for the card; the saved_payment_methods table (migration
- * 042) is the display cache + the default marker.
+ * 043) is the display cache + the default marker.
  *
  * Free-only rule (Dan Dec 25 ~03:51am): SetupIntent + PaymentMethod
  * + Customer are Stripe's own no-monthly-fee machinery
  * (per-transaction fees only). No paid third-party service is
  * introduced anywhere in this flow.
  *
- * Until 042 is applied every function here degrades to "no saved
+ * Until 043 is applied every function here degrades to "no saved
  * cards" instead of failing (isDbNotSetupError), the same pattern as
  * the subscription-payments lib — the subscribe flow then falls back
  * to new-card-only.
  */
-
-export type SavedPaymentMethod = {
-  id: string;
-  stripePaymentMethodId: string;
-  stripeCustomerId: string;
-  brand: string | null;
-  last4: string;
-  expMonth: number | null;
-  expYear: number | null;
-  isDefault: boolean;
-  createdAt: string;
-};
 
 type SavedPaymentMethodRow = {
   id: string;
@@ -78,13 +72,6 @@ function toSavedPaymentMethod(row: SavedPaymentMethodRow): SavedPaymentMethod {
   };
 }
 
-/** Pure: "Visa •• 4242 · exp 12/28" — the display line for a saved card. Brand/last4/expiry only; never a full number. */
-export function paymentMethodLabel(pm: Pick<SavedPaymentMethod, "brand" | "last4" | "expMonth" | "expYear">): string {
-  const brand = pm.brand ? pm.brand.charAt(0).toUpperCase() + pm.brand.slice(1) : "Card";
-  const exp = pm.expMonth && pm.expYear ? ` · exp ${String(pm.expMonth).padStart(2, "0")}/${String(pm.expYear).slice(-2)}` : "";
-  return `${brand} •• ${pm.last4}${exp}`;
-}
-
 export type SavedPaymentMethodDb = {
   query: <T extends QueryResultRow>(sql: string, params?: unknown[]) => Promise<T[]>;
   one: <T extends QueryResultRow>(sql: string, params?: unknown[]) => Promise<T | null>;
@@ -92,7 +79,7 @@ export type SavedPaymentMethodDb = {
 
 const defaultDb: SavedPaymentMethodDb = { query: dbQuery, one: dbOne };
 
-/** The caller's saved cards, default first, then newest. [] when 042 is not applied yet. */
+/** The caller's saved cards, default first, then newest. [] when 043 is not applied yet. */
 export async function listSavedPaymentMethods(userId: string, db: SavedPaymentMethodDb = defaultDb): Promise<SavedPaymentMethod[]> {
   try {
     const rows = await db.query<SavedPaymentMethodRow>(
@@ -106,7 +93,7 @@ export async function listSavedPaymentMethods(userId: string, db: SavedPaymentMe
   }
 }
 
-/** One saved card, owner-only. Null when missing, not theirs, or 042 is not applied yet. */
+/** One saved card, owner-only. Null when missing, not theirs, or 043 is not applied yet. */
 export async function getSavedPaymentMethod(
   userId: string,
   stripePaymentMethodId: string,
@@ -129,7 +116,7 @@ export async function getSavedPaymentMethod(
  * (after a SetupIntent confirm). Idempotent on the Stripe
  * payment-method id — a re-record returns the existing row. The
  * first card a user saves becomes their default; later cards do not
- * unless `makeDefault` is set. Returns null when 042 is not applied.
+ * unless `makeDefault` is set. Returns null when 043 is not applied.
  */
 export async function recordSavedPaymentMethod(
   input: {
@@ -184,7 +171,7 @@ export async function recordSavedPaymentMethod(
 
 /**
  * Set the default card: clears the old default, marks this one.
- * Owner-only; false when the card is not theirs (or 042 is missing).
+ * Owner-only; false when the card is not theirs (or 043 is missing).
  * The Stripe customer default is set by the caller (the route),
  * which owns the Stripe call — this function owns the DB rows only.
  */
@@ -213,7 +200,7 @@ export async function setDefaultSavedPaymentMethod(
 
 /**
  * Remove a saved card from the DB. Owner-only; false when the card
- * is not theirs (or 042 is missing). When the removed card was the
+ * is not theirs (or 043 is missing). When the removed card was the
  * default and others remain, the newest remaining card becomes the
  * default. Detaching from Stripe is the caller's job (the route) —
  * this function owns the DB rows only.
