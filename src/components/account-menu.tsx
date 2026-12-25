@@ -99,10 +99,13 @@ export function AccountMenu() {
   // The auth block renders twice — once in the desktop row, once inside the
   // mobile menu — from this one helper, so sign-in/out can never drift
   // between the two. `compact` is the menu copy (stacked, full-width rows).
+  // In the menu it sits at the TOP, above the nav sections, so the avatar
+  // is visible without scrolling (Dan, Dec 25) — the divider lives on the
+  // wrapper, not the block, so it reads as a header, not a footer.
   function authBlock(compact: boolean) {
     if (known && me?.user) {
       return (
-        <div className={compact ? "flex flex-col items-start gap-2 border-t border-white/10 pt-3" : "flex items-center gap-2"}>
+        <div className={compact ? "flex flex-col items-start gap-2" : "flex items-center gap-2"}>
           {/* The avatar is the seller's public profile (v1: identity +
               their listings) — same link on desktop and in the mobile
               menu, since authBlock renders in both places. */}
@@ -160,6 +163,7 @@ export function AccountMenu() {
       <div className="hidden items-center gap-2 md:flex">{authBlock(false)}</div>
       {menuOpen ? (
         <div id="site-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-4rem)] flex-col items-start gap-4 overflow-y-auto border-t border-white/10 bg-[#14110e] px-4 pt-3 pb-3 md:hidden" onClick={() => setMenuOpen(false)}>
+          <div className="w-full border-b border-white/10 pb-3">{authBlock(true)}</div>
           {MENU_SECTIONS.map((section) => (
             <div key={section.heading} className="w-full">
               <h2 className="mb-1 px-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{section.heading}</h2>
@@ -178,7 +182,6 @@ export function AccountMenu() {
               </div>
             </div>
           ))}
-          <div className="w-full pt-1">{authBlock(true)}</div>
         </div>
       ) : null}
     </div>

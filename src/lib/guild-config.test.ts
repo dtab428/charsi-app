@@ -171,11 +171,13 @@ describe("resolveStorefrontIconUrl (fetch mocked, no DB)", () => {
     delete process.env.DISCORD_BOT_TOKEN;
   });
 
-  it("keeps the custom branding icon and never fetches", async () => {
+  it("prefers the live Discord avatar over a custom branding icon", async () => {
+    icon = "abc123";
+    status = 200;
     calls = [];
     const branded = config({ branding: { bannerUrl: null, iconUrl: "https://example.com/custom.png", primaryColor: null, accentColor: null, theme: null } });
-    assert.equal(await resolveStorefrontIconUrl(branded), "https://example.com/custom.png");
-    assert.equal(calls.length, 0);
+    assert.equal(await resolveStorefrontIconUrl(branded), "https://cdn.discordapp.com/icons/123456789012345678/abc123.png?size=128");
+    assert.equal(calls[0], "https://discord.com/api/v10/guilds/123456789012345678");
   });
 
   it("falls back to the server's real Discord guild icon", async () => {
@@ -184,6 +186,27 @@ describe("resolveStorefrontIconUrl (fetch mocked, no DB)", () => {
     calls = [];
     assert.equal(await resolveStorefrontIconUrl(config()), "https://cdn.discordapp.com/icons/123456789012345678/abc123.png?size=128");
     assert.equal(calls[0], "https://discord.com/api/v10/guilds/123456789012345678");
+  });
+
+  it("uses the custom branding icon only when the server has no Discord avatar", async () => {
+    icon = null;
+    status = 200;
+    const branded = config({ branding: { bannerUrl: null, iconUrl: "https://example.com/custom.png", primaryColor: null, accentColor: null, theme: null } });
+    assert.equal(await resolveStorefrontIconUrl(branded), "https://example.com/custom.png");
+  });
+
+  it("ignores a stale enlistment snapshot once the guild read proves there is no avatar", async () => {
+    icon = null;
+    status = 200;
+    const snapshot = config({ branding: { bannerUrl: null, iconUrl: "https://cdn.discordapp.com/icons/123456789012345678/oldhash.png", primaryColor: null, accentColor: null, theme: null } });
+    assert.equal(await resolveStorefrontIconUrl(snapshot), null);
+  });
+
+  it("keeps the branding icon when the Discord read itself fails", async () => {
+    status = 404;
+    const branded = config({ branding: { bannerUrl: null, iconUrl: "https://cdn.discordapp.com/icons/123456789012345678/abc123.png?size=128", primaryColor: null, accentColor: null, theme: null } });
+    assert.equal(await resolveStorefrontIconUrl(branded), "https://cdn.discordapp.com/icons/123456789012345678/abc123.png?size=128");
+    status = 200;
   });
 
   it("returns null when the guild has no icon and no branding icon was set", async () => {

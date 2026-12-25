@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
+import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { listStorefronts } from "@/lib/guild-config";
+import { listStorefronts, resolveStorefrontIconUrl } from "@/lib/guild-config";
 import { formatPeriodRange, periodLabel } from "@/lib/server-digest";
 import { getLatestDigestAny } from "@/lib/server-digest-store";
 
@@ -30,11 +31,13 @@ export default async function ServerDigestsPage() {
   }
 
   const digests = new Map<string, Awaited<ReturnType<typeof getLatestDigestAny>>>();
+  const icons = new Map<string, string | null>();
   if (!unconfigured) {
     await Promise.all(
       servers.map(async (server) => {
         const digest = await getLatestDigestAny(server.guildId).catch(() => null);
         digests.set(server.guildId, digest);
+        icons.set(server.guildId, await resolveStorefrontIconUrl(server).catch(() => null));
       }),
     );
   }
@@ -67,7 +70,10 @@ export default async function ServerDigestsPage() {
               return (
                 <li key={server.guildId} className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-serif text-xl leading-tight">{server.name}</span>
+                    <span className="flex items-center gap-2">
+                      <ServerIcon name={server.name} iconUrl={icons.get(server.guildId) ?? null} className="h-10 w-10 rounded-xl text-xl" />
+                      <span className="font-serif text-xl leading-tight">{server.name}</span>
+                    </span>
                     {digest ? (
                       <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">
                         {periodLabel(digest.period)} · {formatPeriodRange(digest.periodStart, digest.periodEnd)}

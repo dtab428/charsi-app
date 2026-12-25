@@ -3,8 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
+import { ServerIcon } from "@/components/server-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { getGuildConfig } from "@/lib/guild-config";
+import { getGuildConfig, resolveStorefrontIconUrl } from "@/lib/guild-config";
 import { formatPeriodRange, getOrGenerateDigest, periodLabel } from "@/lib/server-digest";
 import {
   discordMessageUrl,
@@ -89,6 +90,7 @@ export default async function ServerDigestPage({ params, searchParams }: { param
     : await getOrGenerateDigest(guildId, period, config.name).catch(() => null);
   const archive = await listDigests(guildId, period, 12).catch(() => []);
   const searchResults = searchText ? await searchDiscordContent(guildId, searchText, 20).catch(() => []) : [];
+  const iconUrl = await resolveStorefrontIconUrl(config).catch(() => null);
 
   const baseHref = `/servers/digests/${guildId}`;
   const periodHref = (next: DigestPeriod): string => `${baseHref}?period=${next}`;
@@ -103,7 +105,10 @@ export default async function ServerDigestPage({ params, searchParams }: { param
               ← All server digests
             </Link>
           </p>
-          <h1 className="mt-2 font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
+          <div className="mt-2 flex items-center gap-3">
+            <ServerIcon name={config.name} iconUrl={iconUrl} className="h-16 w-16 rounded-2xl text-2xl" />
+            <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{config.name}</h1>
+          </div>
           <p className="mt-2 text-sm text-[#b3a694]">
             The happenings in this server, summarized from its own posts — new listings, sales, and firsts. Every
             claim links back to the Discord message behind it.

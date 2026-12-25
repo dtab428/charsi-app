@@ -21,8 +21,9 @@ export default async function ServersPage() {
     if (error instanceof DatabaseUnavailableError) unconfigured = true;
     else throw error;
   }
-  // Branding icon first, else the server's real Discord guild icon, else a
-  // letter tile — resolved up front so the cards never render a bare name.
+  // The server's real Discord avatar first, else a custom branding icon,
+  // else a letter tile — resolved up front so the cards never render a
+  // bare name.
   const serversWithIcons = await Promise.all(
     servers.map(async (server) => ({ server, iconUrl: await resolveStorefrontIconUrl(server) })),
   );

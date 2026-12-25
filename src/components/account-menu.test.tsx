@@ -82,3 +82,17 @@ test("hamburger menu renders grouped sections with icons, not one flat list", ()
   assert.ok(source.includes("section.heading"), "menu must show a heading per group");
   assert.ok(source.includes("<link.icon"), "menu rows must show the link icon");
 });
+
+test("mobile menu puts the avatar/auth block at the top, above the nav sections", () => {
+  // Dan, Dec 25: the avatar sat at the bottom of a long nav list, out of
+  // sight. The panel only renders once opened, so this is a source check:
+  // inside the site-menu panel the auth block comes before the sections.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const panelAt = source.indexOf('id="site-menu"');
+  const authAt = source.indexOf("{authBlock(true)}", panelAt);
+  const sectionsAt = source.indexOf("MENU_SECTIONS.map", panelAt);
+  assert.ok(panelAt > 0, "menu panel missing from account-menu source");
+  assert.ok(authAt > 0, "auth block missing from menu panel");
+  assert.ok(sectionsAt > 0, "grouped sections missing from menu panel");
+  assert.ok(authAt < sectionsAt, "avatar/auth block must sit above the nav sections in the mobile menu");
+});

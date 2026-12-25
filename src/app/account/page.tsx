@@ -4,9 +4,10 @@ import { redirect } from "next/navigation";
 import { AccountMenu, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { PayoutsSection } from "@/components/payouts-section";
+import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
 import { fetchGuildChannels } from "@/lib/discord-guild";
-import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
+import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, resolveStorefrontIconUrl, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
@@ -300,6 +301,15 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
 
+  // The server's real Discord avatar next to each row (same fallback as
+  // the storefronts: Discord avatar, custom branding icon, letter tile).
+  const serverIcons = new Map<string, string | null>();
+  await Promise.all(
+    serverDetails.map(async (server) => {
+      serverIcons.set(server.guildId, await resolveStorefrontIconUrl({ guildId: server.guildId, branding: server.config?.branding ?? null }).catch(() => null));
+    }),
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
@@ -338,10 +348,13 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, anno
               const ownedNames = ownedChannels.get(server.guildId);
               return (
                 <li key={server.guildId} className="rounded-xl border border-white/10 p-3">
-                  <p className="text-sm text-[#f3ecdf]">
-                    <span className="font-medium">Your server: {server.name}</span>{" "}
-                    <span className="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">{isOwner ? "Owner" : "Member"}</span>
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <ServerIcon name={server.name} iconUrl={serverIcons.get(server.guildId) ?? null} className="h-10 w-10 rounded-xl text-xl" />
+                    <p className="text-sm text-[#f3ecdf]">
+                      <span className="font-medium">Your server: {server.name}</span>{" "}
+                      <span className="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">{isOwner ? "Owner" : "Member"}</span>
+                    </p>
+                  </div>
                   <p className="mt-1 text-sm text-[#b3a694]">{server.config ? billingLabel(server.config) : "Not enlisted yet — sign-up did not finish."}</p>
                   <p className="mt-1 text-sm text-[#b3a694]">
                     {ownedNames && ownedNames.length > 0
