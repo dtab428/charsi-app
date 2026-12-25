@@ -55,6 +55,8 @@ export async function POST(request: Request) {
           grading: null,
           finish: null,
           stampRead: false,
+          condition: null,
+          rawCondition: false,
           status: "unmatched",
           confidence: 0,
           notes: ["The name didn’t read. Type it, or try a closer photo of the front."],

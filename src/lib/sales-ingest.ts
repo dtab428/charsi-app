@@ -14,7 +14,7 @@ import { printKey, parsePrintKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
-import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
+import { buildSealedSoldQuery, findSealedProduct, sealedToPublic, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
 
 /**
