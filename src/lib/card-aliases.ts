@@ -1,4 +1,5 @@
 import { normalize } from "./parse";
+import type { CatalogCard, CatalogSet } from "./types";
 
 /**
  * Community nicknames as searchable card aliases (Dec 25, 2026, Dan on
@@ -18,6 +19,11 @@ import { normalize } from "./parse";
  * seed. A nickname added to the DB only — without a seed entry here —
  * reaches the resolve API but not the sync matcher/bot paths until the
  * seed is updated; keep the two in sync when adding nicknames.
+ *
+ * One nickname is NOT a list entry: "Gold Star" names the whole ★
+ * class, so findGoldStarAlias() below is a general rule keyed off the
+ * ★ marker — "Gold Star Espeon", "Gold Star Charizard", any ★ card,
+ * present or future.
  */
 
 export type CardAlias = {
@@ -125,6 +131,73 @@ export function findAlias(aliases: CardAlias[], phrase: string): AliasMatch | nu
     alias: best.entry,
     fuzzy: true,
     correction: `${normalized} → ${best.entry.aliasNormalized}`,
+  };
+}
+
+/**
+ * "Gold Star" is a community nickname for the whole ★ class (Dec 25,
+ * Dan on a voice call): "Gold Star Espeon" is Espeon ★, "Gold Star
+ * Charizard" is Charizard ★, and so on for every ★ card. It is a
+ * GENERAL rule keyed off the ★ marker in the catalog name — never a
+ * per-card list, so a future ★ print works the day it lands in the
+ * catalog. The nickname is the "gold star" prefix (or suffix —
+ * "espeon gold star", the way Discord posts write it) plus the card's
+ * name; "goldstar" written as one word means the same, and the ★ glyph
+ * itself normalizes to the same words, so "Espeon ★" takes this path
+ * too. A trailing stage word ("gold star charizard ex") is not part
+ * of the name and is stripped, the way aliasForLine strips it for
+ * seeded nicknames. Two ★ prints share one name (Umbreon ★: POP
+ * Series 5 #17 and the Celebrations Classic Collection reprint) — the
+ * nickname means the original print, so the earliest release wins.
+ * When the name still doesn't pick exactly one card, there is no
+ * match and normal resolution runs instead — a tie stays honest
+ * rather than guessing a print.
+ */
+const GOLD_STAR_STAGES = new Set(["ex", "gx", "v", "vmax", "vstar", "break", "mega"]);
+
+export function findGoldStarAlias(
+  cards: CatalogCard[],
+  sets: Map<string, CatalogSet>,
+  phrase: string,
+): CardAlias | null {
+  const normalized = normalize(phrase);
+  if (!normalized) return null;
+  let rest: string | null = null;
+  if (normalized.startsWith("gold star ")) rest = normalized.slice("gold star ".length);
+  else if (normalized.endsWith(" gold star")) rest = normalized.slice(0, -" gold star".length);
+  else if (normalized.startsWith("goldstar ")) rest = normalized.slice("goldstar ".length);
+  else if (normalized.endsWith(" goldstar")) rest = normalized.slice(0, -" goldstar".length);
+  if (!rest) return null;
+  const words = rest.split(" ").filter(Boolean);
+  while (words.length > 1 && GOLD_STAR_STAGES.has(words[words.length - 1] ?? "")) words.pop();
+  if (words.length === 0) return null;
+  const want = [...words].sort().join(" ");
+  const matches = cards.filter((card) => {
+    if (!card.name.includes("★") && !(card.alias ?? "").includes("★")) return false;
+    // The display name carries the ★ glyph ("Espeon ★"), which
+    // normalize() expands to "gold star" — strip those two words back
+    // out so the remainder is compared against the bare name only.
+    const nameWords = normalize(card.alias ?? card.name)
+      .split(" ")
+      .filter((token) => token !== "gold" && token !== "star");
+    return nameWords.length > 0 && [...nameWords].sort().join(" ") === want;
+  });
+  if (matches.length === 0) return null;
+  // The nickname means the original print: earliest release wins.
+  // Card-level dates override the set's (see types.ts); set dates are
+  // "YYYY/MM/DD", card dates "YYYY-MM-DD", so compare hyphenated.
+  const releasedOf = (card: CatalogCard): string =>
+    (card.released ?? sets.get(card.set)?.released ?? "").replaceAll("/", "-");
+  const ranked = [...matches].sort((a, b) => releasedOf(a).localeCompare(releasedOf(b)) || a.id.localeCompare(b.id));
+  const best = ranked[0] as CatalogCard;
+  if (ranked.length > 1 && releasedOf(ranked[1] as CatalogCard) === releasedOf(best)) return null;
+  const baseName = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+  return {
+    alias: `Gold Star ${baseName}`,
+    aliasNormalized: normalized,
+    cardId: best.id,
+    source: "community",
+    verified: true,
   };
 }
 

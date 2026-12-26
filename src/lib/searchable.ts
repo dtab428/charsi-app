@@ -1,5 +1,5 @@
 import { catalogSearchTokens, toPublic, type IndexedCatalog } from "./catalog";
-import { findAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
+import { findAlias, findGoldStarAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
 import { normalize, numbersEqual } from "./parse";
 import { parseNaturalQuery, stripTrailingStages, type ParsedQuery } from "./query-parse";
 import { preferredCardIdForQuery } from "./resolve";
@@ -146,8 +146,13 @@ export function suggestItems(
 
   // 1. Nickname first — the community name IS the card.
   const aliasHit = findAlias(aliases, qNorm);
-  if (aliasHit) {
-    const card = catalog.cards.find((candidate) => candidate.id === aliasHit.alias.cardId);
+  // "Gold Star <name>" is a nickname for the whole ★ class, not a
+  // per-card entry — the general rule in card-aliases.ts. Same top
+  // billing as a seeded nickname: the user typed the card's community
+  // name in full, so it outranks every token-scored ★ card below.
+  const nickname = aliasHit?.alias ?? findGoldStarAlias(catalog.cards, catalog.sets, qNorm);
+  if (nickname) {
+    const card = catalog.cards.find((candidate) => candidate.id === nickname.cardId);
     if (card) {
       const pub = toPublic(catalog, card);
       push({
@@ -158,7 +163,7 @@ export function suggestItems(
         number: pub.number,
         printedTotal: pub.printedTotal,
         image: pub.small || null,
-        aliasMatched: aliasHit.alias.alias,
+        aliasMatched: nickname.alias,
         score: 100,
       });
     }

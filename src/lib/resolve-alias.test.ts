@@ -90,6 +90,58 @@ describe("resolveText — community nicknames (Dec 25)", () => {
   });
 });
 
+describe("resolveText — 'Gold Star' names the whole ★ class (Dec 25)", () => {
+  test("every ★ card resolves by nickname, at full confidence", () => {
+    const cases: [string, string][] = [
+      ["Gold Star Espeon", "pop5-16"],
+      ["Gold Star Charizard", "ex15-100"],
+      ["Gold Star Alakazam", "ex14-99"],
+      ["Gold Star Rayquaza", "ex8-107"],
+      ["Gold Star Pikachu", "ex13-104"],
+      ["Gold Star Mew", "ex15-101"],
+      ["Gold Star Gyarados", "ex13-102"],
+      ["Gold Star Flareon", "ex16-100"],
+    ];
+    for (const [query, cardId] of cases) {
+      const [item] = resolveText(catalog, query);
+      assert.ok(item, query);
+      assert.equal(item.status, "matched", query);
+      assert.equal(item.card?.id, cardId, query);
+      assert.equal(item.confidence, 1, query);
+      assert.ok(item.notes.some((note) => note.includes("Gold Star is the community nickname")), query);
+    }
+  });
+
+  test("Gold Star Umbreon is the original POP Series 5 print, not the reprint or ambiguous", () => {
+    const [item] = resolveText(catalog, "Gold Star Umbreon");
+    assert.ok(item);
+    assert.equal(item.status, "matched");
+    assert.equal(item.card?.id, "pop5-17");
+    assert.equal(item.card?.name, "Umbreon ★");
+    assert.equal(item.confidence, 1);
+  });
+
+  test("nickname last, grade, and number all travel with the nickname", () => {
+    const [suffix] = resolveText(catalog, "espeon gold star");
+    assert.ok(suffix);
+    assert.equal(suffix.card?.id, "pop5-16");
+    const [graded] = resolveText(catalog, "gold star charizard psa 10");
+    assert.ok(graded);
+    assert.equal(graded.card?.id, "ex15-100");
+    assert.equal(graded.grading?.company, "PSA");
+    assert.equal(graded.grading?.grade, "10");
+    const [numbered] = resolveText(catalog, "gold star espeon 16");
+    assert.ok(numbered);
+    assert.equal(numbered.card?.id, "pop5-16");
+  });
+
+  test("a number naming a different print still overrules the nickname", () => {
+    const [item] = resolveText(catalog, "gold star espeon 15");
+    assert.ok(item);
+    assert.notEqual(item.card?.id, "pop5-16");
+  });
+});
+
 describe("resolveText — condition qualifiers (Dec 25)", () => {
   test("near mint charizard: the condition is a filter, not part of the name", () => {
     const [item] = resolveText(catalog, "near mint charizard");
