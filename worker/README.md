@@ -8,7 +8,9 @@ import runner first (a post becomes a draft immediately, same as the
 15-minute pull), then — when the bot is mentioned or clearly addressed
 (`@Charsi ...`, `Charsi, ...`, or any DM) — answers in-channel with
 the same lookups the slash commands use plus the general-AI agent
-(`src/lib/discord-gateway-nl.ts`). It is THE gateway entrypoint: never
+(`src/lib/discord-gateway-nl.ts`), then — in a channel named `fakes` —
+logs the post to Fake Watch and answers in-channel about what was
+posted, never with a fake/real verdict (`src/lib/discord-fakes-reply.ts`). It is THE gateway entrypoint: never
 run a second gateway connection (two connections get duplicate events
 and could double-reply).
 
