@@ -133,6 +133,19 @@ describe("suggestItems — Desk autocomplete (Dec 25)", () => {
     assert.ok(results.some((result) => result.name === "Charizard"));
   });
 
+  // December 25, 2026 — the demo sample's "Pikachu 025" tied five
+  // Pikachu #25s at the top of the dropdown with the McDonald's 2021
+  // one first. The pull resolves it to the 151 Pikachu (see
+  // resolve.ts PREFERRED_CARD); the dropdown promotes the same card
+  // so the two paths agree.
+  test("Pikachu 025 suggests the 151 Pikachu first", () => {
+    const [first] = suggestItems(catalog, "Pikachu 025");
+    assert.ok(first);
+    assert.equal(first.id, "sv3pt5-25");
+    assert.equal(first.name, "Pikachu");
+    assert.equal(first.setName, "151");
+  });
+
   test("sealed seam: a sealed item ranks in the same list when one is passed in", () => {
     const results = suggestItems(catalog, "evolving skies booster box", undefined, [
       { id: "sealed-1", name: "Evolving Skies Booster Box", setName: "Evolving Skies" },
