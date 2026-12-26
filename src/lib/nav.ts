@@ -40,10 +40,10 @@ import { FAKE_WATCH_NAME } from "./fake-watch";
  * Grouping (Dan, Dec 24): fifteen links in one flat list is hard on the
  * eyes, so every link belongs to one of three groups — Marketplace, Your
  * account, Support & info — and carries a small SVG icon as a visual cue.
- * The groups are the same on the mobile menu and the footer, and nothing
- * is removed or hidden: grouping organizes the list, it never drops a
- * link out of reach. The desktop pill row keeps its own short order
- * (PILL_ORDER in account-menu.tsx) and shows the same icons.
+ * The groups are the same on the desktop dropdowns, the mobile menu, and
+ * the footer, and nothing is removed or hidden: grouping organizes the
+ * list, it never drops a link out of reach. The desktop dropdowns show
+ * the same icons.
  *
  * Placement decisions (Dan, Dec 22):
  * - Seller Dashboard gets a HEADER link, visible to everyone — non-sellers
@@ -131,7 +131,10 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/developers", label: "Developers", placement: ["footer"], group: "Support & info", icon: Code, blurb: "API keys, webhooks, and the buy button." },
 ];
 
-/** Desktop pill row: the links that fit the header without crowding it. */
+/** Desktop header links: the primary set the header has always surfaced
+ * (the old pill row, kept short on purpose) — the desktop dropdowns now
+ * show the full list grouped, so every one of these is one click away
+ * inside its group. */
 export const HEADER_PILL_LINKS: NavLink[] = NAV_LINKS.filter((link) => link.placement.includes("header"));
 
 /** Mobile hamburger menu: every link placed in `menu` — footer-only links (Developers) stay out. */
