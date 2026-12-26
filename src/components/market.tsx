@@ -394,6 +394,70 @@ function Section({ title, rows, paginateStale }: { title: string; rows: FeedRow[
 }
 
 /**
+ * The extra-detail rows as a dense stat list, not big stacked cards
+ * (Dan, Dec 25 ~11:43pm): the Cardmarket / raw-ungraded figures —
+ * trend price, sold averages, lowest listing, price range — and the
+ * search link-outs were each a full RowView card with a badge pill, a
+ * big serif price and ~64px of height, so the "Extra detail" block ate
+ * the page. Every figure stays visible — label, scope, source,
+ * freshness and value, nothing behind a tap — but each row is two
+ * tight lines inside one bordered list with hairline dividers: label
+ * + value on the first line, source · scope · freshness on the
+ * second. No photos, no measured overflow, no async values: the rows
+ * render from the already-loaded feed, so nothing shifts after mount.
+ * "Ended recently" uses the same list: that section only ever holds
+ * these same Cardmarket sold-average rows (feed.ts sends them there
+ * under the Cardmarket filter), so they get the same treatment
+ * instead of staying big cards under that filter.
+ */
+export function CompactSection({ title, rows }: { title: string; rows: FeedRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <section className="min-w-0">
+      <h4 className="mb-1.5 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{title}</h4>
+      <ul className="divide-y divide-white/[0.06] rounded-xl border border-white/10 bg-white/[0.04]">
+        {rows.map((row) => (
+          <li key={row.id} className="min-w-0">
+            <CompactRow row={row} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CompactRow({ row }: { row: FeedRow }) {
+  // Source + scope + freshness live on the second line, every time:
+  // the honesty rule is that a price figure carries its source, scope
+  // and freshness as a caption, or it does not render. The badge pill
+  // is gone, but its text (or the feed default for the source) is the
+  // source here — so "Sold average" still reads as Cardmarket, and
+  // "Marketplace search" still reads as Facebook.
+  const source = row.badge ?? BADGE[row.source];
+  const caption = [source, row.sub, row.when].filter(Boolean).join(" · ");
+  const inner = (
+    <span className="flex min-w-0 flex-1 flex-col px-3 py-1.5">
+      <span className="flex min-w-0 items-baseline justify-between gap-2">
+        <span title={row.label} className="min-w-0 flex-1 text-xs font-medium text-[#f3ecdf]">
+          {row.label}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium whitespace-nowrap text-[#f3ecdf]">
+          {row.value} {row.link ? <ExternalLink className="size-3 shrink-0 text-[#b3a694]" aria-hidden /> : null}
+        </span>
+      </span>
+      {caption ? <span className="mt-0.5 text-[11px] leading-snug text-[#b3a694]">{caption}</span> : null}
+    </span>
+  );
+  return row.href ? (
+    <Pressable href={row.href} className="flex min-w-0 w-full hover:bg-white/[0.06]">
+      {inner}
+    </Pressable>
+  ) : (
+    <div className="flex min-w-0 w-full">{inner}</div>
+  );
+}
+
+/**
  * The market answer as a stat strip, not one joined sentence. Market is
  * the hero — the number Dan looks for — largest and in the accent color,
  * labelled, with the grade it is for as a small chip. The rest are small
@@ -645,7 +709,7 @@ export function CardMarket({
           the only per-sale evidence. */}
       <div className="flex min-w-0 flex-col gap-5">
         <Section title="Live now" rows={feed.live} paginateStale />
-        {filters.condition === "raw" || filters.condition === "all" ? <Section title="Ended recently" rows={feed.ended} /> : null}
+        {filters.condition === "raw" || filters.condition === "all" ? <CompactSection title="Ended recently" rows={feed.ended} /> : null}
       </div>
       {!hideDetailsLink ? (
         <div>
@@ -663,7 +727,7 @@ export function CardMarket({
           </Button>
           {showMore ? (
             <div className="mt-2">
-              <Section title="More" rows={feed.more} />
+              <CompactSection title="More" rows={feed.more} />
             </div>
           ) : null}
         </div>
