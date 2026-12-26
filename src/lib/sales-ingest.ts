@@ -7,6 +7,7 @@ import {
 } from "./collector-rules";
 import { compInputFromCanonical, compInputFromRow, compSummary, COMP_WINDOW_DAYS, isUsableCompSale, type CompSummary } from "./comp-engine";
 import { dbQuery, DatabaseUnavailableError, isDbNotSetupError } from "./db";
+import { ebaySoldItemUrl } from "./ebay-links";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { getCatalog, toPublic, type IndexedCatalog } from "./catalog";
 import { favoritePrintKeys, getLatestSold, getPriceSales, gradeScope, type FavoritePrint } from "./price-history";
@@ -162,7 +163,7 @@ export function priceSaleRowForCanonical(
     soldAt: sale.soldAt,
     marketplace: sale.source === "charsi_internal" ? "charsi" : sale.source === "soldcomps" ? "ebay" : sale.source,
     source: sale.source,
-    url: sale.sourceUrl,
+    url: ebaySoldItemUrl(sale.sourceUrl),
     title: sale.listingTitleRaw,
     buyerPremiumCents: sale.buyerPremiumCents,
     hammerPriceCents: sale.hammerPriceCents,

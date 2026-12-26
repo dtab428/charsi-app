@@ -3,6 +3,7 @@ import { COMP_WINDOW_DAYS } from "./comp-engine";
 import { orderSeriesByHeat, SOLD_COMPS_REFRESH_PRICES_SHARE, type HeatSignal } from "./collector-rules";
 import { listAllInBucket, type CollectionEntry } from "./collection-store";
 import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { ebaySoldItemUrl } from "./ebay-links";
 import { finishTwins } from "./facts";
 import { finishOf } from "./format";
 import { parsePrintKey, printKey } from "./prints";
@@ -257,7 +258,7 @@ export function saleRowFromSold(
     soldAt,
     marketplace,
     source,
-    url: item.url,
+    url: ebaySoldItemUrl(item.url),
     title: item.title,
     // Slice 18B (migration 033): an eBay sale carries no cert through
     // SoldComps, so it lands unverified with its native item id as the
