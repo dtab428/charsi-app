@@ -197,8 +197,27 @@ export function CardPage({
         <Link href="/" className="text-sm text-[#b3a694] hover:text-[#f3ecdf]">
           ← Back to the desk
         </Link>
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
-          <aside inert={hold} className={`flex flex-col gap-4 ${dim}`}>
+        {/* Hero — two columns from a phone up, so the details pack
+            beside the image instead of stacking a full screen below
+            it. On a phone the image column is 11rem: the card stays a
+            real, legible card image (it must not eat the whole screen),
+            and the name, set line and toggles take the column beside
+            it. The grader chips and grade wheel need the whole row, so
+            they sit full-width directly under the hero, ahead of the
+            actions and facts — the grade selector is at the top, above
+            the live and sold listings, as it should be. On desktop the
+            image column stays 19rem and the two wrappers below are
+            real columns: image + actions + facts on the left, title +
+            selectors + charts + live listings on the right, so the
+            right column stays full under the title instead of leaving
+            a dead half-column beside the image. The wrappers are
+            `contents` below lg, so on mobile their children are plain
+            grid items in the same two-column flow. Layout only: no
+            element is added, removed, or re-wired, and the grade
+            picker still drives the sales, comp and market sections. */}
+        <div className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)] lg:gap-6">
+          <div className="contents lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+          <aside inert={hold} className={`col-start-1 row-start-1 flex flex-col gap-4 ${dim}`}>
             {filters.condition === "raw" || filters.condition === "all" ? (
               <CardPicture src={picture} alt={card.name} finish={finish} badge={variants.length > 1} stamp={finish === "reverse" ? reverseStamp(card.setId) : ""} width={480} height={670} priority className="rounded-xl bg-[#2a241e]" />
             ) : (
@@ -208,6 +227,9 @@ export function CardPage({
             )}
             {coversEditionStamp(activeKey) ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">{editionOf(activeKey) === "shadowless" ? "Shadowless" : "Unlimited"} has no Edition 1 stamp, so it’s covered on this photo.</p> : null}
             {finish === "reverse" && !picture.includes("rev-holo") ? <p className="text-center text-[10px] leading-tight text-[#b3a694]">Base card artwork shown — the reverse holo foils the card body, not the picture.</p> : null}
+          </aside>
+
+          <div inert={hold} className={`col-span-2 flex flex-col gap-4 ${dim}`}>
             <AddToCollection
               card={card}
               printing={activeKey ? printingSlug(activeKey) : null}
@@ -227,11 +249,13 @@ export function CardPage({
                 </div>
               ))}
             </dl>
-          </aside>
+          </div>
+          </div>
 
-          <div className="flex min-w-0 flex-col gap-5">
+          <div className="contents lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:flex lg:min-w-0 lg:flex-col lg:gap-5">
+          <div className="col-start-2 row-start-1 flex min-w-0 flex-col gap-3 lg:gap-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">{card.name}</h1>
                 <p className="mt-2 text-sm text-[#b3a694]">
                   {asking
@@ -275,8 +299,9 @@ export function CardPage({
                 hrefFor={(entry) => cardHref(entry.cardId || card.id, printingSlug(entry.key))}
               />
             ) : null}
+          </div>
 
-            <div className={`${hold ? "hidden" : "flex"} flex-col gap-5`}>
+          <div className={`${hold ? "hidden" : "flex"} col-span-2 flex-col gap-5`}>
             <MarketFilters filters={filters} onChange={setFilters} conditionLabel="Condition" showSource={false} />
 
             {filters.condition === "raw" || filters.condition === "all" ? (
@@ -288,22 +313,26 @@ export function CardPage({
               ) : marketPoints.length === 0 && cmPoints.length === 0 ? null : (
                 <div className="grid gap-4 md:grid-cols-2">
                   {marketPoints.length > 0 ? (
-                    <PriceChart
-                      title="TCGplayer market price"
-                      currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
-                      points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
-                      empty="No price saved for this printing yet."
-                      note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
-                    />
+                    <div className={cmPoints.length === 0 ? "md:col-span-2" : undefined}>
+                      <PriceChart
+                        title="TCGplayer market price"
+                        currency={present(marketPoints[0]?.value ?? 0, "USD").currency}
+                        points={marketPoints.map((point) => ({ ...point, value: present(point.value, "USD").amount }))}
+                        empty="No price saved for this printing yet."
+                        note={since ? `Saved once a day while Charsi runs, since ${quoteDate(since) ?? since}. It grows as you keep using it.` : "History starts the first time this card’s price is saved. No free source publishes older sales."}
+                      />
+                    </div>
                   ) : null}
                   {cmPoints.length > 0 ? (
-                    <PriceChart
-                      title="Cardmarket 7-day average"
-                      currency={present(cmPoints[0]?.value ?? 0, "EUR").currency}
-                      points={cmPoints.map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
-                      empty="Cardmarket has no sales average for this card."
-                      note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
-                    />
+                    <div className={marketPoints.length === 0 ? "md:col-span-2" : undefined}>
+                      <PriceChart
+                        title="Cardmarket 7-day average"
+                        currency={present(cmPoints[0]?.value ?? 0, "EUR").currency}
+                        points={cmPoints.map((point) => ({ ...point, value: present(point.value, "EUR").amount }))}
+                        empty="Cardmarket has no sales average for this card."
+                        note={cardmarketHistory.length > 1 ? "Saved daily by Charsi." : "Until daily history builds up, this shows the 30-day, 7-day and yesterday averages Cardmarket reports."}
+                      />
+                    </div>
                   ) : null}
                 </div>
               )
@@ -333,7 +362,7 @@ export function CardPage({
                 hideDetailsLink
               />
             </section>
-            </div>
+          </div>
           </div>
 
           {/* The lower sections span the full width instead of staying
