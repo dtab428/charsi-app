@@ -547,8 +547,8 @@ export async function ingestHouseSalesForCard(
   return counts;
 }
 
-/** One eBay fetch for one card + grade, normalized and stored. */
-export type EbayIngestCounts = { stored: number; dropped: number; walled: boolean; configured: boolean };
+/** One eBay fetch for one card + grade, normalized and stored. `blocked` is true when the monthly SoldComps credit guard refused the search — nothing was spent and nothing was stored. */
+export type EbayIngestCounts = { stored: number; dropped: number; walled: boolean; configured: boolean; blocked?: boolean };
 
 /**
  * The eBay SoldComps collector (slice 18B, spec §34.1): one SoldComps
@@ -556,7 +556,10 @@ export type EbayIngestCounts = { stored: number; dropped: number; walled: boolea
  * dedupe path into price_sales — batch + cache, favorites-first. A
  * search costs at most 30 credits (20 + limit=10 sales); the daily
  * budget is two searches shared with the 09:00 chart refresh, so this
- * leg runs at most one series per run. A walled call (429/403) answers
+ * leg runs at most one series per run. The monthly credit guard
+ * (soldcomps-credits.ts, enforced inside fetchSoldComps) can refuse
+ * the search when the month's spend would pass 90 — that answers
+ * blocked:true and stores nothing. A walled call (429/403) answers
  * walled:true and stores nothing — the run backs off and resumes next
  * time, never hammering eBay. eBay sales carry no cert through
  * SoldComps, so they land uncerted and unverified by nature.
@@ -570,6 +573,10 @@ export async function ingestEbaySalesForCard(
   const fetchSold = deps.fetchSold ?? fetchSoldComps;
   const result = await fetchSold(buildSoldQuery(card, printSlug, grade), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
   if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  // The credit guard refused the search: nothing was spent, nothing
+  // was stored — report it as blocked so the cron response says so
+  // instead of looking like a run that found no sales.
+  if (result.blocked) return { stored: 0, dropped: 0, walled: false, configured: true, blocked: true };
   const sales = result.items
     .map((item) => canonicalSaleFromSold(item, grade))
     .filter((sale): sale is CanonicalSale => sale !== null);
@@ -602,6 +609,7 @@ export async function ingestEbaySalesForSealed(
   const fetchSold = deps.fetchSold ?? fetchSoldComps;
   const result = await fetchSold(buildSealedSoldQuery(product), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
   if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  if (result.blocked) return { stored: 0, dropped: 0, walled: false, configured: true, blocked: true };
   const sales = result.items
     .map((item) => canonicalSaleFromSold(item, null))
     .filter((sale): sale is CanonicalSale => sale !== null);

@@ -804,6 +804,19 @@ describe("runLastsoldLookup", () => {
     if (result.ok) assert.equal(result.configured, false);
   });
 
+  it("a credit-guard block degrades to stored-only with configured:true and creditBlocked:true (Dec 25)", async () => {
+    const { deps } = soldMock({ configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], blocked: true });
+    const result = await runLastsoldLookup("Karen's Umbreon", null, null, deps);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      // The key is set — the budget is spent, not the connection down.
+      assert.equal(result.configured, true);
+      assert.equal(result.creditBlocked, true);
+      assert.deepEqual(result.sales, []);
+      assert.equal(result.medianCents, null);
+    }
+  });
+
   it("an ambiguous card never calls SoldComps", async () => {
     const { deps, calls } = soldMock(soldResult());
     const result = await runLastsoldLookup("Charizard", null, null, deps);
