@@ -438,7 +438,7 @@ export function Desk() {
           for (const id of ids) if (next[id] === undefined) next[id] = null;
           return next;
         });
-        setQuoteSource(response.status === 401 ? "Quotes stay with the signed-in desk." : "Quotes didn’t refresh. The market links still open.");
+        setQuoteSource("Quotes didn’t refresh. The market links still open.");
         return;
       }
       setQuotes((current) => ({ ...current, ...(payload.quotes ?? {}) }));

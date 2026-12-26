@@ -6,11 +6,12 @@ import { SignInButton, SiteHeader } from "./account-menu";
 import { CurrencyProvider } from "./currency";
 import { HEADER_PILL_LINKS, MENU_LINKS } from "../lib/nav";
 
-// Landing nav link (Dec 22): signed-in users get the Desk at `/`, so the
-// header needs a way to reach the landing. The About pill is part of the
-// always-rendered nav row — not inside the signed-in / signed-out
-// conditional — so it is visible in both states. The logo still goes to
-// `/`, and `/` routing itself is unchanged (see src/lib/home.test.ts).
+// Landing nav link (Dec 22): the Desk lives at `/` for everyone since
+// Dec 25, so the header needs a way to reach the landing at /about. The
+// About pill is part of the always-rendered nav row — not inside the
+// signed-in / signed-out conditional — so it is visible in both states.
+// The logo still goes to `/`, and `/` routing itself is pinned by
+// src/app/page.test.tsx.
 function html(): string {
   return renderToStaticMarkup(
     <CurrencyProvider>
