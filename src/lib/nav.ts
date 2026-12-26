@@ -151,3 +151,64 @@ export const FOOTER_SECTIONS: { heading: NavGroup; links: NavLink[] }[] = NAV_GR
   heading,
   links: NAV_LINKS.filter((link) => link.group === heading && link.placement.includes("footer")),
 }));
+
+/**
+ * Header active state (Dan, Dec 26): the nav item — and its group, when
+ * the page is nested — reads as active. One resolver is the source of
+ * truth for every nav surface (desktop pills, mobile menu, and the
+ * desktop dropdowns in PR #141, which render the same MENU_SECTIONS),
+ * so the surfaces can never disagree about what is active.
+ *
+ * Matching: the link's own path matches exactly; a nested page matches
+ * its nearest ancestor link by longest prefix — /account/notifications
+ * is Account, /account/orders/123 is Order History, /servers/digests/x
+ * is Server digests, /listings/123 is Marketplace. "/" (the Desk)
+ * matches only itself, never as a prefix, or every page would be the
+ * Desk. A page with no nav ancestor (/card/…, /sellers/…, /notifications)
+ * resolves to null and nothing reads as active. `exact` is false when
+ * the match is by prefix: the pill/row is the group's representative,
+ * not the page itself, so it takes aria-current="true" rather than
+ * "page". Query strings are not part of a pathname, so the
+ * "/support/tickets?bug=1" link resolves to the same page as
+ * "/support/tickets" and never wins over it.
+ */
+export type ActiveNav = {
+  link: NavLink;
+  group: NavGroup;
+  /** False when the page is nested under the link rather than the link itself. */
+  exact: boolean;
+};
+
+function navPath(href: string): string {
+  const path = href.split(/[?#]/, 1)[0];
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+function cleanPathname(pathname: string): string {
+  const path = pathname.split(/[?#]/, 1)[0];
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+export function resolveActiveNav(pathname: string): ActiveNav | null {
+  const path = cleanPathname(pathname);
+  // Dedupe by path first: "/support/tickets?bug=1" and "/support/tickets"
+  // are the same page, and the plain link is the one that must win.
+  const byPath = new Map<string, NavLink>();
+  for (const link of NAV_LINKS) {
+    const linkPath = navPath(link.href);
+    if (!byPath.has(linkPath)) byPath.set(linkPath, link);
+  }
+  const exact = byPath.get(path);
+  if (exact) return { link: exact, group: exact.group, exact: true };
+  // Longest prefix wins, so /account/orders/123 is Order History rather
+  // than Account, and /servers/digests/x is Server digests rather than
+  // Servers. "/" never matches as a prefix.
+  let best: NavLink | null = null;
+  for (const [linkPath, link] of byPath) {
+    if (linkPath === "/") continue;
+    if (!path.startsWith(`${linkPath}/`)) continue;
+    if (!best || linkPath.length > navPath(best.href).length) best = link;
+  }
+  if (!best) return null;
+  return { link: best, group: best.group, exact: false };
+}

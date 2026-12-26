@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
@@ -12,7 +13,7 @@ import { LogOut } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
-import { HEADER_PILL_LINKS, MENU_SECTIONS } from "@/lib/nav";
+import { HEADER_PILL_LINKS, MENU_SECTIONS, resolveActiveNav } from "@/lib/nav";
 import { sellerHref } from "@/lib/seller-profile";
 
 export type Me = {
@@ -129,6 +130,16 @@ export function AccountMenu() {
   const { me, known } = useMe();
   const [menuOpen, setMenuOpen] = useState(false);
   useSigninNotice();
+  // Header active state (Dan, Dec 26): the current nav item — and its
+  // group, when the page is nested — reads as active. usePathname is
+  // null on the server render (no router context), so the server HTML
+  // carries no active state and the client lights it up on hydration —
+  // the same pattern as the session-dependent auth block above. The
+  // active treatment is background + border colour only, same height,
+  // padding, border width and font weight as the idle state, so
+  // activation never shifts the layout.
+  const pathname = usePathname();
+  const activeNav = pathname ? resolveActiveNav(pathname) : null;
 
   // The auth block renders twice — once in the desktop row, once inside the
   // mobile menu — from this one helper, so sign-in/out can never drift
@@ -193,12 +204,31 @@ export function AccountMenu() {
           mobile header is one row. The About pill stays in this always-
           rendered nav, outside the sign-in conditional below. */}
       <nav aria-label="Site" className="hidden items-center gap-2 md:flex">
-        {headerPills.map((link) => (
-          <Pressable key={link.href} href={link.href} sameTab className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-            <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
-            {link.label}
-          </Pressable>
-        ))}
+        {headerPills.map((link) => {
+          // Active pill: the exact page takes aria-current="page"; a pill
+          // standing in for its group on a nested page (Account on
+          // /account/notifications) takes aria-current="true". The gold
+          // border + tint is the site's active treatment (account tabs,
+          // pagination) — same size as the idle pill, so no layout shift.
+          const active = activeNav && activeNav.link.href === link.href ? activeNav : null;
+          const isActive = active !== null;
+          return (
+            <Pressable
+              key={link.href}
+              href={link.href}
+              sameTab
+              aria-current={isActive ? (active.exact ? "page" : true) : undefined}
+              className={
+                isActive
+                  ? "inline-flex h-8 items-center gap-1.5 rounded-full border border-[#d4a574] bg-[#d4a574]/15 px-3 text-sm hover:bg-[#d4a574]/25"
+                  : "inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
+              }
+            >
+              <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
+              {link.label}
+            </Pressable>
+          );
+        })}
       </nav>
       {/* Mobile: one hamburger pill, nothing else in the row — the whole
           nav lives in the panel below, which is one tap away. The word
@@ -233,24 +263,43 @@ export function AccountMenu() {
               panel bottom never passes the viewport bottom even when the
               header wraps — the last item is never cut off. */}
           <div className="w-full border-b border-white/10 pb-3">{authBlock(true)}</div>
-          {MENU_SECTIONS.map((section) => (
-            <div key={section.heading} className="w-full">
-              <h2 className="mb-1 px-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">{section.heading}</h2>
-              <div className="flex flex-col items-start gap-1">
-                {section.links.map((link) => (
-                  <Pressable
-                    key={link.href}
-                    href={link.href}
-                    sameTab
-                    className="inline-flex h-9 w-full items-center gap-2 rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10"
-                  >
-                    <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
-                    {link.label}
-                  </Pressable>
-                ))}
+          {MENU_SECTIONS.map((section) => {
+            // The group reads as active too: its heading carries a gold
+            // dot and turns cream when any of its links is the active
+            // one. The dot is always rendered (transparent when idle),
+            // so the heading text never shifts when the group activates.
+            const sectionActive = activeNav?.group === section.heading;
+            return (
+              <div key={section.heading} className="w-full">
+                <h2 className={`mb-1 flex items-center gap-1.5 px-2 text-[10px] font-medium tracking-[0.16em] uppercase ${sectionActive ? "text-[#f3ecdf]" : "text-[#d4a574]"}`}>
+                  <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${sectionActive ? "bg-[#d4a574]" : "bg-transparent"}`} />
+                  {section.heading}
+                </h2>
+                <div className="flex flex-col items-start gap-1">
+                  {section.links.map((link) => {
+                    const active = activeNav && activeNav.link.href === link.href ? activeNav : null;
+                    const isActive = active !== null;
+                    return (
+                      <Pressable
+                        key={link.href}
+                        href={link.href}
+                        sameTab
+                        aria-current={isActive ? (active.exact ? "page" : true) : undefined}
+                        className={
+                          isActive
+                            ? "inline-flex h-9 w-full items-center gap-2 rounded-lg bg-[#d4a574]/15 px-2 text-sm text-[#f3ecdf] hover:bg-[#d4a574]/25"
+                            : "inline-flex h-9 w-full items-center gap-2 rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10"
+                        }
+                      >
+                        <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
+                        {link.label}
+                      </Pressable>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
     </div>
