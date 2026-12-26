@@ -756,18 +756,14 @@ export type RefreshSummary = { refreshed: number; skipped: number; unconfigured:
 const MAX_REFRESH_PRINTS = 200;
 
 /**
- * SoldComps free tier is 100 credits/month (verified Dec 25 — the
- * 2,000 figure this used to say was never real) and one refresh
- * search costs up to 30 credits (20 + 10 sales at limit=10). Two
- * searches a day would project to ~1,800/month — 18x the quota — so
- * the schedule alone cannot hold the budget: the monthly credit
- * guard (soldcomps-credits.ts, enforced inside fetchSoldComps)
- * reserves each search's max cost and refuses once the month's spend
- * would pass 90 (100 − 10 reserve). This cap is the schedule: each
- * run refreshes at most this many (print, grade) series, heat-
- * ordered, so charts stay daily-fresh while the favorite set is
- * small and degrade gracefully (each series refreshed roughly every
- * N/2 days for N series) instead of blowing the month's credits — A series whose search persistently finds no median
+ * SoldComps free tier is 2,000 credits/month and one refresh search costs
+ * up to 30 credits (20 + 10 sales at limit=10). A daily run can therefore
+ * afford about two searches a day (~60 credits/day, ~1,800/month) — not
+ * two hundred. This cap is the budget: each run refreshes at most this
+ * many (print, grade) series, heat-ordered, so charts stay daily-fresh
+ * while the favorite set is small and degrade gracefully (each series
+ * refreshed roughly every N/2 days for N series) instead of blowing the
+ * month's credits. A series whose search persistently finds no median
  * keeps no row and is retried daily, so it can occupy a slot; it still
  * cannot exceed this budget, and it self-heals when matching sales
  * appear. A print favorited raw and graded counts as two series here.

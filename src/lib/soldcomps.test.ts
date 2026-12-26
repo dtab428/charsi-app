@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
-import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, parseSoldCompsResponse, soldCompsConfigured, type SoldCompsResult } from "./soldcomps";
-import { createMemorySoldCompsCreditStore, soldCompsMonthKey } from "./soldcomps-credits";
-import { SOLD_COMPS_MONTHLY_SPEND_LIMIT } from "./collector-rules";
+import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, parseSoldCompsResponse, soldCompsConfigured } from "./soldcomps";
 import type { PublicCard } from "./types";
-
-/** Narrow the SoldComps union to the configured variant — the unconfigured answer carries no `walled`/`blocked`. */
-function mustBeConfigured(result: SoldCompsResult): Extract<SoldCompsResult, { configured: true }> {
-  if (!result.configured) throw new Error("expected a configured SoldComps result");
-  return result;
-}
 
 function dragonite(): PublicCard {
   return {
@@ -155,7 +147,7 @@ test("fetch parses a live-shaped response and sends a Bearer key", async () => {
   }) as typeof fetch;
   try {
     assert.equal(soldCompsConfigured(), true);
-    const result = await fetchSoldComps("dragonite fossil psa 9", 10, { creditStore: createMemorySoldCompsCreditStore() });
+    const result = await fetchSoldComps("dragonite fossil psa 9", 10);
     assert.match(seenUrl, /soldcomps\.io\/v1\/sold\?/);
     assert.match(seenUrl, /limit=10/);
     assert.match(seenAuth, /^Bearer \S+$/);
@@ -173,7 +165,7 @@ test("fetch failures answer with empty stats instead of throwing", async () => {
   process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
   try {
     globalThis.fetch = (async () => ({ ok: false, status: 401, json: async () => ({}) }) as Response) as typeof fetch;
-    assert.deepEqual(await fetchSoldComps("dragonite fossil", 50, { creditStore: createMemorySoldCompsCreditStore() }), {
+    assert.deepEqual(await fetchSoldComps("dragonite fossil"), {
       configured: true,
       medianCents: null,
       p25Cents: null,
@@ -185,7 +177,7 @@ test("fetch failures answer with empty stats instead of throwing", async () => {
     globalThis.fetch = (async () => {
       throw new Error("network down");
     }) as typeof fetch;
-    assert.deepEqual(await fetchSoldComps("dragonite fossil", 50, { creditStore: createMemorySoldCompsCreditStore() }), {
+    assert.deepEqual(await fetchSoldComps("dragonite fossil"), {
       configured: true,
       medianCents: null,
       p25Cents: null,
@@ -207,7 +199,7 @@ test("a 429 answers walled so the caller backs off instead of retrying in a loop
 process.env.SOLDCOMPS_API_KEY = ["test", "key"].join("-");
   try {
     globalThis.fetch = (async () => ({ ok: false, status: 429, json: async () => ({}) }) as Response) as typeof fetch;
-    const result = await fetchSoldComps("dragonite fossil", 50, { creditStore: createMemorySoldCompsCreditStore() });
+    const result = await fetchSoldComps("dragonite fossil");
     assert.deepEqual(result, {
       configured: true,
       medianCents: null,
@@ -232,129 +224,4 @@ test("grader-only query names the company with no grade and no minus terms", () 
 
 test("grader-only query keeps the finish term and lowercases nothing it shouldn't", () => {
   assert.equal(buildGraderOnlySoldQuery(dragonite(), "normal", "cgc"), "Dragonite Fossil 4/62 non-holo \"CGC\"");
-});
-
-test("credit guard: a completed search settles to 20 + sales returned, refunding the unused reserve (Dec 25)", async () => {
-  const savedKey = process.env.SOLDCOMPS_API_KEY;
-  const savedFetch = globalThis.fetch;
-  process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
-  const store = createMemorySoldCompsCreditStore();
-  const month = soldCompsMonthKey();
-  globalThis.fetch = (async () => ({
-    ok: true,
-    json: async () => ({
-      count: 2,
-      stats: { median: 100, p25: 90, p75: 110, excluded: 0 },
-      items: [
-        { item_id: "1", title: "sale one", sold_price: { value: 100 }, sold_at: "2026-12-20", url: "https://www.ebay.com/itm/1", flags: [] },
-        { item_id: "2", title: "sale two", sold_price: { value: 110 }, sold_at: "2026-12-19", url: "https://www.ebay.com/itm/2", flags: [] },
-      ],
-    }),
-  }) as Response) as typeof fetch;
-  try {
-    // Reserve is 30 (20 + limit 10); 2 sales returned settles to 22.
-    const result = mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store }));
-    assert.equal(result.configured, true);
-    assert.equal(result.blocked, undefined);
-    assert.equal(await store.spent(month), 22);
-  } finally {
-    globalThis.fetch = savedFetch;
-    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
-    else process.env.SOLDCOMPS_API_KEY = savedKey;
-  }
-});
-
-test("credit guard: a walled call refunds the whole reserve — never billed (Dec 25)", async () => {
-  const savedKey = process.env.SOLDCOMPS_API_KEY;
-  const savedFetch = globalThis.fetch;
-  process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
-  const store = createMemorySoldCompsCreditStore();
-  const month = soldCompsMonthKey();
-  globalThis.fetch = (async () => ({ ok: false, status: 429, json: async () => ({}) }) as Response) as typeof fetch;
-  try {
-    const result = mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store }));
-    assert.equal(result.walled, true);
-    assert.equal(result.blocked, undefined);
-    assert.equal(await store.spent(month), 0);
-  } finally {
-    globalThis.fetch = savedFetch;
-    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
-    else process.env.SOLDCOMPS_API_KEY = savedKey;
-  }
-});
-
-test("credit guard: at the spend limit the search is refused without calling the network (Dec 25)", async () => {
-  const savedKey = process.env.SOLDCOMPS_API_KEY;
-  const savedFetch = globalThis.fetch;
-  process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
-  const month = soldCompsMonthKey();
-  const store = createMemorySoldCompsCreditStore({ [month]: SOLD_COMPS_MONTHLY_SPEND_LIMIT });
-  let called = false;
-  globalThis.fetch = (() => {
-    called = true;
-    return Promise.reject(new Error("must not fetch"));
-  }) as typeof fetch;
-  try {
-    const result = mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store }));
-    assert.equal(result.blocked, true);
-    assert.equal(result.configured, true);
-    assert.equal(called, false);
-    assert.equal(await store.spent(month), SOLD_COMPS_MONTHLY_SPEND_LIMIT);
-  } finally {
-    globalThis.fetch = savedFetch;
-    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
-    else process.env.SOLDCOMPS_API_KEY = savedKey;
-  }
-});
-
-test("credit guard: fails CLOSED when the counter is unreadable — no search, no spend (Dec 25)", async () => {
-  const savedKey = process.env.SOLDCOMPS_API_KEY;
-  const savedFetch = globalThis.fetch;
-  process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
-  let called = false;
-  globalThis.fetch = (() => {
-    called = true;
-    return Promise.reject(new Error("must not fetch"));
-  }) as typeof fetch;
-  const unreadable = {
-    reserve: async () => ({ ok: false as const, reason: "unreadable" as const, spent: null }),
-    release: async () => {},
-    spent: async () => null as number | null,
-  };
-  try {
-    const result = mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: unreadable }));
-    assert.equal(result.blocked, true);
-    assert.equal(called, false);
-  } finally {
-    globalThis.fetch = savedFetch;
-    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
-    else process.env.SOLDCOMPS_API_KEY = savedKey;
-  }
-});
-
-test("credit guard: seeded at December's verified 40 used, two max-cost searches fit, the third is blocked (Dec 25)", async () => {
-  const savedKey = process.env.SOLDCOMPS_API_KEY;
-  const savedFetch = globalThis.fetch;
-  process.env.SOLDCOMPS_API_KEY = crypto.randomUUID();
-  const month = soldCompsMonthKey();
-  const store = createMemorySoldCompsCreditStore({ [month]: 40 });
-  globalThis.fetch = (async () => ({
-    ok: true,
-    json: async () => ({ count: 0, stats: { median: null, p25: null, p75: null, excluded: 0 }, items: [] }),
-  }) as Response) as typeof fetch;
-  try {
-    // 40 + 30 = 70 <= 90: allowed, settles to 20 (no sales) -> 60.
-    assert.equal(mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store })).blocked, undefined);
-    assert.equal(await store.spent(month), 60);
-    // 60 + 30 = 90 <= 90: allowed, settles to 20 -> 80.
-    assert.equal(mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store })).blocked, undefined);
-    assert.equal(await store.spent(month), 80);
-    // 80 + 30 = 110 > 90: blocked, no network spend.
-    assert.equal(mustBeConfigured(await fetchSoldComps("dragonite fossil", 10, { creditStore: store })).blocked, true);
-    assert.equal(await store.spent(month), 80);
-  } finally {
-    globalThis.fetch = savedFetch;
-    if (savedKey === undefined) delete process.env.SOLDCOMPS_API_KEY;
-    else process.env.SOLDCOMPS_API_KEY = savedKey;
-  }
 });

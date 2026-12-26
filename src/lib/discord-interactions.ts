@@ -911,9 +911,7 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
     return [
       {
         title: `${card.name} — recent sales`,
-        description: result.creditBlocked
-          ? `The monthly SoldComps budget is used up, so I couldn't check eBay just now — and there are no stored sales for ${card.name} (${filter}) either.`
-          : `No recent sales found for ${card.name} (${filter}) on eBay.`,
+        description: `No recent sales found for ${card.name} (${filter}) on eBay.`,
         color: CHARSI_GOLD,
         fields: [{ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` }],
       },
@@ -933,15 +931,11 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
   });
   fields.push({ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` });
   // Footer names the sources behind the rows: eBay via SoldComps
-  // plus any house/Charsi source that contributed a shown row. A
-  // credit-blocked answer is stored rows only, so the footer says
-  // the monthly budget is the reason eBay is missing.
+  // plus any house/Charsi source that contributed a shown row.
   const footerText =
     result.houseSources.length > 0
-      ? `Sold data: eBay via SoldComps.io + ${result.houseSources.join(" / ")} — past sales, not a guaranteed price.${result.creditBlocked ? " (SoldComps monthly budget reached — eBay not checked.)" : ""}`
-      : result.creditBlocked
-        ? "Sold data: stored sales only — SoldComps monthly budget reached, eBay not checked. Past sales, not a guaranteed price."
-        : "Sold data by SoldComps.io — past sales, not a guaranteed price.";
+      ? `Sold data: eBay via SoldComps.io + ${result.houseSources.join(" / ")} — past sales, not a guaranteed price.`
+      : "Sold data by SoldComps.io — past sales, not a guaranteed price.";
   return [
     {
       title: `${card.name} — recent sales`,
