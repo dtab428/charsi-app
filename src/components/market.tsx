@@ -12,7 +12,7 @@ import { Pressable } from "@/components/ui/ripple";
 import { FeedRowSkeleton } from "@/components/skeletons";
 import { FreshFirstList } from "@/components/listing-freshness";
 import { useCurrency } from "@/components/currency";
-import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
+import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
 import { money } from "@/lib/format";
 import { dealBandLabel } from "@/lib/market-value";
@@ -20,13 +20,6 @@ import { cardHref, printingSlug } from "@/lib/printing";
 import { printKey } from "@/lib/prints";
 import type { MarketValueItem } from "@/app/api/market-value/route";
 import type { ListingLane, Pin, PriceQuote, PublicCard } from "@/lib/types";
-
-const SOURCES: { id: SourceFilter; label: string }[] = [
-  { id: "all", label: "All sources" },
-  { id: "tcgplayer", label: "TCGplayer" },
-  { id: "cardmarket", label: "Cardmarket" },
-  { id: "ebay", label: "eBay" },
-];
 
 const BADGE: Record<FeedSource, string> = {
   tcgplayer: "TCGplayer",
@@ -146,29 +139,21 @@ export function MarketFilters({
   filters,
   onChange,
   conditionLabel = "All cards",
-  showSource = true,
 }: {
   filters: Filters;
   onChange: (filters: Filters) => void;
   conditionLabel?: string;
-  /** The source filter (All sources / TCGplayer / Cardmarket / eBay)
-      lives on the Desk, where it filters live lanes. It does not
-      belong at the top of the card page (Dan Dec 25 ~2:28pm) — the
-      card page's one sales module carries the venue on each row
-      instead, with tabs when more than one venue is present. */
-  showSource?: boolean;
 }) {
+  // No source selector here. The top bar used to carry one (All
+  // sources / TCGplayer / Cardmarket / eBay), and the card page
+  // dropped it Dec 25 ~2:28pm; Dan Dec 25 ~11:38pm removed it from
+  // the Desk top too — the per-card market sections already carry
+  // the venue on every row, and the Desk always prices from all
+  // sources now. filters.source stays "all" (enforced in desk.tsx);
+  // buildFeed still filters rows by it, so a non-all value would
+  // keep working if one ever arrived, but no UI sets one anymore.
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
-      {showSource ? (
-        <Group label="Source">
-          {SOURCES.map((source) => (
-            <Chip key={source.id} active={filters.source === source.id} onClick={() => onChange({ ...filters, source: source.id })}>
-              {source.label}
-            </Chip>
-          ))}
-        </Group>
-      ) : null}
       <ConditionControls
         label={conditionLabel}
         condition={filters.condition}

@@ -635,13 +635,18 @@ test("stat strip hides the comp estimate when the graded panel carries it", () =
   assert.ok(shownHtml.includes("Comp estimate"), "comp stat shows without hideComp");
 });
 
-test("market filters: card page hides the source filter, Desk keeps it", () => {
-  // Dan Dec 25 ~2:28pm: the source filter does not belong at the top
-  // of the card page. The Desk keeps it — it filters live lanes there.
+test("market filters: no source selector on the Desk or the card page", () => {
+  // Dan Dec 25 ~11:38pm: the top source selector (All sources /
+  // TCGplayer / Cardmarket / eBay) is gone from the Desk too — the
+  // card page dropped it Dec 25 ~2:28pm. The Desk always prices
+  // from all sources now; the per-card market sections carry the
+  // venue on every row instead.
   const desk = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} />);
-  assert.ok(desk.includes("All sources"), "Desk shows the source filter");
-  assert.ok(desk.includes("TCGplayer"), "Desk shows the source options");
-  const cardPage = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} conditionLabel="Condition" showSource={false} />);
+  assert.ok(!desk.includes("All sources"), "Desk has no source filter");
+  assert.ok(!desk.includes("TCGplayer"), "Desk has no source options");
+  assert.ok(desk.includes("All cards"), "bulk condition filter stays on the Desk");
+  assert.ok(desk.includes("PSA"), "grade companies stay on the Desk");
+  const cardPage = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} conditionLabel="Condition" />);
   assert.ok(!cardPage.includes("All sources"), "card page has no source filter");
   assert.ok(!cardPage.includes("TCGplayer"), "card page has no source options");
   assert.ok(cardPage.includes("Condition"), "condition filter stays on the card page");
