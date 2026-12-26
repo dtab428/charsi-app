@@ -36,8 +36,6 @@ const EVENT_TYPES = [
   "ticket_closed",
   "favorite_listing",
   "favorite_sale",
-  "saved_search_listing",
-  "saved_search_sale",
 ];
 
 export async function POST(request: Request) {

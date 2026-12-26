@@ -14,7 +14,7 @@ import {
 } from "./ebay-alerts";
 import type { Listing } from "./types";
 
-// Feature 1: eBay new-listing alerts for saved searches. searchEbayNew
+// Feature 1: eBay new-listing alerts for favorites. searchEbayNew
 // is one Browse search per favorite — sort=newlyListed, no buyingOptions
 // filter (auctions + BIN mixed), no grade filter — with the same
 // paren-free query and client matchers as the live lanes.

@@ -7,10 +7,10 @@ import { RuneIcon } from "@/components/charsi-icons";
  * Wishlist toggle for a sealed product (the watch itself). Adding the
  * product to the wishlist is what arms both alerts — "notify me on
  * new listings" and "notify me when one sells" are per-card switches
- * on the wishlist entry (the saved-search rework), so there is no
- * second watch system to wire here: a sealed entry is a watch, and
- * watching IS collecting — every observed sealed sale feeds the
- * sales database through the same hooks as a card sale.
+ * on the wishlist entry, so there is no second watch system to wire
+ * here: a sealed entry is a watch, and watching IS collecting —
+ * every observed sealed sale feeds the sales database through the
+ * same hooks as a card sale.
  *
  * A sealed watch is one entry: kind "raw", printing "sealed", never
  * graded, never a cert.

@@ -3,13 +3,8 @@
  * ~00:04am): 19 wishlist favorites from src/lib/dan-watches.ts,
  * Discord DM alerts on, notification preferences with DM on.
  *
- * Saved searches are gone (Dec 25, ~02:53am — the wishlist is the
- * only watch), so this script creates NONE. Instead it reconciles:
- * it deletes the 19 card-scoped saved searches that used to duplicate
- * the favorites, so Dan never double-alerts on the same card. Only
- * searches whose (card, print, grade) matches one of the favorites
- * are removed — anything else in the table is left alone (the table
- * itself is NOT deleted; it is deprecated, not dropped).
+ * The wishlist is the only watch, so this script seeds favorites
+ * and nothing else.
  *
  *   npx tsx scripts/seed-dan-watches.ts 148966559056920577
  *
@@ -22,20 +17,19 @@
  * equivalents). Run it with the app's env — e.g. `vercel env pull`
  * into .env.local first, or export them from the Vercel dashboard.
  *
- * The reconcile reads the saved_searches table, so it needs
- * migration 035 applied in Neon first. The wishlist favorites and
- * the user_alerts row land without it, but the reconcile would not
- * run — so apply 035, then run this.
+ * No migration is needed to run this: favorites live in the
+ * wishlist store and the user_alerts row, not in migration 035's
+ * tables.
  *
  * DM delivery needs nothing else: the bot shares the test server
  * with Dan, so it can open a DM to him. (If DMs fail, the likely
  * cause is the stale DISCORD_BOT_TOKEN — the pull fix now surfaces
  * the real status instead of guessing.)
  *
- * Idempotent: re-running it adds only what is missing and removes
- * only what still duplicates, so it is safe to run again after a
- * partial failure. Forward-only by construction: favorites are
- * stamped now, so nothing from before the seed ever alerts.
+ * Idempotent: re-running it adds only what is missing, so it is
+ * safe to run again after a partial failure. Forward-only by
+ * construction: favorites are stamped now, so nothing from before
+ * the seed ever alerts.
  *
  * This script sends NOTHING. No DM, no test ping — the first DM Dan
  * gets from the bot must be a real alert, not a test. Test the DM
@@ -45,7 +39,7 @@
 import { addToCollection, listCollection } from "../src/lib/collection-store";
 import { danWatchFavorites } from "../src/lib/dan-watches";
 import { setAlertsForDiscord } from "../src/lib/favorites-store";
-import { deleteSavedSearch, getNotificationPreferences, listSavedSearches, saveNotificationPreferences } from "../src/lib/notifications";
+import { getNotificationPreferences, saveNotificationPreferences } from "../src/lib/notifications";
 
 async function main(): Promise<number> {
   const userId = process.argv[2] ?? "";
@@ -90,40 +84,7 @@ async function main(): Promise<number> {
     favoritesAdded += 1;
   }
 
-  // 2. Reconcile (Dec 25, ~02:53am — saved searches are gone):
-  // delete the card-scoped saved searches that duplicate the
-  // favorites above, so one listing/sale never alerts twice. Only
-  // precise duplicates go — a search whose (card, print, grade)
-  // matches a favorite. Anything else stays in the (deprecated)
-  // table, untouched. No max-price cap anywhere: Umbreon ex's
-  // $2,000–$2,500 range rides in the watch note, and a cap would
-  // drop above-range listings.
-  const favorites = danWatchFavorites();
-  const existingSearches = await listSavedSearches(userId);
-  let searchesRemoved = 0;
-  let searchesKept = 0;
-  for (const search of existingSearches) {
-    const duplicatesFavorite = favorites.some(
-      (favorite) =>
-        search.cardId === favorite.cardId &&
-        (search.printSlug ?? "") === favorite.printSlug &&
-        (search.gradeCompany ?? "").toUpperCase() === "PSA" &&
-        search.grade === favorite.grade,
-    );
-    if (!duplicatesFavorite) {
-      searchesKept += 1;
-      continue;
-    }
-    const deleted = await deleteSavedSearch(userId, search.id);
-    if (!deleted) {
-      console.error(`Saved search "${search.name}" did not delete — left in place.`);
-      searchesKept += 1;
-      continue;
-    }
-    searchesRemoved += 1;
-  }
-
-  // 3. Alerts on, Discord DM channel (the favorites-alerts cron reads
+  // 2. Alerts on, Discord DM channel (the favorites-alerts cron reads
   // user_alerts; the feed fan-out reads notification_preferences).
   const alerts = await setAlertsForDiscord(userId, { enabled: true, channel: "discord" });
   if (!alerts) {
@@ -138,8 +99,6 @@ async function main(): Promise<number> {
         userId,
         favoritesAdded,
         favoritesExisting,
-        searchesRemoved,
-        searchesKept,
         alertsOn: alerts?.enabled === true,
         alertsChannel: alerts?.channel ?? null,
       },

@@ -18,16 +18,13 @@
  * Buy It Now listings. The range rides in the watch note, and every
  * alert body carries the actual price.
  *
- * Saved searches are gone (Dec 25, ~02:53am — the wishlist is the
- * only watch): the favorites below are the whole watch list, and the
- * seed script removes the 19 saved searches that used to duplicate
- * them instead of creating new ones.
+ * The favorites below are the whole watch list.
  *
  * Card ids were resolved against the catalog Dec 25 (see the seed
  * script's notes): ex8-22 is plain "Rayquaza" #22 (not ex #102),
  * ex10-111 Tyranitar ex, ecard1-9 Dragonite (not #43), dpp-DP38 /
- * dpp-DP47, ja-VS1-091 Karen's Umbreon (Japanese name, so the saved
- * search is card-scoped with an empty query), ex10-112 Umbreon ex,
+ * dpp-DP47, ja-VS1-091 Karen's Umbreon (Japanese name, so the watch
+ * is card-scoped with an empty query), ex10-112 Umbreon ex,
  * ex11-4 Espeon δ (Delta Species, not Unseen Forces).
  */
 

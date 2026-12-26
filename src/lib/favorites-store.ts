@@ -40,7 +40,7 @@ export type Favorite = {
   maxPriceCents: number | null;
   /**
    * Per-card alert toggles (Dec 25, ~02:46am — the wishlist is the
-   * only watch now that saved searches are gone). Resolved from the
+   * only watch). Resolved from the
    * wishlist entry in favoritesFromEntries; absent on the entry means
    * ON. A favorite with notifyNew false never alerts on new listings;
    * notifySold false never alerts on sales.

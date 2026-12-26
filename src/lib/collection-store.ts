@@ -23,7 +23,7 @@ export type CollectionEntry = {
   maxPriceCents?: number | null;
   /**
    * Per-wishlist-copy alert toggles (Dec 25, ~02:46am — the wishlist
-   * IS the watch; saved searches are gone). Absent means ON for both:
+   * IS the watch). Absent means ON for both:
    * every favorite made before the toggles existed keeps alerting.
    * False means "don't tell me about this copy" — new listings
    * (notifyNew) or sales (notifySold) — while the copy stays on the

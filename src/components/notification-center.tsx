@@ -10,9 +10,8 @@ import type { NotificationRow } from "@/lib/notifications";
  * Notification center (slice 22, spec §25): the full feed. One feed
  * for everything — offers, bids, sales, orders, ticket replies, and
  * wishlist matches — so no event notifies from a side channel the
- * user can't see. Saved searches are gone (Dec 25, ~02:53am): the
- * wishlist is the only watch, and its alert toggles live on each
- * wishlisted card.
+ * user can't see. The wishlist is the only watch, and its alert
+ * toggles live on each wishlisted card.
  */
 export function NotificationCenter({ initialNotifications }: { initialNotifications: NotificationRow[] }) {
   const [items, setItems] = useState(initialNotifications);

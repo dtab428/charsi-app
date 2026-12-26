@@ -16,7 +16,6 @@ import {
 import { getListingPhotoUrls } from "./marketplace-store";
 import { gradeScope } from "./price-history";
 import { printKey, printLabel } from "./prints";
-import { asPrintSlug } from "./marketplace";
 import { parseDigestCadence, type DigestCadence } from "./wishlist-digest";
 
 /**
@@ -63,8 +62,6 @@ export type NotificationType =
   | "ticket_created"
   | "favorite_listing"
   | "favorite_sale"
-  | "saved_search_listing"
-  | "saved_search_sale"
   | "claim_available"
   | "claim_confirmed";
 
@@ -115,38 +112,6 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   digestEnabled: false,
   digestCadence: "weekly",
   digestLastSentAt: null,
-};
-
-/**
- * DEPRECATED (Dec 25, ~02:53am — Dan: "We don't need saved searches.
- * The wishlist is essentially the same thing."). The saved_searches
- * table and these accessors stay — the table is NOT deleted and
- * existing rows are NOT wiped — but nothing creates new searches
- * anymore (the API routes and the UI are gone) and no alert path
- * matches on them. The wishlist favorites are the only watch now.
- * Kept so old rows stay readable and the seed reconcile can delete
- * Dan's duplicates; delete this whole block only when the table goes.
- */
-export type SavedSearch = {
-  id: string;
-  userId: string;
-  name: string;
-  /** Watch target kind: 'card' today; 'pack' / 'box' later (sealed product). The matcher only implements 'card' — a pack/box watch is stored, never matched, until that branch exists. */
-  targetType: "card" | "pack" | "box";
-  /** Null for a free-text-only search. */
-  cardId: string | null;
-  query: string;
-  maxPriceCents: number | null;
-  /** Optional print filter (e.g. 'reverse-holo'): '' watches every print, a slug matches only that print. */
-  printSlug: string;
-  /** Optional grade filter (e.g. PSA + 9) — both must be set to filter. */
-  gradeCompany: string | null;
-  grade: string | null;
-  /** Optional raw-condition filter (e.g. Near Mint) — graded listings never match a condition filter. */
-  condition: string | null;
-  notifyNew: boolean;
-  notifySold: boolean;
-  createdAt: string;
 };
 
 type NotificationDbRow = {
@@ -718,221 +683,6 @@ export async function markAllNotificationsRead(userId: string): Promise<number> 
   }
 }
 
-// --- Saved searches (DEPRECATED Dec 25, ~02:53am — see SavedSearch above) ---
-
-type SavedSearchDbRow = {
-  id: string;
-  user_id: string;
-  name: string;
-  target_type: string | null;
-  card_id: string | null;
-  query: string;
-  max_price_cents: number | null;
-  print_slug: string | null;
-  grade_company: string | null;
-  grade: string | null;
-  condition: string | null;
-  notify_new: boolean;
-  notify_sold: boolean;
-  created_at: Date;
-};
-
-function toSavedSearch(row: SavedSearchDbRow): SavedSearch {
-  const targetType = row.target_type === "pack" || row.target_type === "box" ? row.target_type : "card";
-  return {
-    id: row.id,
-    userId: row.user_id,
-    name: row.name,
-    targetType,
-    cardId: row.card_id,
-    query: row.query,
-    maxPriceCents: row.max_price_cents,
-    printSlug: row.print_slug ?? "",
-    gradeCompany: row.grade_company,
-    grade: row.grade,
-    condition: row.condition,
-    notifyNew: row.notify_new,
-    notifySold: row.notify_sold,
-    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
-  };
-}
-
-const SAVED_SEARCH_COLS =
-  `id, user_id AS "userId", name, target_type AS "targetType", card_id AS "cardId", query, max_price_cents AS "maxPriceCents", print_slug AS "printSlug", grade_company AS "gradeCompany", grade, condition, notify_new AS "notifyNew", notify_sold AS "notifySold", created_at AS "createdAt"`;
-
-export async function listSavedSearches(userId: string): Promise<SavedSearch[]> {
-  try {
-    const rows = await dbQuery<SavedSearchDbRow>(`SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE user_id = $1 ORDER BY created_at DESC`, [userId]);
-    return rows.map(toSavedSearch);
-  } catch (error) {
-    if (isDbNotSetupError(error)) return [];
-    throw error;
-  }
-}
-
-/** All notify_new searches across users, for the instant match at publish time. Bounded — the matcher is a scan, not a per-user lookup. */
-export async function listActiveSavedSearches(limit = 500): Promise<SavedSearch[]> {
-  try {
-    const rows = await dbQuery<SavedSearchDbRow>(
-      `SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE notify_new = TRUE ORDER BY created_at ASC LIMIT $1`,
-      [limit],
-    );
-    return rows.map(toSavedSearch);
-  } catch (error) {
-    if (isDbNotSetupError(error)) return [];
-    throw error;
-  }
-}
-
-/** All notify_sold searches across users, for the sale hook. */
-export async function listSaleSavedSearches(limit = 500): Promise<SavedSearch[]> {
-  try {
-    const rows = await dbQuery<SavedSearchDbRow>(
-      `SELECT ${SAVED_SEARCH_COLS} FROM saved_searches WHERE notify_sold = TRUE ORDER BY created_at ASC LIMIT $1`,
-      [limit],
-    );
-    return rows.map(toSavedSearch);
-  } catch (error) {
-    if (isDbNotSetupError(error)) return [];
-    throw error;
-  }
-}
-
-export function parseSavedSearchInput(input: { name?: unknown; targetType?: unknown; cardId?: unknown; query?: unknown; maxPriceCents?: unknown; printSlug?: unknown; gradeCompany?: unknown; grade?: unknown; condition?: unknown; notifyNew?: unknown; notifySold?: unknown }): {
-  name: string;
-  targetType: "card" | "pack" | "box";
-  cardId: string | null;
-  query: string;
-  maxPriceCents: number | null;
-  printSlug: string;
-  gradeCompany: string | null;
-  grade: string | null;
-  condition: string | null;
-  notifyNew: boolean;
-  notifySold: boolean;
-} | null {
-  const name = typeof input.name === "string" ? input.name.trim().slice(0, 120) : "";
-  if (!name) return null;
-  const targetType = input.targetType === "pack" || input.targetType === "box" ? input.targetType : "card";
-  const cardId = typeof input.cardId === "string" && input.cardId.trim() ? input.cardId.trim().slice(0, 80) : null;
-  const query = typeof input.query === "string" ? input.query.trim().slice(0, 200) : "";
-  if (!cardId && !query) return null;
-  let maxPriceCents: number | null = null;
-  if (typeof input.maxPriceCents === "number" && Number.isFinite(input.maxPriceCents) && input.maxPriceCents > 0) {
-    maxPriceCents = Math.floor(input.maxPriceCents);
-  }
-  // Print filter: a valid slug only ('reverse-holo'). Anything else
-  // (free text, caps, spaces) is dropped to '' — every print — not
-  // guessed, so a typo never silently narrows the watch.
-  const printSlug = asPrintSlug(typeof input.printSlug === "string" ? input.printSlug.trim().toLowerCase() : input.printSlug) ?? "";
-  // Grade filter: only meaningful as a pair (company + grade). A lone
-  // grade without a company, or vice versa, is dropped, not guessed.
-  const gradeCompanyRaw = typeof input.gradeCompany === "string" ? input.gradeCompany.trim().toUpperCase().slice(0, 20) : "";
-  const gradeRaw = typeof input.grade === "string" ? input.grade.trim().slice(0, 20) : "";
-  const gradeCompany = gradeCompanyRaw && gradeRaw ? gradeCompanyRaw : null;
-  const grade = gradeCompanyRaw && gradeRaw ? gradeRaw : null;
-  const condition = typeof input.condition === "string" && input.condition.trim() ? input.condition.trim().slice(0, 40) : null;
-  return {
-    name,
-    targetType,
-    cardId,
-    query,
-    maxPriceCents,
-    printSlug,
-    gradeCompany,
-    grade,
-    condition,
-    notifyNew: input.notifyNew !== false,
-    notifySold: input.notifySold === true,
-  };
-}
-
-export async function createSavedSearch(userId: string, input: ReturnType<typeof parseSavedSearchInput> & object): Promise<SavedSearch | null> {
-  if (!input) return null;
-  try {
-    const row = await dbOne<SavedSearchDbRow>(
-      `INSERT INTO saved_searches (user_id, name, target_type, card_id, query, max_price_cents, print_slug, grade_company, grade, condition, notify_new, notify_sold)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${SAVED_SEARCH_COLS}`,
-      [userId, input.name, input.targetType, input.cardId, input.query, input.maxPriceCents, input.printSlug, input.gradeCompany, input.grade, input.condition, input.notifyNew, input.notifySold],
-    );
-    return row ? toSavedSearch(row) : null;
-  } catch (error) {
-    if (isDbNotSetupError(error)) return null;
-    throw error;
-  }
-}
-
-export async function deleteSavedSearch(userId: string, id: string): Promise<boolean> {
-  try {
-    const row = await dbOne<{ id: string }>(`DELETE FROM saved_searches WHERE id = $1 AND user_id = $2 RETURNING id`, [id, userId]);
-    return row !== null;
-  } catch (error) {
-    if (isDbNotSetupError(error)) return false;
-    throw error;
-  }
-}
-
-export type SearchableListing = {
-  cardId: string;
-  cardName: string;
-  printLabel: string;
-  /** Print slug ('reverse-holo'), '' when unknown — a print-scoped search only matches its own slug. */
-  printSlug?: string;
-  priceCents: number;
-  /** Grading on the listing, null for a raw copy. */
-  company?: string | null;
-  grade?: string | null;
-  /** Raw condition (wear), null for a graded copy. */
-  wear?: string | null;
-};
-
-/**
- * Pure: does a saved search match this listing? A card-scoped search
- * only matches that card; a free-text query needs every word (longer
- * than one letter) to appear in the card name or print label; a max
- * price caps it. A listing with no price (0) passes the cap — there is
- * nothing to compare.
- *
- * Watchbird filters (Dan, Dec 24 ~11:48pm): a grade filter matches
- * only listings at that company + grade (case-insensitive company);
- * a condition filter matches only raw listings whose wear equals it
- * (case-insensitive) — a graded listing never matches a condition
- * filter, because a slab has no condition. A print filter matches
- * only listings at that print slug ('reverse-holo'); a blank print
- * watches every print. A non-card target never matches: packs and
- * boxes are not built yet, and a watch must not pretend it fired.
- *
- * Naming note: collectors say "Gold Star" but the catalog names those
- * cards "Star" (Espeon Star, POP Series 5) — the query normalizes
- * "gold star" / "goldstar" to "star" so a saved search for the name
- * Dan actually uses still matches.
- */
-export function savedSearchMatchesListing(
-  search: Pick<SavedSearch, "targetType" | "cardId" | "query" | "maxPriceCents" | "printSlug" | "gradeCompany" | "grade" | "condition">,
-  listing: SearchableListing,
-): boolean {
-  if (search.targetType !== "card") return false;
-  if (search.cardId && listing.cardId !== search.cardId) return false;
-  if (search.printSlug && (listing.printSlug ?? "") !== search.printSlug) return false;
-  if (search.gradeCompany || search.grade) {
-    if (!listing.company || !listing.grade) return false;
-    if (search.gradeCompany && listing.company.toUpperCase() !== search.gradeCompany.toUpperCase()) return false;
-    if (search.grade && listing.grade.trim() !== search.grade.trim()) return false;
-  }
-  if (search.condition) {
-    if (!listing.wear) return false;
-    if (listing.wear.trim().toLowerCase() !== search.condition.trim().toLowerCase()) return false;
-  }
-  const haystack = `${listing.cardName} ${listing.printLabel}`.toLowerCase();
-  const normalizedQuery = search.query.toLowerCase().replace(/gold\s*star/g, "star");
-  const words = normalizedQuery.split(/\s+/).filter((word) => word.length > 1);
-  for (const word of words) {
-    if (!haystack.includes(word)) return false;
-  }
-  if (search.maxPriceCents != null && listing.priceCents > 0 && listing.priceCents > search.maxPriceCents) return false;
-  return true;
-}
-
 /** One observed sale, in the shape the watch pipeline consumes. */
 export type WatchedSale = {
   /** Stable dedupe id for the sale (house item id, or charsi:<orderId>). */
@@ -1035,34 +785,6 @@ export async function getPreviousSale(sale: WatchedSale): Promise<PreviousSale |
 }
 
 /**
- * Pure: does a saved search with notify_sold match this sale? Same
- * filters as the listing matcher (card / query / max price / grade /
- * condition), plus FORWARD-ONLY: the sale must have happened at or
- * after the search was created. A sale that predates the watch is the
- * past — the watchbird never digs into it.
- */
-export function savedSearchMatchesSale(
-  search: Pick<SavedSearch, "targetType" | "cardId" | "query" | "maxPriceCents" | "printSlug" | "gradeCompany" | "grade" | "condition" | "createdAt">,
-  sale: WatchedSale,
-): boolean {
-  if (sale.soldAt) {
-    const soldMs = Date.parse(sale.soldAt);
-    const createdMs = Date.parse(search.createdAt);
-    if (Number.isFinite(soldMs) && Number.isFinite(createdMs) && soldMs < createdMs) return false;
-  }
-  return savedSearchMatchesListing(search, {
-    cardId: sale.cardId,
-    cardName: sale.cardName,
-    printLabel: printLabel(sale.printSlug),
-    printSlug: sale.printSlug,
-    priceCents: sale.priceCents,
-    company: sale.gradeCompany,
-    grade: sale.grade,
-    wear: sale.conditionRaw,
-  });
-}
-
-/**
  * Pure: does a wishlist favorite match this sale? Card + print (a
  * blank printSlug watches every print) + grade scope + max price, plus
  * FORWARD-ONLY against the favorite's addedAt: a sale that predates
@@ -1096,8 +818,6 @@ export function favoriteMatchesSale(
 
 export type WatcherMatchResult = {
   favoriteNotified: number;
-  /** Always 0 now — saved searches are gone (Dec 25, ~02:53am). Kept so callers don't churn; delete with the saved-search block. */
-  searchNotified: number;
   notSetup: boolean;
 };
 
@@ -1183,14 +903,13 @@ async function enrichWatchedSale(sale: WatchedSale): Promise<WatchedSale> {
  * watching it, right now, instead of waiting for the daily cron.
  * Favorites match through the same matcher + dedupe table the cron
  * uses (matchNewListings + recordSentAlerts), so the cron never
- * re-sends what this already sent. Saved searches match on card /
- * query / max price. Best-effort — never throws.
+ * re-sends what this already sent. Best-effort — never throws.
  */
 export async function notifyWatchersForListing(
   listing: RecentListing & { cardName: string; wear?: string | null },
   origin: string,
 ): Promise<WatcherMatchResult> {
-  const result: WatcherMatchResult = { favoriteNotified: 0, searchNotified: 0, notSetup: false };
+  const result: WatcherMatchResult = { favoriteNotified: 0, notSetup: false };
   // Priceless listings carry priceCents null (Best Offer, migration
   // 031) — treat as 0 here; the bodies below already say "price not
   // shown" for 0, and the matchers treat 0 as "nothing to compare".
@@ -1198,8 +917,7 @@ export async function notifyWatchersForListing(
   // Rich identity (Dec 25, ~01:28am): set + number from the catalog,
   // the copy's grade, and the listing's own photo first with the
   // catalog art behind it. Computed once, shared by the favorite emit
-  // below. (Saved searches are gone — Dec 25, ~02:53am — the wishlist
-  // is the only watch, so there is no second emit.)
+  // below. (The wishlist is the only watch, so there is no second emit.)
   const { title: richTitle, thumbnailUrl } = await enrichListingIdentity(listing);
   const body = `${richTitle} — ${priceCents > 0 ? `$${(priceCents / 100).toFixed(2)}` : "price not shown"} from ${listing.sellerName}.`;
   try {
@@ -1239,7 +957,7 @@ export async function notifyWatchersForListing(
       }
     }
   } catch (error) {
-    if (isDbNotSetupError(error)) return { favoriteNotified: 0, searchNotified: 0, notSetup: true };
+    if (isDbNotSetupError(error)) return { favoriteNotified: 0, notSetup: true };
     // Anything else (wishlist store down, catalog missing) is also
     // best-effort — the publish already landed.
   }
@@ -1252,9 +970,8 @@ export async function notifyWatchersForListing(
  * favorite IS a watch — it fires `favorite_sale`. Forward-only is
  * enforced inside the matchers, so a sale that predates the watch
  * never pings. One sale → one row per watcher (dedupe key: user
- * favorite_sale + sale id). Saved searches are gone (Dec 25,
- * ~02:53am) — the wishlist is the only watch, so there is no
- * saved-search emit here anymore. Best-effort — never throws.
+ * favorite_sale + sale id). The wishlist is the only watch, so
+ * there is no second emit here. Best-effort — never throws.
  *
  * Cadence (Dan, Dec 24 ~11:49pm, reaffirmed ~11:54pm): this hook is
  * the event-driven path — Charsi sales fire it instantly at payment;
@@ -1269,8 +986,8 @@ export async function notifyWatchersForListing(
 export async function notifyWatchersForSaleRecord(
   sale: WatchedSale,
   origin: string = "https://charsi-app.vercel.app",
-): Promise<{ favoriteNotified: number; searchNotified: number; notSetup: boolean }> {
-  const result = { favoriteNotified: 0, searchNotified: 0, notSetup: false };
+): Promise<{ favoriteNotified: number; notSetup: boolean }> {
+  const result = { favoriteNotified: 0, notSetup: false };
   try {
     // One lookup per sale, shared by every watcher: the previous sale
     // for this card/grade, so each alert can show "$X, last sold $Y
@@ -1325,7 +1042,7 @@ export async function notifyWatchersForSaleRecord(
       }
     }
   } catch (error) {
-    if (isDbNotSetupError(error)) return { favoriteNotified: 0, searchNotified: 0, notSetup: true };
+    if (isDbNotSetupError(error)) return { favoriteNotified: 0, notSetup: true };
   }
   return result;
 }
@@ -1340,7 +1057,7 @@ export async function notifyWatchersForSale(
   amountCents: number,
   origin: string,
   orderId?: string,
-): Promise<{ favoriteNotified: number; searchNotified: number; notSetup: boolean }> {
+): Promise<{ favoriteNotified: number; notSetup: boolean }> {
   return notifyWatchersForSaleRecord(
     {
       itemId: `charsi:${orderId ?? listing.id}`,

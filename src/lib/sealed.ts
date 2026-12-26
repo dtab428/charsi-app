@@ -21,9 +21,9 @@ export { SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, isSealedProductId, sealedPrintKe
  * Sealed products as first-class catalog items (Dan, Dec 25 ~02:49am):
  * booster packs, booster boxes, ETBs — "individual pack of something,
  * a booster box of something, ETB of something" — cataloged on the site
- * like cards, with sales data, so nobody needs a separate saved search
- * to cover them. The saved-search module was partly papering over
- * sealed product not being in the catalog; catalog it instead.
+ * like cards, with sales data, so sealed products are watched the
+ * same way cards are. Sealed product belongs in the catalog;
+ * catalog it instead of building a parallel watch for it.
  *
  * Design (extends the existing catalog, never a parallel one):
  * - A sealed product is one row in data/catalog/sealed.json, keyed by

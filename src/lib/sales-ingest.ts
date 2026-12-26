@@ -56,7 +56,7 @@ import type { PublicCard } from "./types";
  * single funnel for house-sale rows landing in price_sales. Slice 22
  * wires notification emission into these two functions — no other
  * place creates these rows. Concretely: storeCanonicalSales notifies
- * watchers (saved searches + favorites) for every NEWLY inserted row,
+ * watchers (favorites) for every NEWLY inserted row,
  * so a Charsi sale notifies through recordCharsiInternalSale → store
  * and a house sale through the ingest cron → store. The webhook's
  * announceConfirmedSale does NOT also notify watchers — that would
