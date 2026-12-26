@@ -103,10 +103,11 @@ export function SignInButton() {
   );
 }
 
-export function AccountMenu() {
-  const { me, known, setMe } = useMe();
-  const [menuOpen, setMenuOpen] = useState(false);
-  useSigninNotice();
+// The one sign-out button, used by the header's auth block AND by the
+// account hub's identity card (IA slice 3) — one implementation, so
+// signing out can never drift between the two.
+export function SignOutButton() {
+  const { me, setMe } = useMe();
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -114,6 +115,19 @@ export function AccountMenu() {
     toast("Signed out.");
     window.location.reload();
   }
+
+  return (
+    <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={signOut}>
+      <LogOut className="size-4 shrink-0" aria-hidden />
+      Sign out
+    </Button>
+  );
+}
+
+export function AccountMenu() {
+  const { me, known } = useMe();
+  const [menuOpen, setMenuOpen] = useState(false);
+  useSigninNotice();
 
   // The auth block renders twice — once in the desktop row, once inside the
   // mobile menu — from this one helper, so sign-in/out can never drift
@@ -135,10 +149,7 @@ export function AccountMenu() {
             ) : null}
             <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
           </Link>
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={signOut}>
-            <LogOut className="size-4 shrink-0" aria-hidden />
-            Sign out
-          </Button>
+          <SignOutButton />
         </div>
       );
     }

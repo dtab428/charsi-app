@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
 import { CouponForm } from "@/components/coupon-form";
 import { GiveawayForm } from "@/components/giveaway-form";
+import { Button } from "@/components/ui/button";
+import { BadgeCheck } from "lucide-react";
 import {
   GIVEAWAY_STATUS_TONES,
   ListRow,
@@ -25,11 +28,23 @@ import { listCouponsForSeller } from "@/lib/coupons";
 import { listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
 import { referralLinkForSeller } from "@/lib/referrals";
+import { discordAccountAgeDays } from "@/lib/reputation";
+import { badgeEligibility, badgeEligibilityNote, getSellerBadge, grantSellerBadge, sellerBadgeLine } from "@/lib/seller-badge";
+import { feeFramingLine } from "@/lib/server-billing";
 import { getSellerDashboard } from "@/lib/seller-analytics";
 import { currentUser } from "@/lib/session";
 import { listGiveawaysForSeller } from "@/lib/giveaways";
 
 export const metadata: Metadata = { title: "Seller dashboard · Charsi" };
+
+const BADGE_NOTICES: Record<string, string> = {
+  granted: "Seller badge granted — it shows on your listings and in Discord alerts.",
+  already: "You already have the Seller badge.",
+  "too-new": "Your Discord account needs to be at least 30 days old before the Seller badge is available.",
+  "unknown-age": "Charsi could not read your Discord account age, so the Seller badge is not available yet.",
+  attestation: "Confirm the attestation to get the Seller badge.",
+  error: "The Seller badge needs the database update (migration 020) before it can be granted.",
+};
 
 /**
  * Seller dashboard (slice 15, spec §16.3): the seller's own revenue,
@@ -39,8 +54,9 @@ export const metadata: Metadata = { title: "Seller dashboard · Charsi" };
  * the page shows the setup notice instead of zeros; coupon numbers
  * read zero until 023 lands, referral numbers until 030 lands.
  */
-export default async function SellerDashboardPage() {
+export default async function SellerDashboardPage({ searchParams }: { searchParams?: Promise<{ badge?: string }> }) {
   const user = await currentUser();
+  const { badge } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -57,16 +73,93 @@ export default async function SellerDashboardPage() {
             — connect your bank through Stripe to receive your sales.
           </p>
         </div>
+        <BadgeNotice badge={badge ?? null} />
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your seller dashboard.</p>
             <SignInButton />
           </div>
         ) : (
-          <SellerBody userId={user.id} />
+          <>
+            <SellerBadgeCard userId={user.id} />
+            <SellerBody userId={user.id} />
+          </>
         )}
       </main>
     </div>
+  );
+}
+
+/** Slice 12: grant the Seller badge — Discord account 30+ days old + a one-click attestation. The grant itself goes through the single funnel grantSellerBadge (seller-badge.ts). Moved here from /account in IA slice 3 — the badge is a seller-identity signal, so it lives where seller identity lives. */
+async function verifySellerBadge(formData: FormData) {
+  "use server";
+  const user = await currentUser();
+  if (!user) redirect("/account/seller?badge=error");
+  const attested = formData.get("attested") === "on";
+  try {
+    const result = await grantSellerBadge(user.id, { attested });
+    if (result.granted) redirect("/account/seller?badge=granted");
+    if (result.badge) redirect("/account/seller?badge=already");
+    if (!result.eligibility.eligible) {
+      const reason = result.eligibility.reasons[0];
+      redirect(`/account/seller?badge=${reason === "account-too-new" ? "too-new" : reason === "unknown-account-age" ? "unknown-age" : "attestation"}`);
+    }
+    // Eligible but no badge came back: the badge table is not there
+    // yet (migration 020 not applied).
+    redirect("/account/seller?badge=error");
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) redirect("/account/seller?badge=error");
+    throw error;
+  }
+}
+
+/** Slice 12: the Seller-badge grant notice, read from ?badge=... . */
+function BadgeNotice({ badge }: { badge: string | null }) {
+  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
+  return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
+}
+
+/**
+ * Seller badge status card (IA slice 3, moved from /account §5 as-is):
+ * badge status, the grant flow, and the eligibility explainer. The
+ * account hub keeps only the one-line status, linking here
+ * (#seller-badge). Reads as "no badge" until migration 020 is
+ * applied — never an error page — and renders even when the dashboard
+ * data itself is unconfigured, so the badge is never hidden behind
+ * a sales-data setup notice.
+ */
+async function SellerBadgeCard({ userId }: { userId: string }) {
+  let sellerBadge = null as Awaited<ReturnType<typeof getSellerBadge>> | null;
+  let sellerAccountAgeDays: number | null = null;
+  try {
+    sellerBadge = await getSellerBadge(userId);
+    sellerAccountAgeDays = discordAccountAgeDays(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
+  const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
+
+  return (
+    <section id="seller-badge" className="scroll-mt-6 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Seller badge</h3>
+      {sellerBadge ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
+          <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the Seller badge are never sold to individual users.</p>
+        </div>
+      ) : (
+        <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
+          <p className="text-sm text-[#b3a694]">
+            {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — roles and the Seller badge are never sold to individual users — and it is a trust signal, not a guarantee.
+          </p>
+          <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
+          <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
+            <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
+          </label>
+          <Button type="submit"><BadgeCheck className="size-4 shrink-0" aria-hidden />Verify me as a seller</Button>
+        </form>
+      )}
+    </section>
   );
 }
 
