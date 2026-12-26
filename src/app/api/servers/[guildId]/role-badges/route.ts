@@ -16,8 +16,8 @@ import { currentUser } from "@/lib/session";
  * The name fallback (a role called "Gold Seller" maps with no config)
  * covers the common case; this route is for servers whose role names
  * do not carry the tier in the name. Reads are public — a badge is
- * public standing — writes need the caller to be the server owner or
- * a staff role (the same canManageServer check as the settings
+ * public standing — writes need the caller to be the server's
+ * stakeholder (the same canManageServer check as the settings
  * route). JSON only.
  *
  * GET: the server's mappings. POST { roleId, roleName, tier }: set

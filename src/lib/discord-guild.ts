@@ -1,8 +1,10 @@
 /**
  * Discord guild reads over the REST API (slice 11 — server sign-up and
  * owner/mod checks). Plain fetch, bot-token auth, no SDK, no gateway —
- * the same pattern as src/lib/discord-scrape.ts. Nothing here writes to
- * Discord; it only reads guild info the bot can already see.
+ * the same pattern as src/lib/discord-scrape.ts. It only reads guild
+ * info the bot can already see — except one write: leaveGuild, the
+ * bot leaving a guild on unsubscribe (Dec 25, My servers flow), so a
+ * removed server is verifiably gone from the member list.
  *
  * Every function returns a "not configured / not found" result instead of
  * throwing when the bot token is unset or the guild is unreachable, so
@@ -67,6 +69,47 @@ export async function fetchGuild(guildId: string): Promise<DiscordGuildInfo | nu
     icon: typeof body.icon === "string" ? body.icon : null,
     ownerId: typeof body.owner_id === "string" ? body.owner_id : null,
   };
+}
+
+/**
+ * Is the bot still in this guild? (My servers flow, Dan Dec 25.)
+ * Only a 404 means "not in" — the bot was kicked or the server was
+ * deleted. Anything else (401 stale token, 403, 5xx, network) is
+ * "unknown" and must NEVER mark a server bot-removed: a stale token
+ * is not a kicked bot, and marking every server on a token failure
+ * would be the silent-visibility-loss bug in reverse.
+ */
+export type GuildPresence = "in" | "not-in" | "unknown";
+
+export async function fetchGuildPresence(guildId: string): Promise<GuildPresence> {
+  const result = await getJson(`/guilds/${guildId}`);
+  if (result.ok) return "in";
+  if (result.status === 404) return "not-in";
+  return "unknown";
+}
+
+/**
+ * Make the bot LEAVE a guild (Dec 25, My servers flow): unsubscribing
+ * a server removes Charsi from it completely, and the acceptance test
+ * is that the bot is verifiably gone from the member list — a leave
+ * that only looks like it worked is not a leave. DELETE
+ * /users/@me/guilds/{id} returns 204 on success. Best-effort, never
+ * throws: false when the token is unset, stale (401), or Discord
+ * does not answer — the caller reports that plainly instead of
+ * claiming the bot left.
+ */
+export async function leaveGuild(guildId: string): Promise<boolean> {
+  if (!discordGuildConfigured()) return false;
+  try {
+    const response = await fetch(`${DISCORD_API}/users/@me/guilds/${guildId}`, {
+      method: "DELETE",
+      headers: botHeaders(),
+      signal: AbortSignal.timeout(8000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Channel names, for category auto-detection at sign-up (spec §26 A1). Text, forum, and announcement channels only — voice/stage/categories carry no listing signal. */

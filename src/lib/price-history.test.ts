@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString, twinSalesKeys } from "./price-history";
+import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, sameCardBaseKey, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString, twinSalesKeys } from "./price-history";
 import type { SoldSale } from "./soldcomps";
 import type { CollectionEntry } from "./collection-store";
 
@@ -234,4 +234,17 @@ test("twin sales keys: unknown card, no twin in the catalog, and garbage keys gi
   assert.deepEqual(twinSalesKeys("ecard3-99::holo", SKYRIDGE_CATALOG), []);
   assert.deepEqual(twinSalesKeys("ecard3-32::holo", [SKYRIDGE_CATALOG[0]]), []);
   assert.deepEqual(twinSalesKeys("not-a-print-key", SKYRIDGE_CATALOG), []);
+});
+
+test("same-card base fallback: a holo request retries ::normal only when it is the card's only recorded print", () => {
+  assert.equal(sameCardBaseKey("dpp-DP38::holo", ["dpp-DP38::normal"]), "dpp-DP38::normal");
+  assert.equal(sameCardBaseKey("pop5-16::holo", ["pop5-16::normal"]), "pop5-16::normal");
+  assert.equal(sameCardBaseKey("dpp-DP38::1st-edition-holo", ["dpp-DP38::normal"]), "dpp-DP38::normal");
+  assert.equal(sameCardBaseKey("dpp-DP38::holo", ["dpp-DP38::normal", "dpp-DP38::reverse-holo"]), null);
+  assert.equal(sameCardBaseKey("dpp-DP38::holo", []), null);
+  assert.equal(sameCardBaseKey("dpp-DP38::holo", ["dpp-DP38::holo"]), null);
+  assert.equal(sameCardBaseKey("ex11-4::holo", ["ex11-4::reverse-holo"]), null);
+  assert.equal(sameCardBaseKey("dpp-DP38::reverse-holo", ["dpp-DP38::normal"]), null);
+  assert.equal(sameCardBaseKey("dpp-DP38::normal", ["dpp-DP38::normal"]), null);
+  assert.equal(sameCardBaseKey("not-a-print-key", ["dpp-DP38::normal"]), null);
 });

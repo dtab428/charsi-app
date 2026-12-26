@@ -26,6 +26,11 @@ process.env.CRON_SECRET = "test-cron-secret";
 type FetchBehavior = "messages" | "throw" | "not-ok";
 let fetchBehavior: FetchBehavior = "messages";
 
+type PresenceBehavior = "in" | "not-in" | "unknown";
+let presenceBehavior: PresenceBehavior = "unknown";
+/** Guild ids the route marked bot-removed, in call order. */
+const markedBotRemoved: string[] = [];
+
 type ImportBehavior = "priced" | "no-price" | "no-match" | "failed";
 let importBehavior: ImportBehavior = "priced";
 
@@ -133,6 +138,17 @@ before(async () => {
   // The backfill step is stubbed to no pending runs — the real
   // runner is tested in src/lib/discord-backfill.test.ts.
   inject("@/lib/discord-backfill", { processPendingBackfills: async () => [] });
+  // Bot-kicked detection (Dec 25): the guild probe and the stamp are
+  // stubbed — the real fetchGuildPresence only marks on a 404, never
+  // on a stale token, and the real markBotRemoved is tested in
+  // src/lib/guild-config.test.ts.
+  inject("@/lib/discord-guild", { fetchGuildPresence: async () => presenceBehavior });
+  inject("@/lib/guild-config", {
+    markBotRemoved: async (guildId: string) => {
+      markedBotRemoved.push(guildId);
+      return true;
+    },
+  });
   ({ GET } = await import("./route"));
 });
 
@@ -145,6 +161,8 @@ function request() {
 function reset() {
   fetchBehavior = "messages";
   importBehavior = "priced";
+  presenceBehavior = "unknown";
+  markedBotRemoved.length = 0;
   recordedRuns.length = 0;
   startedRuns.length = 0;
   finishedRuns.length = 0;
@@ -219,6 +237,38 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
     const response = await GET(request());
     assert.equal(response.status, 200);
     assert.equal(recordedRuns.length, 1);
+    const run = recordedRuns[0] as { errors: unknown[] };
+    assert.deepEqual(run.errors, [
+      { guild_id: GUILD, channel_id: CHANNEL, error: "Discord did not return the channel history.", timeout: false },
+    ]);
+  });
+
+  it("marks the server bot-removed when the channel read fails and the guild probe says not-in (Dec 25)", async () => {
+    reset();
+    fetchBehavior = "not-ok";
+    presenceBehavior = "not-in";
+    const response = await GET(request());
+    assert.equal(response.status, 200);
+    assert.deepEqual(markedBotRemoved, [GUILD]);
+    assert.equal(recordedRuns.length, 1);
+    const run = recordedRuns[0] as { errors: unknown[] };
+    assert.deepEqual(run.errors, [
+      {
+        guild_id: GUILD,
+        channel_id: CHANNEL,
+        error: "The Charsi bot was removed from this server in Discord — re-add it to resume reading.",
+        timeout: false,
+      },
+    ]);
+  });
+
+  it("does not mark the server when the guild probe is unknown — a stale token is not a kick (Dec 25)", async () => {
+    reset();
+    fetchBehavior = "not-ok";
+    presenceBehavior = "unknown";
+    const response = await GET(request());
+    assert.equal(response.status, 200);
+    assert.deepEqual(markedBotRemoved, []);
     const run = recordedRuns[0] as { errors: unknown[] };
     assert.deepEqual(run.errors, [
       { guild_id: GUILD, channel_id: CHANNEL, error: "Discord did not return the channel history.", timeout: false },

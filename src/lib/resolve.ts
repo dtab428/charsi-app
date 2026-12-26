@@ -48,7 +48,26 @@ const PREFERRED_CARD: Record<string, string> = {
   "coro coro mew": "ja-corocoro-shining-151",
   "151 coro coro mew": "ja-corocoro-shining-151",
   "coro coro mew shining": "ja-corocoro-shining-151",
+  // "Pikachu 025" is the 151 Pikachu (Dec 25, Dan's desk demo sample):
+  // the sample's other 151 line is "Mew ex 151", and "025" is the
+  // zero-padded form the 151 set's numbers are written in (025/165).
+  // The scorer ties every Pikachu #25 — McDonald's 2021, 30th
+  // Celebration, the Japanese 151 and web printings — and catalog
+  // order used to crown the McDonald's one. There is no Base Set
+  // Pikachu #25 (base1-25 is Dewgong; Base Set Pikachu is #58), so
+  // nothing about the line points at Base. The padded and unpadded
+  // forms name the same card; the other #25s stay offered as
+  // alternatives — the preference only settles the pick.
+  "025 pikachu": "sv3pt5-25",
+  "25 pikachu": "sv3pt5-25",
 };
+
+/** The curated-preference lookup, shared with the suggest path so the
+ * dropdown and the pull agree on the same card. Keys are the query's
+ * tokens sorted, so word order doesn't matter. */
+export function preferredCardIdForQuery(query: string): string | null {
+  return PREFERRED_CARD[normalize(query).split(" ").sort().join(" ")] ?? null;
+}
 
 type Scored = { index: number; score: number; corrections: string[] };
 
@@ -497,7 +516,7 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine, aliases: CardAli
   // card keeps its own score; only its position and the
   // matched/ambiguous call change.
   let preferred = false;
-  const preferredId = PREFERRED_CARD[normalize(line.raw).split(" ").sort().join(" ")];
+  const preferredId = preferredCardIdForQuery(line.raw);
   if (preferredId) {
     const preferredPos = ranked.findIndex((entry) => catalog.cards[entry.index]?.id === preferredId);
     const preferredCard = preferredPos >= 0 ? (catalog.cards[ranked[preferredPos]?.index as number] as CatalogCard) : null;
@@ -545,8 +564,8 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine, aliases: CardAli
   // identification even without a set or number: a bare exact name
   // otherwise caps at 0.694 (1.12 * 0.62) and could never reach the 0.72
   // bar. Printings that share the name tie each other, so the lead check
-  // keeps genuinely ambiguous names ("Pikachu 025", "Shining Mew" with
-  // its English and Japanese printings) asking for a pick.
+  // keeps genuinely ambiguous names ("Shining Mew" with its English and
+  // Japanese printings) asking for a pick.
   const display = cardDisplayTokens(winner);
   const exactName =
     (display.length > 0 && display.length === nameTokens.length && nameTokens.every((token) => display.includes(token))) ||

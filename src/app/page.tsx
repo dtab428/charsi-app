@@ -1,13 +1,12 @@
 import { Desk } from "@/components/desk";
-import { LandingPage } from "@/components/landing";
-import { homeVariant } from "@/lib/home";
-import { currentUser } from "@/lib/session";
 
-// Slice 25 routing (decided Dec 22): the animated landing is the front
-// door for visitors who are NOT signed in. Signed-in users keep the Desk
-// homepage exactly as it was — the landing must never replace it.
-export default async function Home() {
-  const user = await currentUser();
-  if (homeVariant(user) === "desk") return <Desk />;
-  return <LandingPage />;
+// The Desk is the front door for everyone (Dec 25, Dan): typing a
+// list, matching cards, the dropdown, pulling cards, and the sales/comp
+// read need no account, so there is no sign-in wall at the door.
+// Account-bound actions — saving to a collection or wishlist — still
+// ask for sign-in at the point of use (holding-toggles,
+// add-to-collection), never at the door. The animated landing still
+// lives at /about.
+export default function Home() {
+  return <Desk />;
 }

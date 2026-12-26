@@ -10,9 +10,35 @@ import type { Order } from "@/lib/orders";
  * Buyer/seller actions on a real order (design Q6): the seller marks the
  * order shipped (with tracking), the buyer requests a refund, and the
  * seller approves or declines it. Refunds always need a human approving
- * — there are no automatic refunds. Demo orders never get actions.
+ * — there are no automatic refunds.
+ */
+/**
+ * Visibility gate for the actions below — pure, no hooks, so an order
+ * with nothing actionable (delivered, refunded) renders nothing here
+ * without mounting the interactive form, which needs the app router.
  */
 export function OrderActions({ order }: { order: Order }) {
+  const isSeller = order.role === "sold";
+  const canShip = isSeller && order.status === "paid";
+  const canRefund = !isSeller && (order.status === "paid" || order.status === "shipped") && !order.refundRequested;
+  const refundPending = order.refundRequested === true;
+  if (!canShip && !canRefund && !refundPending) return null;
+  return <OrderActionsForm order={order} canShip={canShip} canRefund={canRefund} refundPending={refundPending} isSeller={isSeller} />;
+}
+
+function OrderActionsForm({
+  order,
+  canShip,
+  canRefund,
+  refundPending,
+  isSeller,
+}: {
+  order: Order;
+  canShip: boolean;
+  canRefund: boolean;
+  refundPending: boolean;
+  isSeller: boolean;
+}) {
   const router = useRouter();
   const [carrier, setCarrier] = useState("");
   const [tracking, setTracking] = useState("");
@@ -47,12 +73,6 @@ export function OrderActions({ order }: { order: Order }) {
     );
     router.refresh();
   }
-
-  const isSeller = order.role === "sold";
-  const canShip = isSeller && order.status === "paid";
-  const canRefund = !isSeller && (order.status === "paid" || order.status === "shipped") && !order.refundRequested;
-  const refundPending = order.refundRequested === true;
-  if (!canShip && !canRefund && !refundPending) return null;
 
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">

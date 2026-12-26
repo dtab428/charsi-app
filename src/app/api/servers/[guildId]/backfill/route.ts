@@ -68,7 +68,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ gui
   // token is unset the member cannot be read and only the owner passes.
   const member = await fetchGuildMember(guildId, user.id).catch(() => null);
   if (!canManageServer(user.id, config, member?.roles ?? null)) {
-    return fail(403, "Only the server owner or a staff role can import past posts.");
+    return fail(403, "Only the stakeholder who enlisted this server can import past posts.");
   }
   const enabled = new Set(
     (await listMonitoredChannels(guildId).catch(() => [])).filter((channel) => channel.enabled).map((channel) => channel.channelId),
@@ -106,7 +106,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ gui
   if (!config || !config.enabled) return NextResponse.json({ ok: false, error: "That server is not enlisted on Charsi." }, { status: 404 });
   const member = await fetchGuildMember(guildId, user.id).catch(() => null);
   if (!canManageServer(user.id, config, member?.roles ?? null)) {
-    return NextResponse.json({ ok: false, error: "Only the server owner or a staff role can see past-post imports." }, { status: 403 });
+    return NextResponse.json({ ok: false, error: "Only the stakeholder who enlisted this server can see past-post imports." }, { status: 403 });
   }
   const runs = await listBackfillRuns(guildId).catch(() => []);
   return NextResponse.json({ ok: true, runs: runs.map((run) => ({ ...run, summary: backfillSummary(run) })) });

@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { ChannelName } from "@/components/channel-name";
 import { PokeballIcon } from "@/components/charsi-icons";
 import { DatabaseSetupNotice, ListingGrid } from "@/components/listings";
 import { ServerIcon } from "@/components/server-icon";
+import { fetchGuildChannels } from "@/lib/discord-guild";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { categoryLabel, getGuildConfig, resolveCategories, resolveStorefrontIconUrl, storefrontStyle } from "@/lib/guild-config";
+import { botInstallUrl, categoryLabel, getGuildConfig, listMonitoredChannels, resolveCategories, resolveStorefrontIconUrl, storefrontStyle } from "@/lib/guild-config";
 import { listListingsPage, type ListingPage } from "@/lib/marketplace-store";
 
 type Params = Promise<{ guildId: string }>;
@@ -59,6 +61,13 @@ export default async function StorefrontPage({
   const iconUrl = await resolveStorefrontIconUrl(config);
   const style = storefrontStyle(config.branding);
   const baseHref = `/servers/${config.guildId}`;
+  // The channels the bot reads, by name (My servers flow, Dan Dec 25):
+  // the scrape opt-in, live — so anyone opening the storefront can see
+  // exactly where its listings come from. Best-effort: when Discord
+  // cannot be reached the section falls back to the channel ids.
+  const monitored = await listMonitoredChannels(guildId).catch(() => []);
+  const readChannels = monitored.filter((channel) => channel.enabled);
+  const readNames = new Map((await fetchGuildChannels(guildId).catch(() => [])).map((channel) => [channel.id, channel.name]));
 
   return (
     <div className="min-h-screen" style={style}>
@@ -105,6 +114,34 @@ export default async function StorefrontPage({
             </Link>
           </div>
         </div>
+        {config.botRemovedAt ? (
+          <p className="rounded-2xl border border-amber-400/40 bg-amber-950/40 p-4 text-sm text-amber-200">
+            The Charsi bot isn&apos;t in this server right now — new posts aren&apos;t being read. The stakeholder can{" "}
+            <a href={botInstallUrl(config.guildId)} target="_blank" rel="noreferrer" className="underline">
+              re-add the bot
+            </a>{" "}
+            to bring it back.
+          </p>
+        ) : null}
+        <section aria-label="Channels Charsi reads" className="rounded-2xl border border-white/10 bg-[#1c1814] p-4">
+          <h2 className="text-sm font-medium text-[#ecd0ab]">Channels Charsi reads</h2>
+          <p className="mt-1 text-sm text-[#b3a694]">
+            {readChannels.length > 0 ? (
+              <>
+                The bot reads trade posts from:{" "}
+                {readChannels.map((channel, index) => (
+                  <span key={channel.channelId}>
+                    {index > 0 ? ", " : null}
+                    <ChannelName name={readNames.get(channel.channelId) ?? channel.channelId} channelId={channel.channelId} kind={channel.kind} />
+                  </span>
+                ))}
+                .
+              </>
+            ) : (
+              "The bot isn't reading any channels here yet — the stakeholder picks them in the storefront settings."
+            )}
+          </p>
+        </section>
         {unconfigured ? (
           <DatabaseSetupNotice />
         ) : page && page.total > 0 ? (

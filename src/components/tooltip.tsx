@@ -24,8 +24,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
  * clamp is the positioning for every browser — CSS anchor positioning
  * would still need it as the fallback for older Safari, so a second
  * positioning system would only add a behavior to verify, not safety.
+ *
+ * `trigger` replaces the "?" button with custom trigger content
+ * (e.g. a channel name): the trigger is then the thing the tooltip
+ * explains, and the extra detail (channel id, what it is read for)
+ * stays one tap away instead of cluttering the card.
  */
-export function Tooltip({ label, children }: { label: string; children: ReactNode }) {
+export function Tooltip({ label, children, trigger }: { label: string; children: ReactNode; trigger?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const panelRef = useRef<HTMLSpanElement | null>(null);
@@ -96,9 +101,13 @@ export function Tooltip({ label, children }: { label: string; children: ReactNod
         onClick={() => setOpen((value) => !value)}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/25 text-[11px] font-medium text-[#b3a694] hover:border-[#d4a574] hover:text-[#ecd0ab]"
+        className={
+          trigger
+            ? "inline underline decoration-dotted underline-offset-2 hover:text-[#ecd0ab]"
+            : "inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/25 text-[11px] font-medium text-[#b3a694] hover:border-[#d4a574] hover:text-[#ecd0ab]"
+        }
       >
-        ?
+        {trigger ?? "?"}
       </button>
       {open ? (
         <span

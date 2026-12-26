@@ -14,7 +14,7 @@ test("about route renders the landing page", () => {
   assert.match(rendered, /How it works/);
 });
 
-test("about route renders exactly the same landing as the front door", () => {
+test("about route renders exactly the same landing page", () => {
   assert.equal(renderToStaticMarkup(<AboutPage />), renderToStaticMarkup(<LandingPage />));
 });
 

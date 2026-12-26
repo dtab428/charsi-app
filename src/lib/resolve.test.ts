@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getCatalog, toPublic } from "./catalog";
+import { SAMPLE_LIST } from "./games";
 import { parseList } from "./parse";
 import { resolveText } from "./resolve";
 
@@ -116,11 +117,42 @@ test("reads Rayquaza ex 039", () => {
   assert.equal(item.card?.id, "np-39");
 });
 
-test("asks for a pick when several Pikachu 025 printings fit", () => {
+test("reads Pikachu 025 as the 151 Pikachu", () => {
+  // Dec 25: the desk demo sample's "Pikachu 025" used to stay
+  // ambiguous with the McDonald's 2021 Pikachu on top — every
+  // Pikachu #25 ties on name and number, and catalog order crowned
+  // the wrong one. The sample's other 151 line is "Mew ex 151", and
+  // "025" is the zero-padded form 151 numbers are written in
+  // (025/165). There is no Base Set Pikachu #25 (base1-25 is
+  // Dewgong; Base Set Pikachu is #58). The other #25s stay offered
+  // as alternatives — the preference only settles the pick.
   const item = one("Pikachu 025");
-  assert.equal(item.status, "ambiguous");
-  assert.equal(item.card?.name, "Pikachu");
-  assert.ok(item.alternatives.length >= 1);
+  assert.equal(item.card?.id, "sv3pt5-25");
+  assert.equal(item.status, "matched");
+  assert.ok(item.alternatives.some((alt) => alt.id === "mcd21-25"));
+});
+
+test("reads Pikachu 25 the same way, unpadded", () => {
+  const item = one("Pikachu 25");
+  assert.equal(item.card?.id, "sv3pt5-25");
+  assert.equal(item.status, "matched");
+});
+
+test("the messy demo sample fully resolves — every line matched", () => {
+  const expected: Record<string, string> = {
+    "Dragonite TRR stamp": "ex7-15",
+    "Rayquaza ex 039": "np-39",
+    "charzard base set 4": "base1-4",
+    "Umbreon VMAX 215": "swsh7-215",
+    "Mew ex 151": "sv3pt5-151",
+    "Pikachu 025": "sv3pt5-25",
+  };
+  const items = resolveText(catalog, SAMPLE_LIST);
+  assert.equal(items.length, Object.keys(expected).length);
+  for (const item of items) {
+    assert.equal(item.status, "matched", item.raw);
+    assert.equal(item.card?.id, expected[item.raw], item.raw);
+  }
 });
 
 test("corrects a misspelled set and still offers the printings", () => {

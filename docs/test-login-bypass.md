@@ -41,6 +41,22 @@ the preview. The Desk (`/`) then renders signed-in as the test user.
 To turn it off, delete the variable (or set it to `0`) and redeploy.
 Nothing in the code ever sets this variable — it only reads it.
 
+## What the bypass is (and isn't) for now
+
+Dec 25, 2026: the Desk itself no longer needs the bypass — since the
+same day's no-login Desk change, `/` renders the Desk for every
+visitor, signed in or signed out, and the core list interaction
+(typing, matching, dropdown, pulling cards, sales/comp read) works
+with no session at all. The bypass is only for testing the actions
+that still need an account: saving to a collection or wishlist, and
+anything else that writes to the account. Those run as the fake test
+user, never as a real account.
+
+The flag is set on Preview (Dec 25, 2026, `CHARSI_TEST_BYPASS=1`,
+Preview only, never Production). Env vars apply at deploy time, so
+an existing preview deployment built before the flag was set does not
+pick it up — the next preview deploy does.
+
 ## Safety checks
 
 - `src/lib/session.test.ts` pins the gate from every angle:
