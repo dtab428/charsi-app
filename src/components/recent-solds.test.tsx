@@ -42,6 +42,18 @@ test("recent solds: a stored row shows the median and the SoldComps attribution"
   assert.match(rendered, /median · 5 sales/);
   assert.match(rendered, /Middle half: \$800 – \$1,200/);
   assert.match(rendered, /Sold data by SoldComps\.io/);
-  assert.match(rendered, /not a guaranteed price/);
+  // Dan Dec 25: the "not a guaranteed price" note is gone — readers
+  // know what a past sale is.
+  assert.doesNotMatch(rendered, /not a guaranteed price/);
   assert.doesNotMatch(rendered, /No sales recorded yet/);
+});
+
+test("recent solds: no SoldComps credit when the stored row came from elsewhere", () => {
+  // Dan Dec 25: attribution names only the source actually in the
+  // row shown. price_history is SoldComps-fed today, but the
+  // component must not assume it.
+  const rendered = html({ printKey: "ex10-111::normal", row: row({ source: "ebay" }) });
+  assert.match(rendered, /\$1,000/);
+  assert.doesNotMatch(rendered, /Sold data by SoldComps\.io/);
+  assert.doesNotMatch(rendered, /SoldComps/);
 });

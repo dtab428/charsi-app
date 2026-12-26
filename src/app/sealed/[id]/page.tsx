@@ -77,7 +77,6 @@ export default async function Page({ params }: { params: Params }) {
 
       <p className="text-xs leading-relaxed text-[#b3a694]">
         Sales are recorded from eBay sold listings and Charsi&apos;s own sales, deduplicated by item — the same sale never shows up twice.
-        Sold prices come from SoldComps and are a guide, not a guaranteed price.
       </p>
     </main>
   );

@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
 import { ebaySoldItemUrl } from "@/lib/ebay-links";
-import { money } from "@/lib/format";
+import { money, quoteDate } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
-import { dealForPrice, provenanceLabel, saleRowLabel } from "@/lib/market-value";
+import { dealForPrice } from "@/lib/market-value";
 import type { PriceSaleRow } from "@/lib/price-history";
+import { MarketplaceMark, MarketplaceSprite } from "./marketplace-logos";
 import { Tooltip } from "./tooltip";
 
 /**
@@ -18,10 +19,15 @@ import { Tooltip } from "./tooltip";
  * build). Everything imported here is client-safe.
  *
  * The list is the primary view (Alt / PriceCharting): one row per
- * sale, source + sale type + price + date, newest first, with charts
- * alongside it on the card page, never instead of it. Every recorded
- * sale for the scope renders — never a silent cap: the count the
- * summary carries is the count of rows shown.
+ * sale, price first, then the marketplace mark and the date, newest
+ * first, with charts alongside it on the card page, never instead of
+ * it. Every recorded sale for the scope renders — never a silent cap:
+ * the count the summary carries is the count of rows shown.
+ *
+ * Rows never repeat the word "sale" — these are obviously sales —
+ * and never carry per-row provenance: where the data came from is
+ * stated ONCE, in the panel's "i" tooltip. Attribution in the
+ * footer names only sources actually present in the rows shown.
  *
  * The % of market value for this listing's own price shows here too —
  * and it hides with the estimate: when the surviving sales disagree
@@ -33,6 +39,35 @@ import { Tooltip } from "./tooltip";
 export const NO_RECORDED_SALES_HEADING = "No sales recorded yet.";
 export const NO_RECORDED_SALES_BODY =
   "Charsi collects sales gradually, hottest cards first, so this card may simply not have been covered yet — that doesn't mean it never sells.";
+
+/** The sale-type tag on a row: only the distinction that matters.
+ * Auctions and accepted offers read differently from a fixed price,
+ * so they keep a small tag; a fixed-price row needs none — and the
+ * word "sale" never appears, on any row. */
+function saleTypeTag(saleType: string | null | undefined): string | null {
+  const type = (saleType ?? "").toLowerCase();
+  if (type.includes("auction")) return "auction";
+  if (type.includes("best_offer")) return "best offer";
+  return null;
+}
+
+/** The panel's one "i" tooltip: where the sales came from, stated
+ * once — never per row. Manual-seed rows were hand-assembled from
+ * public archives; live-collected rows came from Charsi's own
+ * tracker. Either way the numbers live in Charsi's own database
+ * now, and each row links to where its sale was recorded. Exported
+ * for the copy tests — the tooltip itself renders it closed. */
+export function sourcesTooltipBody(allManualSeed: boolean): ReactNode {
+  return (
+    <>
+      {allManualSeed
+        ? "Charsi's own sales records. Most were hand-assembled from public archives — CardTrack, PSA's auction prices, Gempire, TCGX, and PokeDealFinder — because eBay's own sold pages disappear after about 90 days. Each row links to where that sale was recorded."
+        : "Charsi's own sales records — collected live by Charsi's tracker and hand-assembled from public archives. Each row links to where that sale was recorded."}{" "}
+      ✓ Verified means the cert number is on file, the all-in price was confirmed, and the source page was opened. A row without the badge is still a
+      real completed sale — it just has a single source behind it.
+    </>
+  );
+}
 
 export function ListingSalesView({
   scope,
@@ -71,9 +106,19 @@ export function ListingSalesView({
   const [venue, setVenue] = useState<string | null>(null);
   const shown = venue == null ? newestFirst : newestFirst.filter((sale) => sourceLabel(sale.source) === venue);
   const deal = dealForPrice(priceCents, summary);
+  // Attribution is honest or absent: SoldComps is credited only when
+  // at least one row actually shown came through it. A panel of
+  // manual-seed rows credits nobody in the footer — the tooltip
+  // above already says where those came from.
+  const hasSoldComps = shown.some((sale) => sale.source === "soldcomps");
+  const allManualSeed = newestFirst.length > 0 && newestFirst.every((sale) => sale.provenance === "manual-seed");
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Recent sales · {label}</h3>
+      <MarketplaceSprite />
+      <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
+        Recent sales · {label}
+        {newestFirst.length > 0 ? <Tooltip label="About these sales">{sourcesTooltipBody(allManualSeed)}</Tooltip> : null}
+      </h3>
       {summary && summary.medianCents != null ? (
         <p className="flex flex-wrap items-baseline gap-x-3">
           <span className="font-serif text-2xl text-[#f3ecdf]">Comp estimate {money(summary.medianCents / 100, "USD")}</span>
@@ -127,24 +172,38 @@ export function ListingSalesView({
               ))}
             </div>
           ) : null}
-          <ul className="mt-3 flex flex-col gap-1.5">
+          <ul className="mt-3 flex flex-col gap-2">
             {shown.map((sale) => {
-              const provenance = provenanceLabel(sale.provenance);
-              const line = (
-                <>
-                  <span className="text-sm text-[#f3ecdf]">{saleRowLabel(sale)}</span>
-                  {sale.verified ? <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] text-[#bfe3b8]">✓ Verified</span> : null}
-                  {provenance ? <span className="ml-2 text-xs text-[#b3a694]">{provenance}</span> : null}
-                </>
+              const typeTag = saleTypeTag(sale.saleType);
+              const date = quoteDate(sale.soldAt) ?? "date unknown";
+              // One glanceable line: price first, then the mark and the
+              // date; the Verified pill sits at the right edge, one
+              // line, never wrapping. The date is the only shrinkable
+              // piece, so a long price can never push the row off the
+              // panel at 390px.
+              const row = (
+                <span className="group flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-[15px] font-semibold text-[#f3ecdf] group-hover:underline">
+                    {money(sale.priceCents / 100, "USD")}
+                  </span>
+                  <MarketplaceMark source={sale.source} />
+                  <span className="min-w-0 truncate text-xs text-[#b3a694]">{date}</span>
+                  {typeTag ? <span className="shrink-0 text-[11px] whitespace-nowrap text-[#b3a694]">{typeTag}</span> : null}
+                  {sale.verified ? (
+                    <span className="ml-auto shrink-0 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] whitespace-nowrap text-[#bfe3b8]">
+                      ✓ Verified
+                    </span>
+                  ) : null}
+                </span>
               );
               return (
-                <li key={sale.itemId} className="flex flex-wrap items-baseline gap-x-2">
+                <li key={sale.itemId} className="min-w-0">
                   {sale.url ? (
-                    <a href={ebaySoldItemUrl(sale.url) ?? sale.url} target="_blank" rel="noreferrer" className="hover:underline">
-                      {line}
+                    <a href={ebaySoldItemUrl(sale.url) ?? sale.url} target="_blank" rel="noreferrer" className="block min-w-0">
+                      {row}
                     </a>
                   ) : (
-                    line
+                    row
                   )}
                 </li>
               );
@@ -156,23 +215,20 @@ export function ListingSalesView({
           {NO_RECORDED_SALES_HEADING} <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
         </p>
       )}
-      {newestFirst.length > 0 ? (
-        <>
-          <p className="mt-3 text-xs text-[#b3a694]">
+      {newestFirst.length > 0 && (hasSoldComps || ebayHref) ? (
+        <p className="mt-3 text-xs text-[#b3a694]">
+          {hasSoldComps ? (
             <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
               Sold data by SoldComps.io
             </a>
-            {ebayHref ? (
-              <>
-                {" · "}
-                <a href={ebayHref} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
-                  See on eBay
-                </a>
-              </>
-            ) : null}
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-[#b3a694]">Sold prices are what past listings ended at — not a guaranteed price.</p>
-        </>
+          ) : null}
+          {hasSoldComps && ebayHref ? " · " : null}
+          {ebayHref ? (
+            <a href={ebayHref} target="_blank" rel="noreferrer" className="text-[#ecd0ab] hover:underline">
+              See on eBay
+            </a>
+          ) : null}
+        </p>
       ) : null}
     </section>
   );

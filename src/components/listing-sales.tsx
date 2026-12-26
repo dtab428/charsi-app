@@ -4,7 +4,7 @@ import { printKey } from "@/lib/prints";
 import { compSummaryForPrint } from "@/lib/sales-ingest";
 import { ListingSalesView } from "./listing-sales-view";
 
-export { ListingSalesView } from "./listing-sales-view";
+export { ListingSalesView, sourcesTooltipBody } from "./listing-sales-view";
 
 /**
  * Recent sales on the listing page (slice 18C, spec §34.7, Dan
@@ -13,8 +13,9 @@ export { ListingSalesView } from "./listing-sales-view";
  * for that card/grade + the comp estimate — so the buying decision
  * happens with the data in front of them, not on a separate price
  * page. The list is the primary view (Alt / PriceCharting): one row
- * per sale, source + sale type + price + date, newest first, with
- * charts alongside it on the card page, never instead of it.
+ * per sale, price first, then the marketplace mark and the date,
+ * newest first, with charts alongside it on the card page, never instead of
+ * it.
  *
  * ListingSales is the async server wrapper that reads the stored
  * rows; ListingSalesView is the pure presentational half (see
