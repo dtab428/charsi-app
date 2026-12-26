@@ -177,6 +177,25 @@ export function lineTextClass(state: LineMatchState): string {
   }
 }
 
+/**
+ * The row behind a textarea line: matched rows carry the light green
+ * wash (desk-line-row-matched in globals.css). Everything else is
+ * plain cream, so the wash itself is a state signal, not decoration.
+ */
+export function lineRowClass(state: LineMatchState): string {
+  return state === "matched" ? "desk-line-row-matched" : "";
+}
+
+/**
+ * Whether a line gets the checkmark at its start in the list box.
+ * Matched only — a check is a claim the line is resolved, and only
+ * an exact card + exact finish earns it. needs-variant and unmatched
+ * leave the slot empty so the text column stays aligned across lines.
+ */
+export function lineShowsMatchMark(state: LineMatchState): boolean {
+  return state === "matched";
+}
+
 function GutterThumb({ match }: { match: LineMatch }) {
   const [failed, setFailed] = useState(false);
   const label = match.finish ? `${match.name} · ${match.finish}` : match.name;
@@ -194,7 +213,7 @@ function GutterThumb({ match }: { match: LineMatch }) {
     );
   if (match.state === "matched") {
     return (
-      <span title={`Matched: ${label}`} aria-label={`Matched: ${label}`} className="relative block ring-1 ring-[#f0d7a4]/70 rounded-[2px]">
+      <span title={`Matched: ${label}`} aria-label={`Matched: ${label}`} className="relative block ring-1 ring-[#14532d]/60 rounded-[2px]">
         {thumb}
       </span>
     );
