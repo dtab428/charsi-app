@@ -530,7 +530,7 @@ export function CardMarket({
   const wear = filters.condition === "raw" && filters.wear !== "any" ? filters.wear : "NM";
   const productUrl = quote?.variants.find((entry) => entry.key === variantKey)?.productUrl ?? quote?.productUrl;
   const productId = productIdOf(productUrl);
-  const askKey = `${productId ?? ""}:${variantKey ?? ""}:${wear}`;
+  const askKey = `${card.language}:${productId ?? ""}:${variantKey ?? ""}:${wear}`;
   const [askState, setAskState] = useState<{ key: string; amount: number | null } | null>(null);
   const needsAsk = filters.condition === "raw" && filters.wear !== "any" && filters.wear !== "NM" && productId != null;
 
@@ -540,7 +540,7 @@ export function CardMarket({
     fetch("/api/asks", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ productId, name: card.name, setName: card.setName, number: card.number, printing: variantKey, wear }),
+      body: JSON.stringify({ productId, name: card.name, setName: card.setName, number: card.number, printing: variantKey, wear, language: card.language }),
     })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { amount?: number | null } | null) => {
@@ -552,7 +552,7 @@ export function CardMarket({
     return () => {
       live = false;
     };
-  }, [needsAsk, productId, card.name, card.setName, card.number, variantKey, wear, askKey]);
+  }, [needsAsk, productId, card.name, card.setName, card.number, card.language, variantKey, wear, askKey]);
 
   useEffect(() => {
     let live = true;

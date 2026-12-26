@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { saleAverages } from "./facts";
-import { fromTcgdex, quotesFor } from "./prices";
+import { fromTcgdex, holoSibling, quotesFor } from "./prices";
 import type { VariantQuote } from "./types";
 
 // Karen's Umbreon (ja-VS1-091): TCGdex EN 404s, TCGdex JA has the card
@@ -132,5 +132,95 @@ describe("fromTcgdex keeps Cardmarket data that exists only in -holo fields", ()
 
   it("still returns null when neither series has data", () => {
     assert.equal(fromTcgdex(tcgdexCard({})), null);
+  });
+});
+
+// holoSibling must stay within the same Pokémon line: the old substring
+// check let a different card that shares a holo pattern match — "Dark
+// Dragonite" for a "Dragonite" search, "Espeon ex" for "Espeon". Only
+// the card's own name (optionally with a trailing finish marker) counts,
+// and a Japanese card is looked up by its English alias in the Pokemon
+// Japan line, where its set name is the English alias too.
+describe("holoSibling stays within the same Pokémon line", () => {
+  const realFetch = globalThis.fetch;
+  const queriedLines: string[] = [];
+  const queriedQs: string[] = [];
+  let rowsFor: (line: string) => Record<string, unknown>[];
+
+  const foilRow = (productId: number, productName: string, setName: string, number: string) => ({
+    productId,
+    productName,
+    setName,
+    customAttributes: { number },
+    foilOnly: true,
+  });
+
+  before(() => {
+    globalThis.fetch = (async (input: unknown, init?: { body?: unknown }) => {
+      const url = String(input);
+      if (url.includes("mpapi.tcgplayer.com")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ printingType: "Foil", marketPrice: 450, lowPrice: 400, listedMedianPrice: 425 }],
+        };
+      }
+      if (url.includes("mp-search-api.tcgplayer.com")) {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        const line: string = body?.filters?.term?.productLineName?.[0] ?? "";
+        queriedLines.push(line);
+        queriedQs.push(new URL(url).searchParams.get("q") ?? "");
+        return { ok: true, status: 200, json: async () => ({ results: [{ results: rowsFor(line), totalResults: 1 }] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("never matches Dark Dragonite for Dragonite", async () => {
+    rowsFor = () => [foilRow(1001, "Dark Dragonite", "Expedition Base Set", "9/165")];
+    assert.equal(await holoSibling("ecard1-9"), null);
+  });
+
+  it("never matches a suffixed card such as Dragonite V", async () => {
+    rowsFor = () => [foilRow(1002, "Dragonite V", "Expedition Base Set", "9/165")];
+    assert.equal(await holoSibling("ecard1-9"), null);
+  });
+
+  it("matches the same Pokémon by its own name", async () => {
+    rowsFor = () => [foilRow(1003, "Dragonite", "Expedition Base Set", "9/165")];
+    const sibling = await holoSibling("ecard1-9");
+    assert.ok(sibling);
+    assert.equal(sibling.key, "holofoil");
+    assert.equal(sibling.market, 450);
+    assert.equal(sibling.currency, "USD");
+  });
+
+  it("matches the same Pokémon with a trailing finish marker", async () => {
+    rowsFor = () => [foilRow(1004, "Dragonite (Holofoil)", "Expedition Base Set", "9/165")];
+    const sibling = await holoSibling("ecard1-9");
+    assert.ok(sibling);
+    assert.equal(sibling.market, 450);
+  });
+
+  it("still rejects a same-name product with the wrong number", async () => {
+    rowsFor = () => [foilRow(1005, "Dragonite", "Expedition Base Set", "43/165")];
+    assert.equal(await holoSibling("ecard1-9"), null);
+  });
+
+  it("finds a Japanese card by its English alias in the Pokemon Japan line", async () => {
+    queriedLines.length = 0;
+    queriedQs.length = 0;
+    rowsFor = (line) =>
+      line === "pokemon-japan" ? [foilRow(1006, "Karen's Umbreon", "Pokémon Card VS", "091/141")] : [];
+    const sibling = await holoSibling("ja-VS1-091");
+    assert.ok(sibling);
+    assert.equal(sibling.market, 450);
+    assert.equal(queriedLines[0], "pokemon-japan");
+    assert.ok(queriedQs.some((q) => q.includes("Karen's Umbreon") && q.includes("Pokémon Card VS")));
+    assert.ok(queriedQs.every((q) => !q.includes("カレン")));
   });
 });
