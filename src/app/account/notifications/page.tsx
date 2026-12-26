@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/tooltip";
 import { Save } from "lucide-react";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
@@ -52,7 +53,25 @@ export default async function NotificationsSettingsPage({ searchParams }: { sear
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
-          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Notifications</h1>
+          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">
+            Notifications{" "}
+            {/* IA slice 5 (§4.4): the "how notifications work" intro that
+                used to sit here as a paragraph lives in this tooltip —
+                same wording, one tap away. The eBay-speed sentence is
+                repeated in the eBay note under Notification channels,
+                where it answers the question in context. */}
+            <Tooltip label="How notifications work">
+              Offers, bids, sales, orders, and ticket replies land in your notification feed (the bell in the header) and go out on the
+              channels below. Discord DMs are on by default; email is opt-in. The bell&apos;s number is everything new since your last
+              visit — opening the bell or this page marks them seen. How fast: Charsi listings and Discord posts alert right away; eBay is
+              checked every 15 minutes, so eBay listings and sales can take a while to surface — eBay has no push feed, so instant eBay
+              alerts aren&apos;t possible. See the full feed on the{" "}
+              <Link href="/notifications" className="text-[#ecd0ab] hover:underline">
+                notifications page
+              </Link>
+              .
+            </Tooltip>
+          </h1>
           <p className="mt-2 text-sm text-[#b3a694]">Everything Charsi tells you — new-listing alerts, notification channels, and sale announcements.</p>
         </div>
         <AccountTabs current="settings" />
@@ -233,15 +252,15 @@ async function NotificationsSettingsBody({ userId, alertsNotice, announceNotice,
         ) : (
           <form action={saveNotificationPrefs} className="flex flex-col items-start gap-3">
             <p className="text-sm text-[#b3a694]">
-              Offers, bids, sales, orders, and ticket replies land in your notification feed (the bell in the header) and go out on the channels
-              below. Discord DMs are on by default; email is opt-in. The bell’s number is everything new since your last visit — opening the
-              bell or this page marks them seen. How fast: Charsi listings and Discord posts alert right away; eBay is checked every 15 minutes,
-              so eBay listings and sales can take a while to surface — eBay has no push feed, so instant eBay alerts aren’t possible. See the
-              full feed on the{" "}
-              <Link href="/notifications" className="text-[#ecd0ab] hover:underline">
-                notifications page
-              </Link>
-              .
+              Offers, bids, sales, orders, and ticket replies land in your notification feed (the bell in the header) and go out on the
+              channels below.
+            </p>
+            <p className="text-xs text-[#b3a694]">
+              eBay alerts can take a while to surface.{" "}
+              <Tooltip label="Why eBay alerts are slow">
+                Charsi listings and Discord posts alert right away; eBay is checked every 15 minutes, so eBay listings and sales can take
+                a while to surface — eBay has no push feed, so instant eBay alerts aren&apos;t possible.
+              </Tooltip>
             </p>
             <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
               <legend className="text-[#f3ecdf]">Where to send them</legend>
@@ -259,7 +278,13 @@ async function NotificationsSettingsBody({ userId, alertsNotice, announceNotice,
               </label>
             </fieldset>
             <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
-              <legend className="text-[#f3ecdf]">Quiet these (everything else still notifies)</legend>
+              <legend className="text-[#f3ecdf]">
+                Quiet these (everything else still notifies){" "}
+                {/* IA slice 5 (§4.4): the "can't be muted" line lives in
+                    this tooltip on the mute-toggles heading — same
+                    wording, one tap away. */}
+                <Tooltip label="What can't be muted">Sales, order updates, and ticket replies can&apos;t be muted — they&apos;re the money-critical ones.</Tooltip>
+              </legend>
               {(
                 [
                   ["offer_received", "Offers on my listings"],
@@ -275,7 +300,6 @@ async function NotificationsSettingsBody({ userId, alertsNotice, announceNotice,
                   <input type="checkbox" name="muted" value={value} defaultChecked={notificationPrefs.mutedTypes.includes(value)} /> Mute {label}
                 </label>
               ))}
-              <p className="text-xs text-[#b3a694]">Sales, order updates, and ticket replies can’t be muted — they’re the money-critical ones.</p>
             </fieldset>
             <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
               <legend className="text-[#f3ecdf]">Wishlist check-in (optional)</legend>

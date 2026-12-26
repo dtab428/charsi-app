@@ -5,10 +5,11 @@ import { ChannelName } from "@/components/channel-name";
 import { SiteHeader } from "@/components/account-menu";
 import { DatabaseSetupNotice } from "@/components/listings";
 import { ServerIcon } from "@/components/server-icon";
+import { Tooltip } from "@/components/tooltip";
+import { billingStateLabel } from "@/lib/billing-state-label";
 import { fetchGuildChannels, fetchGuildPresence } from "@/lib/discord-guild";
 import { DatabaseUnavailableError } from "@/lib/db";
 import {
-  billingLabel,
   botInstallUrl,
   clearBotRemoved,
   enlistDateLabel,
@@ -340,7 +341,13 @@ export default async function MyServersPage({
                     </div>
                     <span className="shrink-0 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">Stakeholder</span>
                   </div>
-                  <p className="mt-3 text-sm text-[#b3a694]">{billingLabel(config)}</p>
+                  {/* IA slice 5 (§4.4): the fee math lives in the "Plan
+                      pricing" tooltip on the billing line, not as a
+                      visible paragraph — same wording, one tap away. */}
+                  <p className="mt-3 text-sm text-[#b3a694]">
+                    {billingStateLabel(config)}{" "}
+                    <Tooltip label="Plan pricing">$19/mo + 2% per sale (seller pays, ~5% total with Stripe).</Tooltip>
+                  </p>
                   {botRemoved ? (
                     <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-950/40 p-3 text-sm text-amber-200">
                       The Charsi bot isn&apos;t in this server any more — new posts aren&apos;t being read and the storefront is not live

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/tooltip";
 import { BadgeCheck, Plus, Unlink } from "lucide-react";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { connectAccount, getConnectedAccount, listConnectedAccounts, SOCIAL_PROVIDERS, unlinkAccount, verifyAccount, type SocialProvider } from "@/lib/social-accounts";
@@ -41,7 +42,14 @@ export default async function ConnectedAccountsPage({ searchParams }: { searchPa
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
-          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Connected accounts</h1>
+          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">
+            Connected accounts{" "}
+            {/* IA slice 5 (§4.4): the verification explainer lives in this
+                tooltip on the page heading — same wording, one tap away. */}
+            <Tooltip label="How verification works">
+              No passwords, no OAuth tokens — Charsi never asks for your login. Verification is a code you post publicly on that account.
+            </Tooltip>
+          </h1>
           <p className="mt-2 text-sm text-[#b3a694]">Link the accounts you sell under, so Charsi knows a post is yours.</p>
         </div>
         <AccountTabs current="settings" />
@@ -201,7 +209,6 @@ async function ConnectedAccountsBody({ userId, socialsNotice }: { userId: string
             </label>
           </div>
           <Button type="submit"><Plus className="size-4 shrink-0" aria-hidden />Connect account</Button>
-          <p className="text-xs text-[#b3a694]">No passwords, no OAuth tokens — Charsi never asks for your login. Verification is a code you post publicly on that account.</p>
         </form>
       </section>
 
