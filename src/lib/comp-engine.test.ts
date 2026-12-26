@@ -182,6 +182,44 @@ test("comp window runs three years back, keeping the recency weights", () => {
   assert.equal(recencyWeight("2024-06-01T12:00:00Z", AS_OF), 0.25);
 });
 
+test("30-day count: the Cardboard Terminal freshness denominator counts stored rows in the window", () => {
+  const inputs = [
+    input({ priceCents: 100_000, soldAt: "2026-12-20T12:00:00Z" }),
+    input({ priceCents: 101_000, soldAt: "2026-11-25T12:00:00Z" }),
+    input({ priceCents: 102_000, soldAt: "2026-11-20T12:00:00Z" }),
+    input({ priceCents: 103_000, soldAt: "2026-09-01T12:00:00Z" }),
+  ];
+  const summary = compSummary(inputs, "PSA-8", AS_OF);
+  // Dec 20 (2d) and Nov 25 (27d) are inside 30 days; Nov 20 (32d) is
+  // 90-day only; Sep 1 is older than both.
+  assert.equal(summary.recent30dCount, 2);
+  assert.equal(summary.recentCount, 3);
+  assert.equal(summary.saleCount, 4);
+  // A dateless sale is evidence, not recent evidence — it counts in
+  // the total but in neither window.
+  const dateless = compSummary([input({ soldAt: null })], "PSA-8", AS_OF);
+  assert.equal(dateless.saleCount, 1);
+  assert.equal(dateless.recent30dCount, 0);
+  assert.equal(dateless.recentCount, 0);
+});
+
+test("qualified grades never blend: PSA-9 (OC) sales never enter the PSA-9 median, and vice versa", () => {
+  const inputs = [
+    input({ priceCents: 100_000, gradeScope: "PSA-9", soldAt: "2026-12-20T12:00:00Z" }),
+    input({ priceCents: 101_000, gradeScope: "PSA-9", soldAt: "2026-12-19T12:00:00Z" }),
+    input({ priceCents: 50_000, gradeScope: "PSA-9 (OC)", soldAt: "2026-12-20T12:00:00Z" }),
+    input({ priceCents: 51_000, gradeScope: "PSA-9 (OC)", soldAt: "2026-12-19T12:00:00Z" }),
+  ];
+  const plain = compSummary(inputs, "PSA-9", AS_OF);
+  assert.equal(plain.saleCount, 2);
+  assert.equal(plain.medianCents, 100_500);
+  const qualified = compSummary(inputs, "PSA-9 (OC)", AS_OF);
+  assert.equal(qualified.saleCount, 2);
+  assert.equal(qualified.medianCents, 50_500);
+  // A blended median ($75,750) would price neither series.
+  assert.notEqual(plain.medianCents, 75_750);
+});
+
 test("thin-market flag: fewer than 3 recent sales is thin, 3–4 is medium, 5+ is high", () => {
   const two = [input({ soldAt: "2026-12-20T12:00:00Z" }), input({ soldAt: "2026-12-19T12:00:00Z" })];
   const thin = compSummary(two, "PSA-8", AS_OF);
