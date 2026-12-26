@@ -147,8 +147,12 @@ export function HoldingToggles({
   const wished = lists.wishlist.some((entry) => same(entry, spec));
   const owned = lists.collection.some((entry) => same(entry, spec));
 
+  // Wraps instead of overflowing: the card page's mobile title column
+  // is ~166px and the two labeled pills need ~196px side by side, so
+  // they stack there. The Desk's icon-only pair is ~78px and never
+  // wraps, so its layout is unchanged.
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <Button
         type="button"
         size={labeled ? "sm" : "icon"}
