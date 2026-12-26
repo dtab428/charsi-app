@@ -13,6 +13,7 @@ import { CollectionGridSkeleton } from "@/components/skeletons";
 import { findPrinting, cardHref, printingName } from "@/lib/printing";
 import { pickVariant, shownPicture } from "@/lib/facts";
 import { money } from "@/lib/format";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { gradeScope } from "@/lib/grade-scope";
 import { printKey } from "@/lib/prints";
 import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
@@ -329,7 +330,7 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
             </Button>
           </span>
           {listable ? (
-            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm text-[#ecd0ab] hover:underline">
+            <Pressable sameTab href={`/listings/new?entry=${encodeURIComponent(entry.id)}`} className={`ml-auto shrink-0 whitespace-nowrap ${CTA_LINK_CLASS}`}>
               <SwordIcon className="size-4 shrink-0" /> List this copy
             </Pressable>
           ) : null}

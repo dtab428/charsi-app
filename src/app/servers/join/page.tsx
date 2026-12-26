@@ -29,6 +29,7 @@ import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-pa
 import { firstChargeDateLabel, saleBreakdownLine } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
 import { stripePublishableKey, stripeStatus } from "@/lib/stripe";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Add your server · Charsi" };
 
@@ -235,7 +236,7 @@ export default async function JoinServerPage({
               Sign in with Discord — anyone in the server can enlist it. Whoever enlists and pays becomes the stakeholder: only they
               can manage or remove the server afterwards. The server picker in the next step lists that account&apos;s servers.
             </p>
-            <Link href={nextFor(2)} className="mt-4 inline-flex rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+            <Link href={nextFor(2)} className="mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
               Sign in with Discord →
             </Link>
           </section>
@@ -255,15 +256,15 @@ export default async function JoinServerPage({
               </p>
             </div>
             {snapshotCount === 0 ? (
-              <p className={CARD}>
-                <span className="text-sm text-[#b3a694]">
+              <div className={`${CARD} flex flex-col items-start gap-3`}>
+                <p className="text-sm text-[#b3a694]">
                   Charsi doesn&apos;t have your server list yet — it is taken fresh at sign-in, and you last signed in before that was
-                  added.{" "}
-                </span>
-                <Link href={nextFor(2)} className="text-sm text-[#ecd0ab] hover:underline">
+                  added.
+                </p>
+                <Link href={nextFor(2)} className={CTA_LINK_PRIMARY_CLASS}>
                   Sign in with Discord again to refresh it →
                 </Link>
-              </p>
+              </div>
             ) : manageable.length === 0 ? (
               <p className={CARD}>
                 <span className="text-sm text-[#b3a694]">
@@ -317,7 +318,7 @@ export default async function JoinServerPage({
                       ) : (
                         <Link
                           href={`/servers/join?step=3&guild=${guild.id}`}
-                          className="shrink-0 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]"
+                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]"
                         >
                           Pick this server →
                         </Link>
@@ -384,13 +385,13 @@ export default async function JoinServerPage({
                   for the servers you enlisted, and the channels the bot reads.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Link href={`/servers/${guildParam}`} className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                  <Link href={`/servers/${guildParam}`} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                     View storefront
                   </Link>
-                  <Link href="/servers/my" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                  <Link href="/servers/my" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                     My servers
                   </Link>
-                  <Link href="/servers/join" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                  <Link href="/servers/join" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                     Pick a different server
                   </Link>
                 </div>
@@ -522,7 +523,7 @@ export default async function JoinServerPage({
                     Plan registered — the $19/month starts when your pilot ends. No live payment moves until live keys are connected.
                   </p>
                   <p className="mt-2 text-sm text-[#b3a694]">
-                    <Link href={`/servers/join?step=done&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
+                    <Link href={`/servers/join?step=done&guild=${guildParam}`} className={CTA_LINK_CLASS}>
                       Finish →
                     </Link>
                   </p>
@@ -542,12 +543,12 @@ export default async function JoinServerPage({
                 </form>
               )
             ) : (
-              <p className={CARD}>
-                <span className="text-sm text-[#b3a694]">Enlist the server first — </span>
-                <Link href={`/servers/join?step=3&guild=${guildParam}`} className="text-sm text-[#ecd0ab] hover:underline">
+              <div className={`${CARD} flex flex-col items-start gap-3`}>
+                <p className="text-sm text-[#b3a694]">Enlist the server first —</p>
+                <Link href={`/servers/join?step=3&guild=${guildParam}`} className={CTA_LINK_CLASS}>
                   back to step 3 →
                 </Link>
-              </p>
+              </div>
             )}
           </section>
         ) : (
@@ -590,13 +591,13 @@ export default async function JoinServerPage({
               </div>
             ) : null}
             <div className={`flex flex-wrap gap-2 ${CARD}`}>
-              <Link href={`/servers/${guildParam}`} className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+              <Link href={`/servers/${guildParam}`} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                 View your storefront
               </Link>
-              <Link href={`/servers/${guildParam}/settings`} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+              <Link href={`/servers/${guildParam}/settings`} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                 Storefront settings
               </Link>
-              <Link href="/account" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+              <Link href="/account" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                 Your account — servers
               </Link>
             </div>

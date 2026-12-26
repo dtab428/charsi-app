@@ -8,6 +8,7 @@ import { DatabaseUnavailableError } from "@/lib/db";
 import { listingPrice } from "@/lib/format";
 import { currentUser } from "@/lib/session";
 import { parseSocialUrl } from "@/lib/social-accounts";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 import {
   claimFind,
   listClaimsForUser,
@@ -57,12 +58,12 @@ export default async function ClaimsPage({
         <SiteHeader />
         <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Claim a listing</h1>
-          <p className="text-sm text-[#b3a694]">
-            <Link href="/api/auth/discord" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">Sign in with Discord to claim a post as your listing.</p>
+            <Link href="/api/auth/discord" className={CTA_LINK_PRIMARY_CLASS}>
               Sign in with Discord
-            </Link>{" "}
-            to claim a post as your listing.
-          </p>
+            </Link>
+          </div>
         </main>
       </div>
     );
@@ -224,7 +225,7 @@ function FindRow({ find, action }: { find: SocialFind; action: "claim" | "review
           </>
         ) : null}
         {action === "view" && find.listingId ? (
-          <Link href={`/listings/${find.listingId}`} className="text-sm text-[#ecd0ab] underline">
+          <Link href={`/listings/${find.listingId}`} className={CTA_LINK_CLASS}>
             View the draft
           </Link>
         ) : null}

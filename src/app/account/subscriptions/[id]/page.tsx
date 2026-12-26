@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { money, relativeDateLabel } from "@/lib/format";
 import { SUBSCRIPTION_PLAN_NAME, getSubscriptionPayment, subscriptionPeriodLabel, type SubscriptionPayment } from "@/lib/subscription-payments";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { currentUser } from "@/lib/session";
 
 type Params = Promise<{ id: string }>;
@@ -30,7 +31,7 @@ export default async function SubscriptionReceiptPage({ params }: { params: Para
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 py-6">
         <div>
-          <Link href="/account/orders" className="text-sm text-[#d4a574] hover:underline">
+          <Link href="/account/orders" className={CTA_LINK_CLASS}>
             ← Order history
           </Link>
           <h1 className="mt-2 font-serif text-4xl leading-none tracking-tight sm:text-5xl">Receipt</h1>
@@ -85,7 +86,7 @@ function Receipt({ payment }: { payment: SubscriptionPayment }) {
         use the site free.
       </p>
       <p className="text-sm">
-        <Link href={`/servers/${payment.guildId}/settings`} className="text-[#ecd0ab] hover:underline">
+        <Link href={`/servers/${payment.guildId}/settings`} className={CTA_LINK_CLASS}>
           Manage this server&apos;s plan →
         </Link>
       </p>
@@ -97,7 +98,7 @@ function ReceiptNotFound() {
   return (
     <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
       <p className="text-[#f3ecdf]">No receipt here — it may belong to another account, or plan payments are not set up yet.</p>
-      <Link href="/account/orders" className="text-sm text-[#ecd0ab] hover:underline">
+      <Link href="/account/orders" className={CTA_LINK_CLASS}>
         Back to order history →
       </Link>
     </div>

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { Send } from "lucide-react";
 import { BugReportForm } from "@/components/bug-report-form";
 import { TicketOrderForm } from "@/components/ticket-order-form";
@@ -319,7 +320,7 @@ function BugReportSection() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-[#b3a694]">
-        <Link href="/support/tickets" className="text-[#ecd0ab] hover:underline">
+        <Link href="/support/tickets" className={CTA_LINK_CLASS}>
           ← Back to tickets
         </Link>
       </p>
@@ -336,7 +337,7 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
     return (
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <p className="text-sm text-[#f3ecdf]">No order like that — or it isn’t yours.</p>
-        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+        <Link href="/support/tickets" className={CTA_LINK_CLASS}>
           Back to tickets
         </Link>
       </section>
@@ -350,7 +351,7 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
     return (
       <div className="flex flex-col gap-4">
         <p className="text-sm text-[#b3a694]">
-          <Link href={`/account/orders/${orderId}`} className="text-[#ecd0ab] hover:underline">
+          <Link href={`/account/orders/${orderId}`} className={CTA_LINK_CLASS}>
             ← Back to the order
           </Link>
         </p>
@@ -366,7 +367,7 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
           <p className="text-sm text-[#b3a694]">Everything about this order gets resolved in that one ticket — add your update there instead of opening another.</p>
           <Link
             href={`/support/tickets?id=${openTicket.id}`}
-            className="rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e] hover:bg-[#ecd0ab]"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-[#d4a574] px-4 py-2 text-sm font-medium text-[#14110e] hover:bg-[#ecd0ab]"
           >
             View your open ticket →
           </Link>
@@ -411,7 +412,7 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
     return (
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <p className="text-sm text-[#f3ecdf]">That order couldn’t be read right now.</p>
-        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+        <Link href="/support/tickets" className={CTA_LINK_CLASS}>
           Back to tickets
         </Link>
       </section>
@@ -420,7 +421,7 @@ async function OrderTicketSection({ orderId, userId }: { orderId: string; userId
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-[#b3a694]">
-        <Link href={`/account/orders/${orderId}`} className="text-[#ecd0ab] hover:underline">
+        <Link href={`/account/orders/${orderId}`} className={CTA_LINK_CLASS}>
           ← Back to the order
         </Link>
       </p>
@@ -540,7 +541,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
     return (
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <p className="text-sm text-[#f3ecdf]">No ticket like that.</p>
-        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+        <Link href="/support/tickets" className={CTA_LINK_CLASS}>
           Back to tickets
         </Link>
       </section>
@@ -560,7 +561,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
     return (
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <p className="text-sm text-[#f3ecdf]">That ticket isn’t yours.</p>
-        <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+        <Link href="/support/tickets" className={CTA_LINK_CLASS}>
           Back to tickets
         </Link>
       </section>
@@ -577,7 +578,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
             Ticket
             <span className="sr-only">{ticketStatusLabel(ticket.status)}</span>
           </h3>
-          <Link href="/support/tickets" className="text-sm text-[#ecd0ab] hover:underline">
+          <Link href="/support/tickets" className={CTA_LINK_CLASS}>
             Back to tickets
           </Link>
         </div>
@@ -624,7 +625,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
               <p className="mt-1 text-[#b3a694]">No carrier or tracking recorded for this order.</p>
             )}
             <p className="mt-1 text-[#b3a694]">
-              <Link href={`/account/orders/${ticket.orderSnapshot.orderId}`} className="text-[#ecd0ab] hover:underline">
+              <Link href={`/account/orders/${ticket.orderSnapshot.orderId}`} className={CTA_LINK_CLASS}>
                 View order
               </Link>
             </p>
@@ -647,7 +648,7 @@ async function TicketDetail({ ticketId, userId }: { ticketId: string; userId: st
         {ticket.listingId ? (
           <p className="mt-2 text-sm text-[#b3a694]">
             Listing:{" "}
-            <Link href={`/listings/${ticket.listingId}`} className="text-[#ecd0ab] hover:underline">
+            <Link href={`/listings/${ticket.listingId}`} className={CTA_LINK_CLASS}>
               View listing
             </Link>
           </p>

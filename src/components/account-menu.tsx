@@ -98,7 +98,7 @@ export function useSigninNotice() {
 // render AccountMenu inside page content.
 export function SignInButton() {
   return (
-    <Pressable href="/api/auth/discord" sameTab className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">
+    <Pressable href="/api/auth/discord" sameTab className="inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">
       Sign in with Discord
     </Pressable>
   );

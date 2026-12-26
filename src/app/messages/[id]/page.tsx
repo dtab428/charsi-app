@@ -6,6 +6,7 @@ import { getConversation, listConversationsForUser, listMessages } from "@/lib/c
 import { DatabaseUnavailableError } from "@/lib/db";
 import { currentUser } from "@/lib/session";
 import { isAdminUserId } from "@/lib/social-accounts";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Message thread · Charsi" };
 
@@ -19,12 +20,12 @@ export default async function MessageThreadPage({ params }: { params: Promise<{ 
         <SiteHeader />
         <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Messages</h1>
-          <p className="text-sm text-[#b3a694]">
-            <Link href="/api/auth/discord" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">Sign in with Discord to see this thread.</p>
+            <Link href="/api/auth/discord" className={CTA_LINK_PRIMARY_CLASS}>
               Sign in with Discord
-            </Link>{" "}
-            to see this thread.
-          </p>
+            </Link>
+          </div>
         </main>
       </div>
     );
@@ -56,7 +57,7 @@ export default async function MessageThreadPage({ params }: { params: Promise<{ 
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Messages</h1>
           <p className="text-sm text-[#b3a694]">No thread like that — it may not exist yet.</p>
           <p className="text-sm text-[#b3a694]">
-            <Link href="/messages" className="text-[#ecd0ab] hover:underline">
+            <Link href="/messages" className={CTA_LINK_CLASS}>
               Back to your messages
             </Link>
           </p>
@@ -73,7 +74,7 @@ export default async function MessageThreadPage({ params }: { params: Promise<{ 
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Messages</h1>
           <p className="text-sm text-[#b3a694]">That thread isn’t yours.</p>
           <p className="text-sm text-[#b3a694]">
-            <Link href="/messages" className="text-[#ecd0ab] hover:underline">
+            <Link href="/messages" className={CTA_LINK_CLASS}>
               Back to your messages
             </Link>
           </p>
@@ -91,7 +92,7 @@ export default async function MessageThreadPage({ params }: { params: Promise<{ 
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Messages</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
-            <Link href="/messages" className="text-[#ecd0ab] hover:underline">
+            <Link href="/messages" className={CTA_LINK_CLASS}>
               Back to your messages
             </Link>
           </p>

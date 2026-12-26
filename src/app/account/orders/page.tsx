@@ -26,6 +26,7 @@ import type { Order } from "@/lib/orders";
 import { SUBSCRIPTION_PLAN_NAME, listSubscriptionPaymentsForOwner, subscriptionPeriodLabel, type SubscriptionPayment } from "@/lib/subscription-payments";
 import { currentUser } from "@/lib/session";
 import { defaultTicketStore, type TicketStatus } from "@/lib/tickets";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Order History · Charsi" };
 
@@ -154,7 +155,7 @@ async function OrderHistoryBody({ userId, samplesParam }: { userId: string; samp
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 text-xs text-[#b3a694]/70">
           {hasSamples ? (
             <form action={clearSampleOrders}>
-              <button type="submit" className="underline-offset-2 hover:text-[#b3a694] hover:underline">
+              <button type="submit" className={CTA_LINK_CLASS}>
                 Clear demo orders
               </button>
             </form>

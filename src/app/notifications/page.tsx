@@ -5,6 +5,7 @@ import { NotificationCenter } from "@/components/notification-center";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { listNotifications } from "@/lib/notifications";
 import { currentUser } from "@/lib/session";
+import { CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Notifications · Charsi" };
 
@@ -23,12 +24,12 @@ export default async function NotificationsPage() {
         <SiteHeader />
         <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Notifications</h1>
-          <p className="text-sm text-[#b3a694]">
-            <Link href="/api/auth/discord" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-[#b3a694]">Sign in with Discord to see your notifications.</p>
+            <Link href="/api/auth/discord" className={CTA_LINK_PRIMARY_CLASS}>
               Sign in with Discord
-            </Link>{" "}
-            to see your notifications.
-          </p>
+            </Link>
+          </div>
         </main>
       </div>
     );

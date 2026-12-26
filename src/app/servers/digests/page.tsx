@@ -8,6 +8,7 @@ import { DatabaseUnavailableError } from "@/lib/db";
 import { listStorefronts, resolveStorefrontIconUrl } from "@/lib/guild-config";
 import { formatPeriodRange, periodLabel } from "@/lib/server-digest";
 import { getLatestDigestAny } from "@/lib/server-digest-store";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Server digests · Charsi" };
 
@@ -58,12 +59,12 @@ export default async function ServerDigestsPage() {
         {unconfigured ? (
           <DatabaseSetupNotice />
         ) : servers.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
-            No server storefronts yet.{" "}
-            <Link href="/servers/join" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
+            <p>No server storefronts yet.</p>
+            <Link href="/servers/join" className={CTA_LINK_PRIMARY_CLASS}>
               Be the first to add your server.
             </Link>
-          </p>
+          </div>
         ) : (
           <ul className="flex flex-col gap-4">
             {servers.map((server) => {
@@ -92,23 +93,22 @@ export default async function ServerDigestsPage() {
                       Nothing to summarize yet — the next digest appears once this server has posts or listings.
                     </p>
                   )}
-                  <p className="mt-2 text-sm">
+                  <div className="mt-2 flex flex-wrap gap-2 text-sm">
                     <Link
                       href={`/servers/digests/${server.guildId}`}
-                      className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                      className={CTA_LINK_CLASS}
                     >
                       {digest ? "Read the digest" : "See this server’s digest page"}
                       <ArrowRight className="size-4 shrink-0" aria-hidden />
-                    </Link>{" "}
-                    <span className="text-[#b3a694]">·</span>{" "}
+                    </Link>
                     <Link
                       href={`/servers/${server.guildId}`}
-                      className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                      className={CTA_LINK_CLASS}
                     >
                       <Store className="size-4 shrink-0" aria-hidden />
                       See this server’s listings
                     </Link>
-                  </p>
+                  </div>
                 </li>
               );
             })}

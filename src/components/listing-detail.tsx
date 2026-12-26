@@ -1379,7 +1379,7 @@ export function ListingDetail({
                     >
                       {publishBusy ? "Publishing…" : "Publish listing"}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={() => void cancelListing()}>
+                    <Button type="button" size="sm" variant="destructive" className="min-h-11" disabled={cancelling} onClick={() => void cancelListing()}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
@@ -1501,7 +1501,7 @@ export function ListingDetail({
                   <>
                     <div className="flex flex-wrap gap-2">
                       {canCancel ? (
-                        <Button type="button" size="sm" variant="ghost" onClick={cancelListing}>
+                        <Button type="button" size="sm" variant="destructive" className="min-h-11" onClick={cancelListing}>
                           Cancel auction
                         </Button>
                       ) : null}
@@ -1548,7 +1548,7 @@ export function ListingDetail({
                         "Update price"
                       )}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelListing}>
+                    <Button type="button" size="sm" variant="destructive" className="min-h-11" disabled={cancelling} onClick={cancelListing}>
                       {cancelling ? (
                         <>
                           <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…

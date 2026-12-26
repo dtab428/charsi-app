@@ -19,6 +19,7 @@ import {
   type DigestPeriod,
 } from "@/lib/server-digest-store";
 import { currentUser } from "@/lib/session";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 type Params = Promise<{ guildId: string }>;
 type Search = Promise<Record<string, string | string[] | undefined>>;
@@ -115,7 +116,7 @@ export default async function ServerDigestPage({ params, searchParams }: { param
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
           <p className="text-sm">
-            <Link href="/servers/digests" className="text-[#ecd0ab] hover:underline">
+            <Link href="/servers/digests" className={CTA_LINK_CLASS}>
               ← All server digests
             </Link>
           </p>
