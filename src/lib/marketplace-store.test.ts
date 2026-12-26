@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import { dbConfigured, dbQuery } from "./db";
-import { createListing, findExistingSellerListing, getSampleListingIds, withoutSampleListings } from "./marketplace-store";
+import { createListing, findExistingSellerListing, getDiscordProvenance, getSampleListingIds, withoutSampleListings } from "./marketplace-store";
 
 describe("withoutSampleListings", () => {
   it("drops only the flagged ids", () => {
@@ -167,5 +167,11 @@ describe("findExistingSellerListing — repost rule identity (Dec 22: one listin
       await cleanupListing(psa9.id);
       await cleanupListing(otherSeller.id);
     }
+  });
+});
+
+describe("getDiscordProvenance", () => {
+  it("returns null when the database is not set up", async () => {
+    assert.equal(await getDiscordProvenance("some-id"), null);
   });
 });

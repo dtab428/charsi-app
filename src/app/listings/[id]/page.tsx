@@ -8,7 +8,11 @@ import { ListingSales } from "@/components/listing-sales";
 import { SoldsSkeleton } from "@/components/skeletons";
 import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getOpenGiveawayForListing } from "@/lib/giveaways";
-import { getListing } from "@/lib/marketplace-store";
+import { getListing, getDiscordProvenance } from "@/lib/marketplace-store";
+import { discordMessageUrl, snowflakeTime } from "@/lib/server-digest-store";
+import { fetchGuild, fetchGuildChannels } from "@/lib/discord-guild";
+import { listDiscordServers } from "@/lib/discord-scrape-store";
+import type { DiscordProvenance } from "@/lib/discord-provenance";
 import { getOrderForListing } from "@/lib/order-store";
 import { getSellerReputation, reputationLine } from "@/lib/reputation";
 import { currentUser } from "@/lib/session";
@@ -92,6 +96,37 @@ export default async function ListingPage({
   // seller on Discord. Best-effort; a missing handle reads as null
   // and the page simply shows the display name.
   const sellerDiscordUsername = await getSellerUsername(listing.sellerId).catch(() => null);
+  // Dec 25: Discord-import provenance for the listing page chip — the
+  // original message link + posted time + channel/server names, all
+  // best-effort. Any failure reads as "no provenance" and the page
+  // renders the link-less chip (or none for a site listing) — never
+  // an error page. Names are resolved, never raw ids.
+  let discordProvenance: DiscordProvenance | null = null;
+  if (listing.source === "discord") {
+    try {
+      const provenance = await getDiscordProvenance(listing.id);
+      if (provenance) {
+        const postedAt = snowflakeTime(provenance.messageId);
+        const [channels, servers] = await Promise.all([
+          fetchGuildChannels(provenance.guildId).catch(() => []),
+          listDiscordServers().catch(() => []),
+        ]);
+        const channelName = channels.find((channel) => channel.id === provenance.channelId)?.name ?? null;
+        const serverName =
+          servers.find((server) => server.guildId === provenance.guildId)?.name ??
+          (await fetchGuild(provenance.guildId).catch(() => null))?.name ??
+          null;
+        discordProvenance = {
+          messageUrl: discordMessageUrl(provenance.guildId, provenance.channelId, provenance.messageId),
+          postedAtISO: postedAt ? postedAt.toISOString() : null,
+          channelName,
+          serverName,
+        };
+      }
+    } catch {
+      discordProvenance = null;
+    }
+  }
   // Slice 18C (§34.7): the listing's live price for the sales section
   // — the current bid on an auction (or the starting bid before the
   // first bid), the ask on a fixed-price listing. Non-card listings
@@ -134,6 +169,7 @@ export default async function ListingPage({
           sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
           sellerDiscordUsername={sellerDiscordUsername}
           roleBadges={roleBadges.map(roleBadgeDisplay)}
+          discordProvenance={discordProvenance}
         />
         {isCardListing ? (
           <Suspense fallback={<SoldsSkeleton />}>

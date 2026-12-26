@@ -482,6 +482,43 @@ export async function getListingOrigin(id: string): Promise<ListingOrigin | null
   }
 }
 
+/**
+ * A Discord-imported listing's provenance — the guild, channel and
+ * message it was pulled from (Dec 25, 2026 — the "Imported from
+ * Discord" chip on the listing page). Reads the three columns on
+ * listings (migrations 011 + 056); falls back to discord_imports for
+ * pre-056 rows, where the channel is the link of record. Null when
+ * the listing is not Discord-imported, the link was never recorded,
+ * or the columns are not there yet: the page then renders a link-less
+ * chip, never an error.
+ */
+export async function getDiscordProvenance(id: string): Promise<{ guildId: string; channelId: string; messageId: string } | null> {
+  try {
+    const row = await dbOne<{
+      source: string | null;
+      source_guild_id: string | null;
+      source_channel_id: string | null;
+      source_message_id: string | null;
+    }>(`SELECT source, source_guild_id, source_channel_id, source_message_id FROM listings WHERE id = $1`, [id]);
+    if (!row || row.source !== "discord") return null;
+    if (row.source_guild_id && row.source_channel_id && row.source_message_id) {
+      return { guildId: row.source_guild_id, channelId: row.source_channel_id, messageId: row.source_message_id };
+    }
+    const imported = await dbOne<{ guild_id: string | null; channel_id: string | null; message_id: string | null }>(
+      `SELECT guild_id, channel_id, message_id FROM discord_imports
+        WHERE listing_id = $1 AND status IN ('draft', 'published')
+        ORDER BY created_at DESC LIMIT 1`,
+      [id],
+    );
+    if (imported?.guild_id && imported?.channel_id && imported?.message_id) {
+      return { guildId: imported.guild_id, channelId: imported.channel_id, messageId: imported.message_id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** A listing's comps snapshot (§19.3), or null when there is none / the column is not there yet. */
 export async function getCompsSnapshot(id: string): Promise<CompsSnapshot | null> {
   try {
@@ -681,6 +718,8 @@ export async function createListing(input: {
   sourceGuildId?: string | null;
   /** Discord message the listing was pulled from (slice 7); null for any other source. */
   sourceMessageId?: string | null;
+  /** Discord channel the listing was pulled from (Dec 25, 2026 — migration 056); null for any other source. */
+  sourceChannelId?: string | null;
   /** How the listing was created (§21): 'auto' for a bot-ingested post, 'manual' (default) for a user-created listing. */
   origin?: ListingOrigin;
   /** Comps snapshot at ingest (§19.3), from confirmed sales only. */
@@ -784,14 +823,16 @@ export async function createListing(input: {
     ],
   );
   if (!row) throw new Error("Listing was not created.");
-  if (input.sourceGuildId !== undefined || input.sourceMessageId !== undefined) {
+  if (input.sourceGuildId !== undefined || input.sourceMessageId !== undefined || input.sourceChannelId !== undefined) {
     // Best-effort guild link: discord_imports is the link of record, and
-    // these columns only exist after migration 011. A failure here must
-    // never lose a draft that was just created, so it is swallowed.
+    // these columns only exist after migrations 011 (guild/message) and
+    // 056 (channel). A failure here must never lose a draft that was just
+    // created, so it is swallowed.
     try {
-      await dbQuery("UPDATE listings SET source_guild_id = $1, source_message_id = $2 WHERE id = $3", [
+      await dbQuery("UPDATE listings SET source_guild_id = $1, source_message_id = $2, source_channel_id = $3 WHERE id = $4", [
         input.sourceGuildId ?? null,
         input.sourceMessageId ?? null,
+        input.sourceChannelId ?? null,
         row.id,
       ]);
     } catch {
