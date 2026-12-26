@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ImagePlus, ScanText, Tag } from "lucide-react";
 import { CardPicture } from "@/components/card-picture";
+import { Tooltip } from "@/components/tooltip";
 import { finishOf, releaseYear } from "@/lib/format";
 import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
@@ -198,7 +199,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     `rounded-full border px-3 py-1.5 text-sm ${active ? "border-[#d4a574] bg-[#d4a574] font-medium text-[#1c1814]" : "border-white/15 text-[#f3ecdf] hover:border-white/30"}`;
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 sm:p-6">
+    <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4 sm:p-5">
       <div className="flex gap-4">
         <CardPicture src={card.large} alt={card.name} finish={finish} width={120} height={168} className="w-20 shrink-0 sm:w-24" />
         <div className="min-w-0">
@@ -220,7 +221,11 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
 
       <div className="flex flex-col gap-2">
         <span className="text-sm text-[#b3a694]">
-          Photos of the actual card or slab <span className="text-[#f3ecdf]">(required — {photoCount} of {MAX_LISTING_PHOTOS})</span>
+          Photos of the actual card or slab <span className="text-[#f3ecdf]">(required — {photoCount} of {MAX_LISTING_PHOTOS})</span>{" "}
+          <Tooltip label="About iPhone photos">
+            iPhone photos (HEIC) welcome — big photos are converted on your device to a high-quality WebP that fits. Buyers see your photos, not the
+            catalog picture.
+          </Tooltip>
         </span>
         {inherited.length > 0 ? (
           <p className="text-xs leading-relaxed text-[#b3a694]">
@@ -258,29 +263,31 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
             <ImagePlus className="size-4 shrink-0" aria-hidden />
             {files.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
-          <p className="mt-1.5 text-xs text-[#b3a694]">
-            iPhone photos (HEIC) welcome — big photos are converted on your device to a high-quality WebP that fits. Buyers see your photos, not the
-            catalog picture.
-          </p>
           {photoFeedback ? <p className="mt-1 text-xs text-[#f3ecdf]">{photoFeedback}</p> : null}
         </div>
       </div>
 
-      {graded ? (
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-[#b3a694]">Cert number {entry.certNumber ? "(from your collection)" : "(optional — read from a slab photo or type it)"}</span>
-          <span className="flex items-center gap-2">
-            <input
-              value={cert}
-              onChange={(event) => {
-                setCert(event.target.value);
-                setOcrState("idle");
-              }}
-              inputMode="text"
-              autoCapitalize="characters"
-              placeholder={entry.company === "TAG" ? "P1234567" : "12345678"}
-              className="h-10 w-48 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
-            />
+      {/* Short fields pack two-across from sm up, so the form stops
+          stretching narrow controls across the whole page width. One
+          column on a phone; the photos, notes and submit stay full
+          width. DOM order is unchanged, so tab order and the submit
+          payload are exactly as before. */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {graded ? (
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-[#b3a694]">Cert number {entry.certNumber ? "(from your collection)" : "(optional — read from a slab photo or type it)"}</span>
+            <span className="flex items-center gap-2">
+              <input
+                value={cert}
+                onChange={(event) => {
+                  setCert(event.target.value);
+                  setOcrState("idle");
+                }}
+                inputMode="text"
+                autoCapitalize="characters"
+                placeholder={entry.company === "TAG" ? "P1234567" : "12345678"}
+                className="h-10 min-w-0 flex-1 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+              />
             {files.length > 0 && cert.trim() === "" ? (
               <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(files[0] as File)}>
                 <ScanText className="size-4 shrink-0" aria-hidden />
@@ -291,80 +298,81 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
           {ocrState === "found" ? <span className="text-xs text-[#f3ecdf]">Read from the photo — check it matches the slab.</span> : null}
           {ocrState === "missed" ? <span className="text-xs text-[#b3a694]">Couldn’t read a cert off that photo. Type it in, or try a closer shot of the label.</span> : null}
         </label>
-      ) : null}
+        ) : null}
 
-      {needsCondition ? (
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-[#b3a694]">Condition (required for raw cards)</span>
-          <select value={wear} onChange={(event) => setWear(event.target.value as Wear)} className="h-10 w-56 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
-            <option value="">Pick a condition</option>
-            {WEARS.map((option) => (
-              <option key={option} value={option}>
-                {WEAR_LABEL[option]}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
+        {needsCondition ? (
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-[#b3a694]">Condition (required for raw cards)</span>
+            <select value={wear} onChange={(event) => setWear(event.target.value as Wear)} className="h-10 w-full rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]">
+              <option value="">Pick a condition</option>
+              {WEARS.map((option) => (
+                <option key={option} value={option}>
+                  {WEAR_LABEL[option]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
 
-      <div className="flex flex-col gap-2">
-        <span className="text-sm text-[#b3a694]">How to sell it</span>
-        <div className="flex gap-2" role="group" aria-label="Listing type">
-          <button type="button" aria-pressed={listingType === "fixed"} onClick={() => setListingType("fixed")} className={typeButton(listingType === "fixed")}>
-            Fixed price
-          </button>
-          <button type="button" aria-pressed={listingType === "auction"} onClick={() => setListingType("auction")} className={typeButton(listingType === "auction")}>
-            Auction
-          </button>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-[#b3a694]">How to sell it</span>
+          <div className="flex gap-2" role="group" aria-label="Listing type">
+            <button type="button" aria-pressed={listingType === "fixed"} onClick={() => setListingType("fixed")} className={typeButton(listingType === "fixed")}>
+              Fixed price
+            </button>
+            <button type="button" aria-pressed={listingType === "auction"} onClick={() => setListingType("auction")} className={typeButton(listingType === "auction")}>
+              Auction
+            </button>
+          </div>
+          {listingType === "auction" ? (
+            <p className="text-xs leading-relaxed text-[#b3a694]">
+              Buyers bid against each other and the highest bid wins when time runs out. No reserve, no Buy It Now — and bids are binding, so you can’t
+              cancel once the first bid lands.
+            </p>
+          ) : null}
         </div>
+
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-[#b3a694]">{listingType === "auction" ? "Starting bid (USD)" : "Price (USD)"}</span>
+          <span className="flex items-center gap-2">
+            <span className="text-[#b3a694]">$</span>
+            <input
+              value={listingType === "auction" ? startingBid : price}
+              onChange={(event) => (listingType === "auction" ? setStartingBid(event.target.value) : setPrice(event.target.value))}
+              inputMode="decimal"
+              placeholder="12.50"
+              className="h-10 min-w-0 flex-1 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+            />
+          </span>
+        </label>
+
         {listingType === "auction" ? (
-          <p className="text-xs leading-relaxed text-[#b3a694]">
-            Buyers bid against each other and the highest bid wins when time runs out. No reserve, no Buy It Now — and bids are binding, so you can’t
-            cancel once the first bid lands.
-          </p>
+          <div className="flex flex-col gap-2">
+            <span className="text-sm text-[#b3a694]">Auction length</span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Auction length">
+              {AUCTION_DURATIONS.map((days) => (
+                <button key={days} type="button" aria-pressed={durationDays === days} onClick={() => setDurationDays(days)} className={typeButton(durationDays === days)}>
+                  {days} {days === 1 ? "day" : "days"}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {entry.quantity > 1 && listingType === "fixed" ? (
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-[#b3a694]">Copies to list (you hold {entry.quantity})</span>
+            <input
+              type="number"
+              min={1}
+              max={entry.quantity}
+              value={quantity}
+              onChange={(event) => setQuantity(Number(event.target.value))}
+              className="h-10 w-full rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]"
+            />
+          </label>
         ) : null}
       </div>
-
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-[#b3a694]">{listingType === "auction" ? "Starting bid (USD)" : "Price (USD)"}</span>
-        <span className="flex items-center gap-2">
-          <span className="text-[#b3a694]">$</span>
-          <input
-            value={listingType === "auction" ? startingBid : price}
-            onChange={(event) => (listingType === "auction" ? setStartingBid(event.target.value) : setPrice(event.target.value))}
-            inputMode="decimal"
-            placeholder="12.50"
-            className="h-10 w-40 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
-          />
-        </span>
-      </label>
-
-      {listingType === "auction" ? (
-        <div className="flex flex-col gap-2">
-          <span className="text-sm text-[#b3a694]">Auction length</span>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Auction length">
-            {AUCTION_DURATIONS.map((days) => (
-              <button key={days} type="button" aria-pressed={durationDays === days} onClick={() => setDurationDays(days)} className={typeButton(durationDays === days)}>
-                {days} {days === 1 ? "day" : "days"}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {entry.quantity > 1 && listingType === "fixed" ? (
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-[#b3a694]">Copies to list (you hold {entry.quantity})</span>
-          <input
-            type="number"
-            min={1}
-            max={entry.quantity}
-            value={quantity}
-            onChange={(event) => setQuantity(Number(event.target.value))}
-            className="h-10 w-24 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none focus:border-[#f0d7a4]"
-          />
-        </label>
-      ) : null}
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="text-[#b3a694]">Notes for the buyer (optional, 500 characters)</span>
