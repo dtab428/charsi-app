@@ -1,5 +1,5 @@
 import { getCatalog } from "./catalog";
-import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { dbOne, dbQuery, isDbNotSetupError, isMissingUniqueConstraintError } from "./db";
 import { isPaymentsNotSetupError } from "./connect";
 import { getProductInfo } from "./marketplace-store";
 import type { Order, OrderRole, OrderStatus } from "./orders";
@@ -175,7 +175,21 @@ export async function deleteSampleOrdersForUser(userId: string): Promise<number>
   }
 }
 
-/** Create an order. Idempotent on the Checkout Session id: a retry returns the existing row's id. */
+/**
+ * Create an order. Idempotent on (Checkout Session, listing):
+ * migration 054 makes the session id unique per (session, listing),
+ * so a retry returns the existing row's id — and a cart checkout can
+ * hold N orders on one session, one per listing.
+ *
+ * Pre-054 databases still carry the old UNIQUE(session id) from
+ * migration 009, so the composite ON CONFLICT is rejected (42P10):
+ * the insert falls back to the legacy single-order conflict, and
+ * single checkout keeps working until 054 is applied. A multi
+ * checkout on a pre-054 database conflicts on the session id alone
+ * and finds another listing's order — that is not our order, so the
+ * conflict lookup below answers null and the funnel fails closed
+ * instead of recording a wrong order.
+ */
 export async function createOrder(input: {
   listingId: string;
   buyerId: string;
@@ -195,18 +209,19 @@ export async function createOrder(input: {
   dropClaimId?: string | null;
 }): Promise<string | null> {
   try {
-    const row = await dbOne<{ id: string }>(
-      `INSERT INTO orders (listing_id, buyer_id, buyer_name, seller_id, final_cents, fee_cents, seller_receives_cents, status, stripe_checkout_session_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       ON CONFLICT (stripe_checkout_session_id) DO NOTHING
-       RETURNING id`,
-      [input.listingId, input.buyerId, input.buyerName, input.sellerId, input.finalCents, input.feeCents, input.sellerReceivesCents, input.status ?? "unpaid", input.stripeCheckoutSessionId],
-    );
+    let row: { id: string } | null;
+    try {
+      row = await insertOrder(input, "(stripe_checkout_session_id, listing_id)");
+    } catch (error) {
+      if (!isMissingUniqueConstraintError(error)) throw error;
+      row = await insertOrder(input, "(stripe_checkout_session_id)");
+    }
     let id: string | null = null;
     if (row) id = row.id;
     else {
-      // Conflict: the order already exists — return its id.
-      const existing = await getOrderBySessionId(input.stripeCheckoutSessionId);
+      // Conflict: the order already exists — return its id, but only
+      // when it is THIS listing's order (see the pre-054 note above).
+      const existing = await getOrderBySessionAndListing(input.stripeCheckoutSessionId, input.listingId);
       id = existing?.id ?? null;
     }
     if (id && input.dropClaimId) {
@@ -221,6 +236,30 @@ export async function createOrder(input: {
     if (isPaymentsNotSetupError(error)) return null;
     throw error;
   }
+}
+
+/** One order insert, with the caller's ON CONFLICT target. The target is a fixed literal from this module, never user input. */
+async function insertOrder(
+  input: {
+    listingId: string;
+    buyerId: string;
+    buyerName: string | null;
+    sellerId: string;
+    finalCents: number;
+    feeCents: number;
+    sellerReceivesCents: number;
+    stripeCheckoutSessionId: string;
+    status?: "unpaid" | "paid";
+  },
+  conflictTarget: "(stripe_checkout_session_id, listing_id)" | "(stripe_checkout_session_id)",
+): Promise<{ id: string } | null> {
+  return dbOne<{ id: string }>(
+    `INSERT INTO orders (listing_id, buyer_id, buyer_name, seller_id, final_cents, fee_cents, seller_receives_cents, status, stripe_checkout_session_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT ${conflictTarget} DO NOTHING
+       RETURNING id`,
+    [input.listingId, input.buyerId, input.buyerName, input.sellerId, input.finalCents, input.feeCents, input.sellerReceivesCents, input.status ?? "unpaid", input.stripeCheckoutSessionId],
+  );
 }
 
 /**
@@ -336,6 +375,46 @@ export async function getOrderBySessionId(sessionId: string): Promise<OrderDbRow
     return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_checkout_session_id = $1`, [sessionId]);
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/** The order for one (session, listing) pair — the createOrder conflict lookup, so a retry finds its own row even when the session carries N orders. */
+export async function getOrderBySessionAndListing(sessionId: string, listingId: string): Promise<OrderDbRow | null> {
+  try {
+    return await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_checkout_session_id = $1 AND o.listing_id = $2`, [sessionId, listingId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return null;
+    throw error;
+  }
+}
+
+/** Every order on a Checkout Session, oldest first — a cart checkout shares one session across N orders, so the webhook flips all of them, not just the first. */
+export async function getOrdersBySessionId(sessionId: string): Promise<OrderDbRow[]> {
+  try {
+    return await dbQuery<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_checkout_session_id = $1 ORDER BY o.created_at ASC`, [sessionId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** Every order on a PaymentIntent, oldest first — a cart checkout's orders share one PaymentIntent too. */
+export async function getOrdersByPaymentIntentId(paymentIntentId: string): Promise<OrderDbRow[]> {
+  try {
+    return await dbQuery<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_payment_intent_id = $1 ORDER BY o.created_at ASC`, [paymentIntentId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** Every order on a charge, oldest first — a cart checkout's orders share one charge, so a refund or dispute touches all of them. */
+export async function getOrdersByChargeId(chargeId: string): Promise<OrderDbRow[]> {
+  try {
+    return await dbQuery<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.stripe_charge_id = $1 ORDER BY o.created_at ASC`, [chargeId]);
+  } catch (error) {
+    if (isPaymentsNotSetupError(error)) return [];
     throw error;
   }
 }

@@ -9,6 +9,7 @@ import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { useCurrency } from "@/components/currency";
+import { useCart } from "@/components/cart";
 import { ListingPhotos } from "@/components/listing-photos";
 import { certLookupUrl } from "@/lib/cert";
 import type { ReputationScore } from "@/lib/reputation-pure";
@@ -234,6 +235,11 @@ export function ListingDetail({
   // first with the preferred-currency equivalent in parentheses —
   // checkout always charges in USD, so this annotates, never converts.
   const { dual } = useCurrency();
+  // Cart (Dec 25): the header count reads this — adding here is a
+  // snapshot only; the cart page re-fetches the live price before
+  // checkout, so a repriced listing never charges the old price.
+  const { add: addCartItem, items: cartItems } = useCart();
+  const inCart = cartItems.some((entry) => entry.listingId === listing.id);
   const [offers, setOffers] = useState<OfferRow[] | null>(null);
   const [inquiries, setInquiries] = useState<InquiryRow[] | null>(null);
   const [offerAmount, setOfferAmount] = useState("");
@@ -516,6 +522,21 @@ export function ListingDetail({
       return;
     }
     window.location.href = payload.url;
+  }
+
+  /** Cart (Dec 25): snapshot this listing into the cart — fixed-price only, never an auction, drop, or the seller's own listing (the Buy box below gates the button the same way). */
+  function addToCart() {
+    const added = addCartItem({
+      listingId: listing.id,
+      sellerId: listing.sellerId,
+      title: displayTitle,
+      priceCents: listing.priceCents ?? 0,
+      quantity: listing.quantity,
+      photo: listing.photos[0] ?? catalogImage,
+      cardLabel: `${card?.name ?? listing.cardId} · ${listing.printLabel}`,
+    });
+    if (added) toast.success("Added to cart.");
+    else toast("Already in your cart.");
   }
 
   /** Slice 13: claim one unit of this drop — first come first served, one per buyer, held for an hour. */
@@ -1802,6 +1823,14 @@ export function ListingDetail({
                               : "Buy — test checkout"}
                       </Button>
                     )}
+                    {/* Cart (Dec 25): additive, never a replacement for Buy — fixed-price active listings only, not auctions, drops, Best Offer listings with no price, or the seller's own. The Buy button above stays exactly as it was. */}
+                    {!isAuction && !isDrop && forSale && !isMine && listing.priceCents !== null && paymentMode !== "unconfigured" ? (
+                      <div className="mt-2">
+                        <Button type="button" variant="outline" disabled={checkoutBusy} onClick={addToCart}>
+                          {inCart ? "In your cart" : "Add to cart"}
+                        </Button>
+                      </div>
+                    ) : null}
                     {!isAuction && forSale && listing.priceCents === null ? (
                       <p className="mt-2 text-sm text-[#b3a694]">No price yet — this is a Best Offer listing. Make an offer below and ask the seller.</p>
                     ) : null}

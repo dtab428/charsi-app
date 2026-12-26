@@ -5,10 +5,11 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
 import { DocumentTitleSync } from "@/components/document-title-sync";
+import { useCart } from "@/components/cart";
 import { MessagesNav } from "@/components/messages-nav";
 import { NotificationBell } from "@/components/notification-bell";
 import { Button } from "@/components/ui/button";
-import { LogOut } from "lucide-react";
+import { LogOut, ShoppingCart } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
@@ -125,6 +126,29 @@ export function SignOutButton() {
   );
 }
 
+// Cart link (Dec 25): the header cart icon, on every width — the
+// count badge is the same gold pill as the bell/messages unread
+// pills, so the three counts read as one system. The cart works
+// signed-out (checkout signs in at the route), so this is never
+// gated on a session the way the bell is.
+export function CartLink() {
+  const { count } = useCart();
+  return (
+    <Link
+      href="/cart"
+      aria-label={count > 0 ? `Cart, ${count} ${count === 1 ? "item" : "items"}` : "Cart"}
+      className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 text-[#f3ecdf] hover:bg-white/10"
+    >
+      <ShoppingCart className="size-[18px]" aria-hidden />
+      {count > 0 ? (
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#d4a574] px-1 text-[10px] font-bold text-[#14110e]">
+          {count > 99 ? "99+" : count}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
 export function AccountMenu() {
   const { me, known } = useMe();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -162,7 +186,15 @@ export function AccountMenu() {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <CurrencySelect />
+      {/* Display currency (Dan, Dec 25): the header switcher is a
+          duplicate of the account setting — same component, same
+          localStorage key — so on mobile it goes and the cart takes
+          its spot. The account setting stays the one place to change
+          it; desktop keeps both while there is comfortable room. */}
+      <span className="hidden md:inline-flex">
+        <CurrencySelect />
+      </span>
+      <CartLink />
       {/* Slice 22: the bell lives in the header row on every width, so a
           signed-in user sees unread notifications without opening a menu. */}
       {known && me?.user ? <NotificationBell /> : null}

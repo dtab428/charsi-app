@@ -18,18 +18,28 @@ import { createCheckoutSession } from "@/lib/checkout";
  * their inputs through (dropClaimId, couponCode) and surfaces
  * sellerNotified / discountCents. Referrals are NOT passed through:
  * attribution happens at sign-up, not at checkout (spec §16.3).
+ *
+ * Cart checkout (Dec 25): the body may carry `listingIds` instead of
+ * `listingId` — several listings from ONE seller, paid in one
+ * session. The funnel enforces the single seller and creates one
+ * order per listing; a mixed-seller cart checks out one seller group
+ * at a time from the cart page.
  */
 export async function POST(request: Request) {
   const checked = await guardWrite(request, "checkout");
   if ("response" in checked) return checked.response;
   const input = await readBody(request);
   const listingId = typeof input?.listingId === "string" ? input.listingId : "";
-  if (!listingId) return Response.json({ error: "Pick a listing first." }, { status: 400 });
+  const listingIds = Array.isArray(input?.listingIds)
+    ? input.listingIds.filter((entry): entry is string => typeof entry === "string" && entry.length > 0).slice(0, 20)
+    : [];
+  if (!listingId && listingIds.length === 0) return Response.json({ error: "Pick a listing first." }, { status: 400 });
   const dropClaimId = typeof input?.dropClaimId === "string" ? input.dropClaimId : undefined;
   const couponCode = typeof input?.couponCode === "string" ? input.couponCode : undefined;
   try {
     const result = await createCheckoutSession({
-      listingId,
+      listingId: listingId || listingIds[0],
+      listingIds: listingIds.length > 0 ? listingIds : undefined,
       buyerId: checked.user.id,
       buyerName: checked.user.name,
       origin: appOrigin(request),
@@ -50,6 +60,7 @@ export async function POST(request: Request) {
       {
         url: result.url,
         orderId: result.orderId,
+        ...(result.orderIds ? { orderIds: result.orderIds } : {}),
         testMode: result.testMode,
         ...(result.discountCents ? { discountCents: result.discountCents, couponCode: result.couponCode } : {}),
         note: result.testMode

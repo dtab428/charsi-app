@@ -18,6 +18,7 @@ import {
   ServerCog,
   Settings,
   ShieldAlert,
+  ShoppingCart,
   Store,
   Tag,
   type LucideIcon,
@@ -112,6 +113,7 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/wishlist", label: "My Wishlist", placement: ["header", "menu", "footer"], group: "Your account", icon: Heart },
   { href: "/account/listings", label: "My Listings", placement: ["menu", "footer"], group: "Your account", icon: Tag, blurb: "Your listings and offers." },
   { href: "/account/orders", label: "Order History", placement: ["menu", "footer"], group: "Your account", icon: Package, blurb: "What you bought and sold." },
+  { href: "/cart", label: "Cart", placement: ["menu", "footer"], group: "Your account", icon: ShoppingCart, blurb: "Your cart — review items and check out." },
   { href: "/account/seller", label: "Seller Dashboard", placement: ["header", "menu", "footer"], group: "Your account", icon: ChartLine, blurb: "Revenue, coupons, referrals, giveaways.", tooltip: "Empty state until you sell." },
   { href: "/account", label: "Account", placement: ["header", "menu", "footer"], group: "Your account", icon: Settings, blurb: "Settings, alerts, payouts, and your servers." },
   // Trades moved here from Marketplace (IA slice 4, P10): importing a

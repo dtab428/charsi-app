@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { isMissingUniqueConstraintError } from "./db";
 import { canTransitionOrder, hasSampleOrdersForUser } from "./order-store";
+
+describe("isMissingUniqueConstraintError", () => {
+  it("matches only Postgres 42P10 — the pre-054 missing composite constraint", () => {
+    assert.equal(isMissingUniqueConstraintError({ code: "42P10" }), true);
+    assert.equal(isMissingUniqueConstraintError({ code: "42P01" }), false);
+    assert.equal(isMissingUniqueConstraintError({ code: "23505" }), false);
+    assert.equal(isMissingUniqueConstraintError(new Error("boom")), false);
+    assert.equal(isMissingUniqueConstraintError(null), false);
+  });
+});
 
 describe("canTransitionOrder", () => {
   it("allows the happy path unpaid → paid → shipped → delivered", () => {

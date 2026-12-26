@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { charsiSubscriptionEvent, isAllowedStripeEvent, orderInputForCompletedSale, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession, subscriptionPaymentInputForInvoice } from "./stripe-webhook";
+import { cartItemsFromSessionMetadata, charsiSubscriptionEvent, isAllowedStripeEvent, orderInputForCompletedSale, orderInputsForCompletedSale, orderStatusForDisputeClosed, paymentMethodForCharge, shippingAddressForSession, subscriptionPaymentInputForInvoice } from "./stripe-webhook";
 import type Stripe from "stripe";
 
 describe("isAllowedStripeEvent", () => {
@@ -70,6 +70,56 @@ describe("orderInputForCompletedSale", () => {
       sessionId: "cs_test_1",
     });
     assert.equal(plain.dropClaimId, null);
+  });
+});
+
+// Cart checkout (Dec 25): the session metadata carries one order per
+// listing, and the webhook rebuilds all of them when the checkout
+// route never recorded them.
+describe("cartItemsFromSessionMetadata", () => {
+  it("parses the funnel's cart items", () => {
+    const items = cartItemsFromSessionMetadata({
+      cartItems: JSON.stringify([
+        { listingId: "listing-1", amountCents: 2000, feeCents: 40, sellerReceivesCents: 1960 },
+        { listingId: "listing-2", amountCents: 1500, feeCents: 30, sellerReceivesCents: 1470 },
+      ]),
+    } as Stripe.Metadata);
+    assert.deepEqual(items, [
+      { listingId: "listing-1", amountCents: 2000, feeCents: 40, sellerReceivesCents: 1960 },
+      { listingId: "listing-2", amountCents: 1500, feeCents: 30, sellerReceivesCents: 1470 },
+    ]);
+  });
+
+  it("is null for a legacy single session, malformed JSON, and bad lines", () => {
+    assert.equal(cartItemsFromSessionMetadata({} as Stripe.Metadata), null);
+    assert.equal(cartItemsFromSessionMetadata(null), null);
+    assert.equal(cartItemsFromSessionMetadata({ cartItems: "not json" } as Stripe.Metadata), null);
+    assert.equal(cartItemsFromSessionMetadata({ cartItems: JSON.stringify([]) } as Stripe.Metadata), null);
+    assert.equal(cartItemsFromSessionMetadata({ cartItems: JSON.stringify([{ listingId: "listing-1" }]) } as Stripe.Metadata), null);
+    assert.equal(cartItemsFromSessionMetadata({ cartItems: JSON.stringify([{ listingId: "listing-1", amountCents: 10, feeCents: 0, sellerReceivesCents: 10 }]) } as Stripe.Metadata), null);
+  });
+});
+
+describe("orderInputsForCompletedSale", () => {
+  it("builds one order row per cart line, carrying the funnel's fees — never recomputed", () => {
+    const inputs = orderInputsForCompletedSale({
+      items: [
+        { listingId: "listing-1", amountCents: 2000, feeCents: 40, sellerReceivesCents: 1960 },
+        { listingId: "listing-2", amountCents: 1500, feeCents: 30, sellerReceivesCents: 1470 },
+      ],
+      buyerId: "buyer-1",
+      buyerName: "Buyer",
+      sellerId: "seller-1",
+      sessionId: "cs_test_cart",
+    });
+    assert.equal(inputs.length, 2);
+    assert.equal(inputs[0].finalCents, 2000);
+    assert.equal(inputs[0].feeCents, 40);
+    assert.equal(inputs[0].sellerReceivesCents, 1960);
+    assert.equal(inputs[0].stripeCheckoutSessionId, "cs_test_cart");
+    assert.equal(inputs[1].listingId, "listing-2");
+    assert.equal(inputs[1].finalCents, 1500);
+    assert.equal(inputs[1].feeCents, 30);
   });
 });
 
