@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { favoritePrintKeys, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, sameCardBaseKey, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString, twinSalesKeys } from "./price-history";
+import { favoritePrintKeys, getCharsiInternalSales, gradeScope, gradeScopeLabel, MAX_REFRESH_PER_RUN, saleRowFromSold, sameCardBaseKey, selectPrintsToRefresh, shortDayLabel, sortGradeScopes, todayString, twinSalesKeys } from "./price-history";
+import { DatabaseUnavailableError } from "./db";
+import type { PriceSaleRow } from "./price-history";
 import type { SoldSale } from "./soldcomps";
 import type { CollectionEntry } from "./collection-store";
 
@@ -247,4 +249,112 @@ test("same-card base fallback: a holo request retries ::normal only when it is t
   assert.equal(sameCardBaseKey("dpp-DP38::reverse-holo", ["dpp-DP38::normal"]), null);
   assert.equal(sameCardBaseKey("dpp-DP38::normal", ["dpp-DP38::normal"]), null);
   assert.equal(sameCardBaseKey("not-a-print-key", ["dpp-DP38::normal"]), null);
+});
+
+function charsiRow(overrides: Partial<PriceSaleRow> = {}): PriceSaleRow {
+  return {
+    itemId: "charsi:ord_1",
+    printKey: "pop5-16::normal",
+    gradeScope: "PSA-8",
+    cardId: "pop5-16",
+    priceCents: 189100,
+    soldAt: "2026-12-20T12:00:00Z",
+    marketplace: "charsi",
+    source: "charsi_internal",
+    url: "https://charsi-app.vercel.app/listings/listing_1",
+    title: "",
+    ...overrides,
+  };
+}
+
+/** Fake dbQuery that answers a count then the rows, recording every call. */
+function fakeCharsiQuery(rows: PriceSaleRow[], total: number) {
+  const seen: { sql: string; params: unknown[] }[] = [];
+  const query = async <T>(sql: string, params: unknown[] = []): Promise<T[]> => {
+    seen.push({ sql, params });
+    if (/SELECT COUNT/i.test(sql)) return [{ total }] as T[];
+    return rows as T[];
+  };
+  return { query: query as never, seen };
+}
+
+test("getCharsiInternalSales reads only charsi_internal rows, newest first, with a count", async () => {
+  const rows = [charsiRow({ itemId: "charsi:ord_2", soldAt: "2026-12-21T12:00:00Z" }), charsiRow()];
+  const { query, seen } = fakeCharsiQuery(rows, 2);
+  const page = await getCharsiInternalSales({}, 1, 20, { query });
+  assert.equal(page.total, 2);
+  assert.equal(page.page, 1);
+  assert.equal(page.totalPages, 1);
+  assert.deepEqual(page.rows, rows);
+  assert.match(seen[0]?.sql ?? "", /FROM price_sales/);
+  assert.match(seen[0]?.sql ?? "", /source = 'charsi_internal'/);
+  assert.match(seen[1]?.sql ?? "", /ORDER BY sold_at DESC NULLS LAST/);
+  // No orders join, ever — price_sales has no buyer column to leak.
+  assert.doesNotMatch(seen.map((call) => call.sql).join(" "), /orders|users/);
+});
+
+test("getCharsiInternalSales: an empty table is an empty page, not an error", async () => {
+  const { query } = fakeCharsiQuery([], 0);
+  const page = await getCharsiInternalSales({}, 1, 20, { query });
+  assert.deepEqual(page, { rows: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
+});
+
+test("getCharsiInternalSales: no database or missing table answers an empty page, never throws", async () => {
+  const noDb = async <T>(): Promise<T[]> => {
+    throw new DatabaseUnavailableError();
+  };
+  assert.deepEqual((await getCharsiInternalSales({}, 1, 20, { query: noDb as never })).total, 0);
+  const noTable = async <T>(): Promise<T[]> => {
+    const error = new Error('relation "price_sales" does not exist') as Error & { code: string };
+    error.code = "42P01";
+    throw error;
+  };
+  assert.deepEqual((await getCharsiInternalSales({}, 1, 20, { query: noTable as never })).total, 0);
+});
+
+test("getCharsiInternalSales: grade scope, company prefix, print and price narrow the read", async () => {
+  const { query, seen } = fakeCharsiQuery([], 0);
+  await getCharsiInternalSales({ gradeScope: "PSA-8", printSlug: "reverse-holo", minPriceCents: 10000, maxPriceCents: 500000 }, 1, 20, { query });
+  const sql = seen[0]?.sql ?? "";
+  assert.match(sql, /print_key LIKE \$1/);
+  assert.match(sql, /grade_scope = \$2/);
+  assert.match(sql, /price_cents >= \$3/);
+  assert.match(sql, /price_cents <= \$4/);
+  assert.deepEqual(seen[0]?.params, ["%::reverse-holo", "PSA-8", 10000, 500000]);
+  const companyOnly = fakeCharsiQuery([], 0);
+  await getCharsiInternalSales({ gradeCompany: "PSA" }, 1, 20, { query: companyOnly.query });
+  assert.match(companyOnly.seen[0]?.sql ?? "", /grade_scope LIKE \$1/);
+  assert.deepEqual(companyOnly.seen[0]?.params, ["PSA-%"]);
+});
+
+test("getCharsiInternalSales: card ids narrow by ANY, and the page clamps to the last page", async () => {
+  const { query, seen } = fakeCharsiQuery([charsiRow()], 45);
+  const page = await getCharsiInternalSales({ cardIds: ["pop5-16", "pop5-17"] }, 99, 20, { query });
+  assert.equal(page.page, 3);
+  assert.equal(page.totalPages, 3);
+  assert.match(seen[0]?.sql ?? "", /card_id = ANY\(\$1\)/);
+  assert.deepEqual(seen[0]?.params, [["pop5-16", "pop5-17"]]);
+  // The rows query for the clamped page asks for the last page's offset.
+  assert.deepEqual(seen[1]?.params.slice(-2), [20, 40]);
+});
+
+test("getCharsiInternalSales: a pre-025 database falls back to the legacy columns", async () => {
+  const seen: string[] = [];
+  let calls = 0;
+  const query = async <T>(sql: string): Promise<T[]> => {
+    calls += 1;
+    seen.push(sql);
+    if (/SELECT COUNT/i.test(sql)) return [{ total: 1 }] as T[];
+    if (calls === 2) {
+      const error = new Error('column "buyer_premium_cents" does not exist') as Error & { code: string };
+      error.code = "42703";
+      throw error;
+    }
+    return [charsiRow()] as T[];
+  };
+  const page = await getCharsiInternalSales({}, 1, 20, { query: query as never });
+  assert.equal(page.rows.length, 1);
+  assert.equal(calls, 3);
+  assert.match(seen[1] ?? "", /buyer_premium_cents/);
+  assert.doesNotMatch(seen[2] ?? "", /buyer_premium_cents/);
 });

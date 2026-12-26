@@ -513,7 +513,8 @@ export type ListingPage = {
  * Returns null when neither filter is set (no narrowing), and an empty
  * array when the combination matches no card at all.
  */
-function candidateCardIds(year: number | undefined, setId: string | undefined): string[] | null {
+/** Card ids a year/set filter allows, or null when neither narrows it. An empty array means the filter matches no catalog card at all. Also used by the sold view, where the same set/year narrowing applies to Charsi's own sales. */
+export function candidateCardIds(year: number | undefined, setId: string | undefined): string[] | null {
   if (year === undefined && setId === undefined) return null;
   const catalog = getCatalog();
   const ids: string[] = [];

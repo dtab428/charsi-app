@@ -6,6 +6,7 @@ import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./d
 import { ebaySoldItemUrl } from "./ebay-links";
 import { finishTwins } from "./facts";
 import { finishOf } from "./format";
+import { DEFAULT_PAGE_SIZE, pageMath } from "./listing-filters";
 import { parsePrintKey, printKey } from "./prints";
 import { buildSoldQuery, fetchSoldComps, soldCompsConfigured, type SoldGrade, type SoldSale } from "./soldcomps";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
@@ -579,6 +580,99 @@ export async function getPreviousSale(printKeyValue: string, scope: string, newe
       }
       return null;
     }
+    throw error;
+  }
+}
+
+/**
+ * Filters for the marketplace Sold view — Charsi's own completed
+ * sales. Only the filters that make sense for a finished sale:
+ * card / set-year card ids (resolved from the catalog by the
+ * caller), print, grade scope (or a company prefix, e.g. "PSA"),
+ * price range. Type, sort and guild describe active listings and
+ * have no meaning here, so they are not accepted.
+ */
+export type CharsiInternalSaleFilters = {
+  cardId?: string;
+  cardIds?: string[];
+  printSlug?: string;
+  /** Exact grade scope, e.g. "PSA-8" or "raw". */
+  gradeScope?: string;
+  /** Company prefix when no grade is given, e.g. "PSA" matches PSA-*. */
+  gradeCompany?: string;
+  minPriceCents?: number;
+  maxPriceCents?: number;
+};
+
+export type CharsiInternalSalesPage = {
+  rows: PriceSaleRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+/**
+ * Charsi's own completed sales, newest first — the marketplace Sold
+ * view reads this, never the orders table. A Charsi sale is a
+ * price_sales row with source 'charsi_internal', written by
+ * recordCharsiInternalSale from the Stripe webhook's paid gate; a
+ * refund deletes it. Dedup is structural (ON CONFLICT DO NOTHING on
+ * item_id), so a re-delivered webhook inserts 0 rows and a sale
+ * appears exactly once. Fail-soft like the other readers: a missing
+ * database or a missing table answers an empty page instead of
+ * failing the marketplace.
+ */
+export async function getCharsiInternalSales(
+  filters: CharsiInternalSaleFilters,
+  page: number,
+  pageSize: number,
+  deps: { query?: typeof dbQuery } = {},
+): Promise<CharsiInternalSalesPage> {
+  const query = deps.query ?? dbQuery;
+  const size = Math.max(1, Math.min(50, Math.floor(pageSize) || DEFAULT_PAGE_SIZE));
+  const empty: CharsiInternalSalesPage = { rows: [], total: 0, page: 1, pageSize: size, totalPages: 1 };
+  const where: string[] = ["source = 'charsi_internal'"];
+  const params: unknown[] = [];
+  const push = (clause: string, value: unknown) => {
+    params.push(value);
+    where.push(clause.replace("?", `$${params.length}`));
+  };
+  if (filters.cardId) push("card_id = ?", filters.cardId);
+  if (filters.cardIds) push("card_id = ANY(?)", filters.cardIds);
+  // print_key is "<cardId>::<slug>" — the slug is the part after the separator.
+  if (filters.printSlug) push("print_key LIKE ?", `%::${filters.printSlug}`);
+  if (filters.gradeScope) push("grade_scope = ?", filters.gradeScope);
+  else if (filters.gradeCompany) push("grade_scope LIKE ?", `${filters.gradeCompany}-%`);
+  if (filters.minPriceCents !== undefined) push("price_cents >= ?", filters.minPriceCents);
+  if (filters.maxPriceCents !== undefined) push("price_cents <= ?", filters.maxPriceCents);
+  const whereSql = `WHERE ${where.join(" AND ")}`;
+  try {
+    const countRows = await query<{ total: number }>(`SELECT COUNT(*)::int AS "total" FROM price_sales ${whereSql}`, params);
+    const total = countRows[0]?.total ?? 0;
+    const math = pageMath(total, page, size);
+    const itemParams = [...params, math.pageSize, math.offset];
+    const runRows = async (cols: string): Promise<PriceSaleRow[]> =>
+      query<PriceSaleRow>(
+        `SELECT ${cols} FROM price_sales ${whereSql} ORDER BY sold_at DESC NULLS LAST, fetched_at DESC LIMIT $${itemParams.length - 1} OFFSET $${itemParams.length}`,
+        itemParams,
+      );
+    let rows: PriceSaleRow[];
+    try {
+      rows = await runRows(SALE_COLS);
+    } catch (rowError) {
+      // A pre-025 database has no buyer_premium_cents et al — read
+      // the legacy columns instead of failing the page.
+      if (isDbNotSetupError(rowError) && (rowError as { code?: unknown }).code === "42703") {
+        rows = await runRows(SALE_COLS_LEGACY);
+      } else {
+        throw rowError;
+      }
+    }
+    return { rows, total, page: math.page, pageSize: math.pageSize, totalPages: math.totalPages };
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) return empty;
+    if (isDbNotSetupError(error)) return empty;
     throw error;
   }
 }
