@@ -212,9 +212,14 @@ function CardDesk({
   // jumped-to card needs header (~180px at 390px) + strip (~66px) ≈
   // 246px of clearance, more than 224px. The margin now reads the
   // header's measured height and adds the strip's height (py-2 +
-  // 50px thumb ≈ 66px, rounded to 4.5rem).
+  // 50px thumb ≈ 66px, rounded to 4.5rem). Dec 25: the desktop
+  // scroll-margin override is gone — it was tuned for the strip
+  // sitting at top-16, and with the strip at the measured height at
+  // every width the same formula clears it on desktop too (the
+  // desktop header wraps to two rows, ~101px, so the old 144px
+  // margin would have landed jumped-to cards under the strip).
   return (
-    <li id={`desk-card-${item.key}`} className="scroll-mt-[calc(var(--site-header-height,9rem)+4.5rem)] rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5 lg:scroll-mt-36">
+    <li id={`desk-card-${item.key}`} className="scroll-mt-[calc(var(--site-header-height,9rem)+4.5rem)] rounded-[24px] border border-white/10 bg-[#1c1814]/80 p-3 sm:p-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:gap-5">
         <div inert={hold} className={`${dim} ${columns === 2 ? "w-28 shrink-0 self-start sm:w-32" : "w-28 shrink-0 self-start sm:w-40 lg:w-48"}`}>
           {shown ? (
