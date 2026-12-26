@@ -63,6 +63,7 @@ export type NotificationType =
   | "ticket_created"
   | "favorite_listing"
   | "favorite_sale"
+  | "ebay_listing_watch"
   | "saved_search_listing"
   | "saved_search_sale"
   | "claim_available"

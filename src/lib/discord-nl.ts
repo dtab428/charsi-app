@@ -36,6 +36,13 @@ import {
 } from "./discord-listing-flow";
 import { gradeFromQuery } from "./discord-watch";
 import type { DiscordComponent, DiscordEmbed } from "./discord";
+import {
+  createListingWatch,
+  defaultListingWatchStore,
+  detectListingWatchIntent,
+  listingWatchReplyText,
+  type CreateListingWatchResult,
+} from "./ebay-listing-watch";
 
 /**
  * Natural-language bot (Dan, Dec 24 ~11:52pm): talk to the bot like
@@ -61,7 +68,7 @@ import type { DiscordComponent, DiscordEmbed } from "./discord";
  * public card/market data.
  */
 
-export type NaturalIntent = "popcount" | "cert" | "price" | "lastsold" | "listings" | "card" | "sell" | "ask";
+export type NaturalIntent = "popcount" | "cert" | "price" | "lastsold" | "listings" | "card" | "sell" | "ask" | "watch-listing";
 
 export type NaturalParse = {
   intent: NaturalIntent;
@@ -71,6 +78,8 @@ export type NaturalParse = {
   grader: BotGrader | PopGrader | null;
   /** True when the user asked HOW to sell (answer + link + walkthrough), not just to start one. */
   howTo?: boolean;
+  /** The eBay listing to watch, when the intent is watch-listing. */
+  listingWatch?: { link: string; itemId: string; maxBidCents: number | null; maxError: string | null };
 };
 
 /** What the worker knows about the message beyond its text. */
@@ -128,6 +137,13 @@ function graderFromText(text: string): PopGrader | null {
  * intents, which runAsk carries out deterministically.
  */
 export function detectNaturalIntent(text: string): NaturalParse {
+  // A watch-this-listing message carries an eBay link — that is the
+  // strongest signal in the text, so it wins before any price or
+  // card question the same message might also contain.
+  const listingWatch = detectListingWatchIntent(text);
+  if (listingWatch) {
+    return { intent: "watch-listing", cardQuery: "", grade: null, grader: null, listingWatch };
+  }
   const psaKind = detectPsaQuestion(text);
   if (psaKind === "popcount") {
     return { intent: "popcount", cardQuery: cardQueryFromQuestion(text), grade: gradeFromQuery(text, null), grader: graderFromText(text) ?? "PSA" };
@@ -161,6 +177,8 @@ export type NaturalDeps = {
   lastsold?: (query: string, grade: GradeAsk | "raw" | null, grader: BotGrader | null) => Promise<BotLastsoldResult>;
   listings?: (query: string, grade: GradeAsk | "raw" | null) => Promise<BotListingsResult>;
   card?: (query: string) => Promise<BotCardDetail>;
+  /** Watch one eBay listing. Defaults to the real createListingWatch against the default store. */
+  watchListing?: (userId: string, input: { link: string; maxBidCents: number | null }) => Promise<CreateListingWatchResult>;
   /** The general-AI agent (Gemini + tools). Defaults to runGeneralAsk; the old runAsk path is kept for tests. */
   ask?: (question: string, userId: string | null, seller: DraftSeller | null, aiDeps?: GeneralAskDeps) => Promise<BotAskResult | GeneralAskResult>;
   ai?: GeneralAskDeps;
@@ -174,6 +192,7 @@ export type NaturalResult =
   | { intent: "card"; cardQuery: string; result: BotCardDetail }
   | { intent: "ask"; cardQuery: string; question: string; result: BotAskResult | GeneralAskResult }
   | { intent: "cert"; cardQuery: string }
+  | { intent: "watch-listing"; link: string; maxBidCents: number | null; result: CreateListingWatchResult }
   | { intent: "flow"; reply: string };
 
 /**
@@ -211,6 +230,25 @@ export async function runNaturalLanguage(
 
   const parsed = detectNaturalIntent(text);
   switch (parsed.intent) {
+    case "watch-listing": {
+      const detected = parsed.listingWatch!;
+      if (detected.maxError) {
+        return { intent: "flow", reply: detected.maxError };
+      }
+      if (!userId) {
+        return { intent: "flow", reply: "I can't tell who you are from here — sign in on the site and watch it from your wishlist, or run /watch-listing." };
+      }
+      const run =
+        deps.watchListing ??
+        ((id: string, input: { link: string; maxBidCents: number | null }) =>
+          createListingWatch(id, input, { store: defaultListingWatchStore }));
+      return {
+        intent: "watch-listing",
+        link: detected.link,
+        maxBidCents: detected.maxBidCents,
+        result: await run(userId, { link: detected.link, maxBidCents: detected.maxBidCents }),
+      };
+    }
     case "popcount": {
       const run = deps.popcount ?? ((query, grade, grader) => runPopcountLookup(query, grade, grader));
       return { intent: "popcount", cardQuery: parsed.cardQuery, result: await run(parsed.cardQuery, parsed.grade, parsed.grader ?? "PSA") };
@@ -342,6 +380,8 @@ export function formatNaturalReply(nl: NaturalResult, origin: string, callerId: 
     }
     case "cert":
       return buildPsaAskBody("cert");
+    case "watch-listing":
+      return { content: listingWatchReplyText(nl.result, nl.maxBidCents) };
     case "flow":
       // A listing-walkthrough turn (or its start): plain text, one
       // question at a time. The worker posts it as an ordinary

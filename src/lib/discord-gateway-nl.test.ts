@@ -175,3 +175,95 @@ describe("handleGatewayNaturalLanguage", () => {
     assert.match(sent[0]?.content ?? "", /one question/);
   });
 });
+
+describe("listing-watch progress → edit (Dec 25 ~11:06pm — show the pull, then what it found)", () => {
+  const LINK = "https://www.ebay.com/itm/117581193435";
+  const WATCH_TEXT = `watch this ${LINK}, I want to win it, my max is $500`;
+
+  function watchHarness() {
+    const sent: { channelId: string; content?: string; messageId?: string }[] = [];
+    const edited: { channelId: string; messageId: string; content?: string }[] = [];
+    const canned = {
+      intent: "watch-listing" as const,
+      link: LINK,
+      maxBidCents: 50000,
+      result: {
+        ok: true as const,
+        watch: null,
+        notAuction: true as const,
+        listing: {
+          itemId: "117581193435",
+          title: "Rayquaza C LV.X DP47 Promo 2009 Pokemon Card PSA 8",
+          imageUrl: null,
+          listedAt: "2026-12-25T20:00:00.000Z",
+          endsAt: "2026-12-27T03:00:00.000Z",
+          currentPriceCents: 199900,
+          currency: "USD",
+          bidCount: 2,
+          isAuction: false,
+          cardId: "dpp-DP47",
+          cardName: "Rayquaza C LV.X",
+          printSlug: "holo",
+          gradeCompany: "PSA",
+          grade: "8",
+          note: null,
+        },
+        cardWatch: null,
+        note: "That's a Buy It Now listing, so there's no ending to watch — I added the card to your wishlist instead.",
+      },
+    };
+    const deps: GatewayNlDeps = {
+      fetchMessageFn: (async () => ({ configured: true, ok: false, error: "no fetch" })) as GatewayNlDeps["fetchMessageFn"],
+      runNlFn: (async () => canned) as GatewayNlDeps["runNlFn"],
+      sendFn: (async (channelId: string, _embeds: unknown, _components: unknown, content?: string) => {
+        const messageId = `sent-${sent.length + 1}`;
+        sent.push({ channelId, content, messageId });
+        return { configured: true, ok: true, messageId };
+      }) as GatewayNlDeps["sendFn"],
+      editFn: (async (channelId: string, messageId: string, _embeds: unknown, _components: unknown, content?: string) => {
+        edited.push({ channelId, messageId, content });
+        return { configured: true, ok: true, messageId };
+      }) as GatewayNlDeps["editFn"],
+      flowStore: createMemoryListingFlowStore(),
+    };
+    return { deps, sent, edited };
+  }
+
+  test("a watch message posts 'Pulling…' first, then edits that same message to the result", async () => {
+    const { deps, sent, edited } = watchHarness();
+    const result = await handleGatewayNaturalLanguage(
+      { event: event({ guild_id: null, content: WATCH_TEXT, mentions: [] }), botUserId: BOT_ID, origin: "https://charsi-app.vercel.app" },
+      deps,
+    );
+    assert.equal(result.outcome, "replied");
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]?.content ?? "", /Pulling that listing from eBay/);
+    assert.equal(edited.length, 1);
+    assert.equal(edited[0]?.messageId, sent[0]?.messageId);
+    assert.match(edited[0]?.content ?? "", /Buy It Now/);
+  });
+
+  test("when the edit fails the reply still goes out as a fresh message", async () => {
+    const { deps, sent, edited } = watchHarness();
+    deps.editFn = (async (channelId: string, messageId: string) => {
+      edited.push({ channelId, messageId });
+      return { configured: true, ok: false, error: "gone" };
+    }) as GatewayNlDeps["editFn"];
+    const result = await handleGatewayNaturalLanguage(
+      { event: event({ guild_id: null, content: WATCH_TEXT, mentions: [] }), botUserId: BOT_ID, origin: "https://charsi-app.vercel.app" },
+      deps,
+    );
+    assert.equal(result.outcome, "replied");
+    assert.equal(edited.length, 1);
+    assert.equal(sent.length, 2);
+    assert.match(sent[1]?.content ?? "", /Buy It Now/);
+  });
+
+  test("a plain lookup posts no progress message", async () => {
+    const { deps, sent } = harness();
+    const result = await handleGatewayNaturalLanguage({ event: event(), botUserId: BOT_ID, origin: "https://charsi-app.vercel.app" }, deps);
+    assert.equal(result.outcome, "replied");
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(sent[0]?.content ?? "", /Pulling that listing/);
+  });
+});

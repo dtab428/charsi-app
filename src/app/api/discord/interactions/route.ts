@@ -101,6 +101,13 @@ import {
   type WatchAction,
 } from "@/lib/discord-watch";
 import { getAlertSettings } from "@/lib/favorites-store";
+import { parseEbayItemUrl } from "@/lib/ebay-import";
+import {
+  createListingWatch,
+  defaultListingWatchStore,
+  listingWatchReplyText,
+  watchLabel,
+} from "@/lib/ebay-listing-watch";
 
 /**
  * Discord interactions endpoint (slice 2: /listings + /card, hardened
@@ -233,7 +240,7 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
   // a busy channel's users each get their own budget, and a limited
   // user costs no lookup or store write. Older commands keep their
   // existing behavior.
-  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "drop" || name === "claim" || name === "ticket" || name === "report") {
+  if (name === "watch" || name === "unwatch" || name === "favorite" || name === "unfavorite" || name === "favorites" || name === "alerts" || name === "help" || name === "drop" || name === "claim" || name === "ticket" || name === "report" || name === "watch-listing" || name === "unwatch-listing" || name === "watches") {
     const callerId = interactionUserId(interaction);
     if (callerId && discordLimited(callerId, name)) {
       return Response.json({ type: 4, data: { content: "Slow down — give it a minute before another one." } });
@@ -466,6 +473,9 @@ async function handleCommand(interaction: DiscordInteraction, origin: string, ap
   }
   if (name === "watch" || name === "favorite" || name === "unwatch" || name === "unfavorite") {
     return handleWatchFamily(name, interaction, origin, appId, token);
+  }
+  if (name === "watch-listing" || name === "unwatch-listing" || name === "watches") {
+    return handleListingWatchFamily(name, interaction, origin, appId, token);
   }
   if (name === "favorites") {
     const callerId = interactionUserId(interaction);
@@ -919,6 +929,91 @@ async function handleWatchFamily(
     }
     const removed = await removeFavorite(defaultWatchStore, callerId, card.id, grade);
     return { content: removeConfirmation(favoriteLabel(card.name, grade, null), card.name, removed, action) };
+  };
+  const run = async (send: Deliver) => {
+    try {
+      await send(await work());
+    } catch {
+      await send({ content: LOOKUP_FAILED });
+    }
+  };
+  // Without an interaction token there is no follow-up to send, so
+  // answer inline and accept the wait instead of answering nothing.
+  if (!token) {
+    try {
+      return Response.json({ type: 4, data: await work() });
+    } catch {
+      return Response.json({ type: 4, data: { content: LOOKUP_FAILED } });
+    }
+  }
+  afterCommand(run, appId, token);
+  return Response.json({ type: 5 });
+}
+
+/**
+ * The listing-watch family: /watch-listing (pull one eBay auction and
+ * watch it), /unwatch-listing (stop watching it), /watches (everything
+ * you're watching, listings + cards). The pull is the slow part — the
+ * eBay fetch can take seconds on a cold start — so these ack deferred
+ * like every other lookup command, and the confirmation shows exactly
+ * what was pulled (title, bid, end, matched card), never a bare "done".
+ */
+async function handleListingWatchFamily(
+  action: "watch-listing" | "unwatch-listing" | "watches",
+  interaction: DiscordInteraction,
+  origin: string,
+  appId: string,
+  token: string,
+): Promise<Response> {
+  const options = parseInteractionOptions(interaction.data);
+  const callerId = interactionUserId(interaction);
+  if (!callerId) {
+    return Response.json({ type: 4, data: { content: "I couldn't tell who you are — run the command again." } });
+  }
+  const work = async (): Promise<Record<string, unknown>> => {
+    if (action === "watches") {
+      const [listingWatches, favorites] = await Promise.all([
+        defaultListingWatchStore.listForUser(callerId),
+        listFavorites(defaultWatchStore, callerId),
+      ]);
+      const active = listingWatches.filter((watch) => watch.status === "active");
+      const now = new Date();
+      const lines = [
+        ...(active.length > 0
+          ? ["eBay listings I'm watching:", ...active.map((watch) => `• ${watchLabel(watch, now)} — ${watch.listingUrl}`)]
+          : []),
+        ...(favorites.length > 0 ? [`Cards you're watching: ${favorites.length} — see them at ${origin}/wishlist.`] : []),
+      ];
+      return {
+        content:
+          lines.length > 0
+            ? lines.join("\n")
+            : "You're not watching anything yet. /watch-listing <eBay link> watches one auction; /watch <card> watches a card.",
+      };
+    }
+    if (!options.link?.trim()) {
+      return { content: `Tell me which listing — /${action} needs an eBay link.` };
+    }
+    if (action === "watch-listing") {
+      const parsedMax = parseMaxPrice(options.max);
+      if (parsedMax.error) return { content: parsedMax.error };
+      const result = await createListingWatch(
+        callerId,
+        { link: options.link, maxBidCents: parsedMax.cents },
+        { store: defaultListingWatchStore },
+      );
+      return { content: listingWatchReplyText(result, parsedMax.cents) };
+    }
+    const itemId = parseEbayItemUrl(options.link);
+    if (!itemId) {
+      return { content: "That doesn't look like an eBay listing link — paste the full link from the listing page." };
+    }
+    const existing = await defaultListingWatchStore.getActive(callerId, itemId);
+    if (!existing) return { content: "You're not watching that listing." };
+    await defaultListingWatchStore.update(existing.id, { status: "cancelled", closedAt: new Date().toISOString() });
+    return {
+      content: `Stopped watching “${existing.title}”. Your card watch for it stays on — use /unwatch if you want that off too.`,
+    };
   };
   const run = async (send: Deliver) => {
     try {

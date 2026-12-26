@@ -170,6 +170,24 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     ],
   },
   {
+    name: "watch-listing",
+    description: "Watch one eBay auction — DM before it ends, if it passes your max, and when it ends",
+    options: [
+      { name: "link", description: "The eBay listing link", type: 3, required: true },
+      { name: "max", description: "Your max bid, e.g. $500 (blank = no max)", type: 3, required: false },
+    ],
+  },
+  {
+    name: "unwatch-listing",
+    description: "Stop watching an eBay listing",
+    options: [{ name: "link", description: "The eBay listing link", type: 3, required: true }],
+  },
+  {
+    name: "watches",
+    description: "Everything you're watching — eBay listings and cards",
+    options: [],
+  },
+  {
     name: "alerts",
     description: "Show or change where your listing alerts go",
     options: [
@@ -284,6 +302,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   order: string | undefined;
   category: string | undefined;
   where: string | undefined;
+  link: string | undefined;
+  max: string | undefined;
 } {
   const options = data?.options ?? [];
   const get = (name: string): unknown => options.find((option) => option.name === name)?.value;
@@ -302,6 +322,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
   const order = get("order");
   const category = get("category");
   const where = get("where");
+  const link = get("link");
+  const max = get("max");
   return {
     card: typeof card === "string" ? card : "",
     grade: typeof grade === "string" ? grade : undefined,
@@ -318,6 +340,8 @@ export function parseInteractionOptions(data: DiscordInteraction["data"]): {
     order: typeof order === "string" ? order : undefined,
     category: typeof category === "string" ? category : undefined,
     where: typeof where === "string" ? where : undefined,
+    link: typeof link === "string" ? link : undefined,
+    max: typeof max === "string" ? max : undefined,
   };
 }
 

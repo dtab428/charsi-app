@@ -80,7 +80,7 @@ describe("SLASH_COMMANDS", () => {
   it("registers listings, card, ask, lastsold, and price with the right options", () => {
     assert.deepEqual(
       SLASH_COMMANDS.map((command) => command.name),
-      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "alerts", "help", "favorite", "unfavorite", "favorites", "drop", "claim", "ticket", "report"],
+      ["listings", "card", "ask", "lastsold", "price", "popcount", "watch", "unwatch", "watch-listing", "unwatch-listing", "watches", "alerts", "help", "favorite", "unfavorite", "favorites", "drop", "claim", "ticket", "report"],
     );
     const report = SLASH_COMMANDS.find((command) => command.name === "report");
     assert.equal(report?.options.find((option) => option.name === "message")?.required, true);
@@ -88,6 +88,11 @@ describe("SLASH_COMMANDS", () => {
     const watch = SLASH_COMMANDS.find((command) => command.name === "watch");
     assert.equal(watch?.options.find((option) => option.name === "card")?.required, true);
     assert.equal(watch?.options.find((option) => option.name === "max-price")?.required, false);
+    const watchListing = SLASH_COMMANDS.find((command) => command.name === "watch-listing");
+    assert.equal(watchListing?.options.find((option) => option.name === "link")?.required, true);
+    assert.equal(watchListing?.options.find((option) => option.name === "max")?.required, false);
+    assert.equal(SLASH_COMMANDS.find((command) => command.name === "unwatch-listing")?.options.find((option) => option.name === "link")?.required, true);
+    assert.equal(SLASH_COMMANDS.find((command) => command.name === "watches")?.options.length, 0);
     const alerts = SLASH_COMMANDS.find((command) => command.name === "alerts");
     assert.deepEqual(
       alerts?.options.find((option) => option.name === "setting")?.choices?.map((choice) => choice.value),
@@ -134,7 +139,7 @@ describe("parseInteractionOptions", () => {
           { name: "sort", value: "ending-soonest" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
+      { card: "Karen's Umbreon", grade: "PSA 8", sort: "ending-soonest", question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined, link: undefined, max: undefined },
     );
   });
 
@@ -155,6 +160,8 @@ describe("parseInteractionOptions", () => {
       order: undefined,
       category: undefined,
       where: undefined,
+      link: undefined,
+      max: undefined,
     });
   });
 
@@ -167,7 +174,7 @@ describe("parseInteractionOptions", () => {
           { name: "grader", value: "BGS" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
+      { card: "Karen's Umbreon", grade: "8", sort: undefined, question: "", grader: "BGS", setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined, link: undefined, max: undefined },
     );
   });
 
@@ -179,13 +186,24 @@ describe("parseInteractionOptions", () => {
           { name: "max-price", value: "$1,200" },
         ],
       }),
-      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined },
+      { card: "Karen's Umbreon", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: "$1,200", price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined, link: undefined, max: undefined },
     );
     assert.equal(parseInteractionOptions({ options: [{ name: "setting", value: "discord" }] }).setting, "discord");
   });
 
   it("missing options are empty/undefined", () => {
-    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined });
+    assert.deepEqual(parseInteractionOptions({}), { card: "", grade: undefined, sort: undefined, question: "", grader: undefined, setting: undefined, maxPrice: undefined, price: undefined, stock: undefined, starts: undefined, message: "", listing: undefined, order: undefined, category: undefined, where: undefined, link: undefined, max: undefined });
+  });
+
+  it("pulls the watch-listing link and max out of the option list", () => {
+    const parsed = parseInteractionOptions({
+      options: [
+        { name: "link", value: "https://www.ebay.com/itm/117581193435" },
+        { name: "max", value: "$500" },
+      ],
+    });
+    assert.equal(parsed.link, "https://www.ebay.com/itm/117581193435");
+    assert.equal(parsed.max, "$500");
   });
 
   it("pulls the ticket message and listing out of the option list", () => {
@@ -214,6 +232,8 @@ describe("parseInteractionOptions", () => {
         order: "00000000-0000-4000-8000-000000000002",
         category: "not_received",
         where: undefined,
+        link: undefined,
+        max: undefined,
       },
     );
   });
