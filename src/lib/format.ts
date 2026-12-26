@@ -1,4 +1,17 @@
-/** Sale prices read in light green, on light and dark (Dec 25 — Dan: green attracts the eye to the pertinent info). */
+/**
+ * The sale-price green (Dan Dec 25 ~8:09pm): the price a card actually
+ * sold for — in a Recent Sales row — and the price of a live eBay
+ * listing both render in this light green, so the eye lands on the
+ * pertinent number first. One definition, used by the sales view and
+ * the live feed rows alike, so the two never drift apart. Dark value
+ * is the established in-app light green (#bfe3b8 — the Verified badge
+ * and the under-value tone); the light value is a deep green with real
+ * contrast on a light background. The site is always dark today
+ * (`<html class="dark">`), so the dark value is the one in use — the
+ * light value keeps the class honest if a light theme ever ships.
+ * Market values (comp estimate, market range, % of market) never use
+ * this: they are not sale prices.
+ */
 export const SALE_PRICE_CLASS = "text-[#166534] dark:text-[#bfe3b8]";
 
 const VARIANT_LABELS: Record<string, string> = {
