@@ -1,5 +1,5 @@
 import { DatabaseUnavailableError, dbOne, dbQuery, isDbNotSetupError } from "./db";
-import { fetchGuild, fetchGuildChannels, guildIconUrl } from "./discord-guild";
+import { fetchGuild, fetchGuildChannels, fetchGuildMember, guildIconUrl, leaveGuild } from "./discord-guild";
 import { isSnowflake } from "./discord-scrape";
 
 /**
@@ -18,16 +18,19 @@ import { isSnowflake } from "./discord-scrape";
  *   active vertical schema — vertical (default 'pokemon_cards')
  *   billing / SaaS status — billing_status + pilot_started_at
  *   storefront opt-in — storefront_enabled
- *   enlisting owner — owner_id
+ *   enlisting stakeholder — owner_id (whoever enlists and pays;
+ *     Dec 25 final model: anyone in the server can enlist, the
+ *     enlisting payer IS the stakeholder, only the stakeholder
+ *     manages or removes it)
+ *   bot presence — bot_removed_at (migration 050): stamped when the
+ *     bot is kicked from the guild, so the server is never silently
+ *     listed as live
  *
- * Billing (spec §17.4, decided Dec 23): free 30-day pilot, then $19/month
- * server subscription + 2% per sale, paid by the seller, + Stripe ~2.9%
- * + 30¢ — about 5% total on a sale. The server owner pays ONLY the
- * $19/month subscription, never the per-sale cut. Members use the site
- * free, and paid perks come later.
- * This slice stores the status only. No payment collection, no Stripe
- * subscription calls, no live payments — that is slice 12, and Stripe
- * stays test mode only.
+ * Billing (spec §17.3, decided Dec 23, superseding Dec 22's 1%): free
+ * 30-day pilot, then $19/month server subscription + 2% per sale
+ * through Charsi, paid by the seller. This slice stores the status
+ * only. No payment collection, no Stripe subscription calls, no live
+ * payments — that is slice 12, and Stripe stays test mode only.
  *
  * Degrade pattern (same as the scrape store): every read degrades when
  * migration 019 is not applied yet, so the site keeps working until Dan
@@ -50,9 +53,9 @@ export const TEST_SERVER_GUILD_ID = "1169678288780804176";
 /** Free pilot length in days (spec §17.3). */
 export const PILOT_DAYS = 30;
 
-/** Server subscription once the pilot ends (spec §17.4). Display only — slice 12 collects it. */
+/** Server subscription once the pilot ends (spec §17.3). Display only — slice 12 collects it. */
 export const SERVER_SUBSCRIPTION_MONTHLY_CENTS = 1900;
-/** Per-sale take through Charsi, paid by the seller (spec §17.4). Display only — slice 12 collects it. */
+/** Per-sale take through Charsi (spec §17.3). Display only — slice 12 collects it. */
 export const SERVER_PER_SALE_BPS = 200;
 
 export const SERVER_CATEGORIES = [
@@ -86,7 +89,12 @@ export type GuildBranding = {
 };
 
 export type RoleGating = {
-  /** Discord role ids whose members may manage the storefront (owner always can). */
+  /**
+   * Discord role ids recorded at enlistment. Staff roles no longer
+   * grant manage access (Dec 25 final model: ONLY the stakeholder
+   * manages) — the ids are kept for the Seller-badge / role displays
+   * that read them, not for gating.
+   */
   staffRoleIds: string[];
   /** Role granted as the Seller badge after verification (slice 12 uses it). */
   verifiedSellerRoleId: string | null;
@@ -94,7 +102,7 @@ export type RoleGating = {
   canListRoleIds: string[];
 };
 
-export type BillingStatus = "pilot" | "active" | "past_due" | "cancelled";
+export type BillingStatus = "pilot" | "active" | "past_due" | "canceling" | "cancelled";
 
 export type GuildConfig = {
   guildId: string;
@@ -108,8 +116,16 @@ export type GuildConfig = {
   roleGating: RoleGating;
   billingStatus: BillingStatus;
   pilotStartedAt: string | null;
+  /** True while a cancel-at-period-end is pending (migration 039). */
+  cancelAtPeriodEnd: boolean;
+  /** When paid access ends for a canceling plan; null when unknown (migration 039). */
+  cancelAt: string | null;
+  /** End of the current paid period, when Stripe reported one (migration 039). */
+  currentPeriodEnd: string | null;
   storefrontEnabled: boolean;
   addedAt: string;
+  /** When the bot was last seen kicked out of the guild (migration 050); null while the bot is in. */
+  botRemovedAt: string | null;
 };
 
 export type MonitoredChannel = {
@@ -118,10 +134,31 @@ export type MonitoredChannel = {
   enabled: boolean;
 };
 
-export class NotServerOwnerError extends Error {
+/**
+ * Enlist gate (Dec 25 final model): anyone IN the server can enlist
+ * it — the caller does not need to own the guild. Bot-add needs
+ * Manage Server, but that is Discord's authorize screen, not
+ * Charsi's gate: the bot is added by whoever can, then anyone in
+ * the server can finish enlisting.
+ */
+export class NotServerMemberError extends Error {
   constructor() {
-    super("Only the server owner can enlist this server.");
-    this.name = "NotServerOwnerError";
+    super("You need to be in that server to enlist it.");
+    this.name = "NotServerMemberError";
+  }
+}
+
+/**
+ * A server that is already enlisted (enabled) cannot be enlisted
+ * again — not by its stakeholder, not by anyone else. The caller
+ * gets the storefront / My servers instead of a second row, a second
+ * stakeholder, or a reset pilot. Re-enlisting a REMOVED (disabled)
+ * server is a fresh enlistment and does not throw.
+ */
+export class AlreadyEnlistedError extends Error {
+  constructor() {
+    super("That server is already enlisted on Charsi.");
+    this.name = "AlreadyEnlistedError";
   }
 }
 
@@ -141,7 +178,7 @@ export class GuildNotFoundError extends Error {
 
 export class NotManagerError extends Error {
   constructor() {
-    super("Only the server owner or a staff role can manage this storefront.");
+    super("Only the stakeholder who enlisted this server can manage it.");
     this.name = "NotManagerError";
   }
 }
@@ -265,6 +302,43 @@ export function storefrontStyle(branding: GuildBranding): Record<string, string>
   return style;
 }
 
+/** Pure: the letter a storefront tile shows when a server has no icon at all — first letter or digit of the name, else "?". */
+export function serverInitial(name: string): string {
+  const match = name.match(/[A-Za-z0-9]/);
+  return match ? match[0].toUpperCase() : "?";
+}
+
+/**
+ * The icon a storefront shows (Dan, Dec 25): the server's REAL Discord
+ * avatar first — the picture the owner picked for their server in Discord,
+ * the one users recognize — then a custom branding icon, and a letter tile
+ * only when the server has no avatar at all. Never a generic stock icon.
+ *
+ * Order: (1) the live Discord guild icon, fetched so a server that changes
+ * its avatar picks it up without re-enlisting; (2) branding.iconUrl, but
+ * only when it is a real custom icon — a branding URL pointing at this
+ * guild's Discord CDN slot is an enlistment-time snapshot, and when the
+ * guild read proves the server has no icon that snapshot is stale, so it
+ * is skipped (when the read itself fails the snapshot may still be live,
+ * so it is kept); (3) null — the caller renders a letter tile from
+ * serverInitial(). A slow or failing Discord read falls back after 3s
+ * instead of stalling the page.
+ */
+export async function resolveStorefrontIconUrl(config: Pick<GuildConfig, "guildId"> & { branding: GuildBranding | null }): Promise<string | null> {
+  const guild = await Promise.race([
+    fetchGuild(config.guildId),
+    new Promise<null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 3000);
+      timer.unref?.();
+    }),
+  ]);
+  const discordIcon = guildIconUrl(config.guildId, guild?.icon ?? null);
+  if (discordIcon) return discordIcon;
+  const brandingIcon = config.branding?.iconUrl ?? null;
+  if (guild && brandingIcon?.startsWith(`https://cdn.discordapp.com/icons/${config.guildId}/`)) return null;
+  return brandingIcon;
+}
+
 /** Pure: when the free pilot ends, or null when the server is not on a pilot. */
 export function pilotEndsAt(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">): Date | null {
   if (config.billingStatus !== "pilot" || !config.pilotStartedAt) return null;
@@ -281,12 +355,18 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
 }
 
 /** Pure: one-line billing state for the owner settings page. */
-export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt">, now = new Date()): string {
+export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt" | "cancelAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
     return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale (seller pays)`;
   }
-  if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays)";
+  if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays, ~5% total with Stripe)";
+  if (config.billingStatus === "canceling") {
+    const cancelAt = config.cancelAt ? new Date(config.cancelAt) : null;
+    return cancelAt && !Number.isNaN(cancelAt.getTime())
+      ? `Cancelling — access until ${cancelAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}, then the storefront goes inactive`
+      : "Cancelling at the end of the current paid period, then the storefront goes inactive";
+  }
   if (config.billingStatus === "past_due") return "Past due — update billing to keep the storefront live";
   return "Cancelled";
 }
@@ -305,8 +385,12 @@ export function testServerDefault(): GuildConfig {
     roleGating: { staffRoleIds: [], verifiedSellerRoleId: null, canListRoleIds: [] },
     billingStatus: "active",
     pilotStartedAt: null,
+    cancelAtPeriodEnd: false,
+    cancelAt: null,
+    currentPeriodEnd: null,
     storefrontEnabled: true,
     addedAt: "",
+    botRemovedAt: null,
   };
 }
 
@@ -322,6 +406,10 @@ type GuildRow = {
   role_gating: unknown;
   billing_status: string | null;
   pilot_started_at: Date | string | null;
+  cancel_at_period_end?: boolean | null;
+  cancel_at?: Date | string | null;
+  current_period_end?: Date | string | null;
+  bot_removed_at?: Date | string | null;
   storefront_enabled: boolean | null;
   added_at: Date | string;
 };
@@ -345,10 +433,14 @@ function toGuildConfig(row: GuildRow): GuildConfig {
     vertical: row.vertical || "pokemon_cards",
     branding,
     roleGating,
-    billingStatus: (["pilot", "active", "past_due", "cancelled"].includes(row.billing_status ?? "") ? row.billing_status : "pilot") as BillingStatus,
+    billingStatus: (["pilot", "active", "past_due", "canceling", "cancelled"].includes(row.billing_status ?? "") ? row.billing_status : "pilot") as BillingStatus,
     pilotStartedAt: row.pilot_started_at instanceof Date ? row.pilot_started_at.toISOString() : (row.pilot_started_at ?? null),
+    cancelAtPeriodEnd: row.cancel_at_period_end === true,
+    cancelAt: row.cancel_at instanceof Date ? row.cancel_at.toISOString() : (row.cancel_at ?? null),
+    currentPeriodEnd: row.current_period_end instanceof Date ? row.current_period_end.toISOString() : (row.current_period_end ?? null),
     storefrontEnabled: row.storefront_enabled ?? true,
     addedAt: row.added_at instanceof Date ? row.added_at.toISOString() : String(row.added_at),
+    botRemovedAt: row.bot_removed_at instanceof Date ? row.bot_removed_at.toISOString() : (row.bot_removed_at ?? null),
   };
 }
 
@@ -356,7 +448,26 @@ function toGuildConfig(row: GuildRow): GuildConfig {
 async function getGuildConfigRaw(guildId: string): Promise<GuildConfig | null> {
   try {
     const row = await dbOne<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE guild_id = $1`, [guildId]);
-    return row ? toGuildConfig(row) : null;
+    if (!row) return null;
+    // Migration 039 cancel columns + migration 050 bot_removed_at:
+    // read best-effort in a second query so a pre-039 / pre-050
+    // database still returns the config — folding them into
+    // GUILD_COLS would 42703 the whole read.
+    try {
+      const cancel = await dbOne<{ cancel_at_period_end: boolean | null; cancel_at: Date | string | null; current_period_end: Date | string | null; bot_removed_at: Date | string | null }>(
+        `SELECT cancel_at_period_end, cancel_at, current_period_end, bot_removed_at FROM discord_servers WHERE guild_id = $1`,
+        [guildId],
+      );
+      if (cancel) {
+        row.cancel_at_period_end = cancel.cancel_at_period_end;
+        row.cancel_at = cancel.cancel_at;
+        row.current_period_end = cancel.current_period_end;
+        row.bot_removed_at = cancel.bot_removed_at;
+      }
+    } catch (cancelError) {
+      if (!isDbNotSetupError(cancelError)) throw cancelError;
+    }
+    return toGuildConfig(row);
   } catch (error) {
     if (isDbNotSetupError(error)) return null;
     throw error;
@@ -383,13 +494,59 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfig | nul
   return guildId === TEST_SERVER_GUILD_ID ? testServerDefault() : null;
 }
 
+/**
+ * Bot-removed stamps for a set of guilds, best-effort (migration
+ * 049): one query for the list reads, so listStorefronts /
+ * listServersOwnedBy can show the mark without N extra round trips.
+ * Empty on a pre-050 database — a missing column is a missing mark,
+ * never a failed page.
+ */
+async function readBotRemovedAtMap(guildIds: string[]): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  if (guildIds.length === 0) return map;
+  try {
+    const rows = await dbQuery<{ guild_id: string; bot_removed_at: Date | string | null }>(
+      `SELECT guild_id, bot_removed_at FROM discord_servers WHERE guild_id = ANY($1)`,
+      [guildIds],
+    );
+    for (const row of rows) {
+      map.set(row.guild_id, row.bot_removed_at instanceof Date ? row.bot_removed_at.toISOString() : (row.bot_removed_at ?? null));
+    }
+  } catch (error) {
+    if (!isDbNotSetupError(error)) throw error;
+  }
+  return map;
+}
+
+function withBotRemovedAt(configs: GuildConfig[], removedAt: Map<string, string | null>): GuildConfig[] {
+  return configs.map((config) => (removedAt.has(config.guildId) ? { ...config, botRemovedAt: removedAt.get(config.guildId) ?? null } : config));
+}
+
 /** Enlisted servers with a public storefront, for /servers and the marketplace filter. Pre-019, only the grandfathered test server lists. */
 export async function listStorefronts(): Promise<GuildConfig[]> {
   try {
     const rows = await dbQuery<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE enabled AND storefront_enabled ORDER BY name`);
-    return rows.map(toGuildConfig);
+    const configs = rows.map(toGuildConfig);
+    return withBotRemovedAt(configs, await readBotRemovedAtMap(configs.map((config) => config.guildId)));
   } catch (error) {
     if (isDbNotSetupError(error)) return [testServerDefault()];
+    throw error;
+  }
+}
+
+/**
+ * The servers this user OWNS and has enlisted (slice §35, spec §35) —
+ * the account page's "Your server" section. Ownership is the
+ * owner_id Discord verified at enlistment, not a name match. Empty
+ * before migration 019.
+ */
+export async function listServersOwnedBy(userId: string): Promise<GuildConfig[]> {
+  try {
+    const rows = await dbQuery<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers WHERE enabled AND owner_id = $1 ORDER BY name`, [userId]);
+    const configs = rows.map(toGuildConfig);
+    return withBotRemovedAt(configs, await readBotRemovedAtMap(configs.map((config) => config.guildId)));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
     throw error;
   }
 }
@@ -408,11 +565,26 @@ export async function listMonitoredChannels(guildId: string): Promise<MonitoredC
   }
 }
 
-/** Owner always; otherwise a member holding one of the config's staff roles. `memberRoles` null means the member could not be read — owner-only then. */
-export function canManageServer(userId: string, config: GuildConfig, memberRoles: string[] | null): boolean {
-  if (config.ownerId && config.ownerId === userId) return true;
-  if (!memberRoles) return false;
-  return config.roleGating.staffRoleIds.some((roleId) => memberRoles.includes(roleId));
+/**
+ * Who may SEE / MANAGE a server's billing, settings and setup
+ * (Dec 25 final model, do not relitigate): ONLY the stakeholder —
+ * the user whose id is the row's owner_id, i.e. whoever enlisted and
+ * pays. Not the guild owner (unless they enlisted), not staff-role
+ * holders, not other members. `memberRoles` is accepted for
+ * call-site compatibility and no longer grants anything — the routes
+ * that call this still fetch the member's roles, and dropping the
+ * parameter (plus those fetches) is a follow-up cleanup, not this
+ * slice.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function canManageServer(userId: string, config: GuildConfig, _memberRoles: string[] | null): boolean {
+  return Boolean(config.ownerId) && config.ownerId === userId;
+}
+
+/** The Charsi platform admin (Dan) — ADMIN_DISCORD_USER_ID in Vercel. Empty env var means no admin is configured, never an open pass. */
+export function isCharsiAdmin(userId: string): boolean {
+  const admin = process.env.ADMIN_DISCORD_USER_ID?.trim();
+  return Boolean(admin) && admin === userId;
 }
 
 /**
@@ -440,8 +612,12 @@ export function buildEnlistment(input: {
   const categories = declared.length > 0 ? declared : input.detectedCategories;
   const branding = sanitizeBranding(input.branding);
   if (!branding.iconUrl) branding.iconUrl = guildIconUrl(input.guildId, input.guildIcon);
-  // A re-sign-up never resets billing: a paying server stays paying, a
-  // past-due one stays past-due. A first enlistment starts the free pilot.
+  // Billing on a re-sign-up: an enabled server can no longer
+  // re-enlist at all (AlreadyEnlistedError), so `existing` here is
+  // only ever a REMOVED server — and that is a fresh enlistment with
+  // a fresh pilot, never a resurrection of the old billing. The
+  // caller passes existing: null for that case. A first enlistment
+  // starts the free pilot.
   const billingStatus: BillingStatus = input.existing ? input.existing.billingStatus : "pilot";
   const pilotStartedAt =
     input.existing?.pilotStartedAt ?? (billingStatus === "pilot" ? new Date().toISOString() : null);
@@ -457,7 +633,17 @@ export function buildEnlistment(input: {
 /**
  * Enlist a server — THE one place a server joins the network (sign-up
  * page → POST /api/servers). Verifies the bot is in the guild and the
- * caller owns it, then upserts the discord_servers row.
+ * caller is a member of it, then upserts the discord_servers row.
+ * Whoever enlists and pays becomes THE STAKEHOLDER (owner_id) — the
+ * only person who can see/manage/remove the server afterwards
+ * (Dec 25 final model).
+ *
+ * An already-enlisted (enabled) server throws AlreadyEnlistedError
+ * instead of upserting: no second stakeholder, no billing reset, no
+ * overwritten categories/branding. A REMOVED server re-enlists fresh
+ * — new pilot, new stakeholder, cancel flags cleared, any
+ * bot-removed mark cleared (the bot is provably back: fetchGuild
+ * just succeeded).
  *
  * §25 NOTIFICATION SEAM (slice 22 wires emission in — do not build the
  * notifications table/feed/bell here): enlisting a server is the
@@ -470,11 +656,15 @@ export async function enlistServer(input: { guildId: string; ownerId: string; ca
   if (!isSnowflake(input.guildId)) throw new Error("That server id does not look like a Discord server id.");
   const guild = await fetchGuild(input.guildId);
   if (!guild) throw new BotNotInGuildError();
-  if (!guild.ownerId || guild.ownerId !== input.ownerId) throw new NotServerOwnerError();
+  const member = await fetchGuildMember(input.guildId, input.ownerId);
+  if (!member) throw new NotServerMemberError();
   const channels = await fetchGuildChannels(input.guildId);
   const detected = detectCategoriesFromChannels(channels);
   const existing = await getGuildConfigRaw(input.guildId);
-  const values = buildEnlistment({ ...input, existing, guildIcon: guild.icon, detectedCategories: detected });
+  if (existing?.enabled) throw new AlreadyEnlistedError();
+  // A removed row re-enlists as a brand-new enlistment: pass no
+  // existing billing, so buildEnlistment starts a fresh pilot.
+  const values = buildEnlistment({ ...input, existing: null, guildIcon: guild.icon, detectedCategories: detected });
   const row = await dbOne<GuildRow>(
     `INSERT INTO discord_servers
        (guild_id, name, enabled, owner_id, categories, categories_source, vertical, branding, role_gating, billing_status, pilot_started_at, storefront_enabled)
@@ -488,12 +678,17 @@ export async function enlistServer(input: { guildId: string; ownerId: string; ca
            branding = EXCLUDED.branding,
            billing_status = EXCLUDED.billing_status,
            pilot_started_at = EXCLUDED.pilot_started_at,
+           cancel_at_period_end = FALSE,
+           cancel_at = NULL,
            storefront_enabled = TRUE
      RETURNING ${GUILD_COLS}`,
     [input.guildId, guild.name, input.ownerId, values.categories, values.categoriesSource, JSON.stringify(values.branding), values.billingStatus, values.pilotStartedAt],
   );
   if (!row) throw new Error("Could not save the server.");
-  return { config: toGuildConfig(row), created: !existing };
+  // The bot is back in the guild (fetchGuild just proved it) — clear
+  // any bot-removed mark. Best-effort: pre-050 has no such column.
+  await clearBotRemoved(input.guildId);
+  return { config: toGuildConfig(row), created: !existing || !existing.enabled };
 }
 
 /**
@@ -540,4 +735,141 @@ export async function updateGuildSettings(input: {
     }
   }
   return toGuildConfig(row);
+}
+
+/**
+ * Enlisted (enabled) servers among a set of guild ids, for the join
+ * picker's grayed-out rows: which of the caller's guilds are already
+ * enlisted, by whom, and when. One query — the picker must not do a
+ * round trip per guild. Empty before migration 019.
+ */
+export async function listEnlistedByIds(guildIds: string[]): Promise<{ guildId: string; ownerId: string | null; addedAt: string }[]> {
+  if (guildIds.length === 0) return [];
+  try {
+    const rows = await dbQuery<{ guild_id: string; owner_id: string | null; added_at: Date | string }>(
+      `SELECT guild_id, owner_id, to_char(added_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS added_at
+         FROM discord_servers WHERE enabled AND guild_id = ANY($1) ORDER BY name`,
+      [guildIds],
+    );
+    return rows.map((row) => ({
+      guildId: row.guild_id,
+      ownerId: row.owner_id,
+      addedAt: row.added_at instanceof Date ? row.added_at.toISOString() : String(row.added_at),
+    }));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/** Pure: the grayed-out line on an already-enlisted server — "Already enlisted by @handle on Dec 25, 2026". A null stakeholder (the grandfathered test server, which no one enlisted) names no one. No date when the row has none. */
+export function alreadyEnlistedLine(stakeholderDisplay: string | null, addedAt: string): string {
+  const date = addedAt ? new Date(addedAt) : null;
+  const datePart = date && !Number.isNaN(date.getTime()) ? ` on ${date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : "";
+  if (!stakeholderDisplay?.trim()) return `Already enlisted${datePart}`;
+  return `Already enlisted by ${stakeholderDisplay.trim()}${datePart}`;
+}
+
+/** Pure: the enlist date as the My servers page shows it — "Dec 25, 2026", or "—" when the row has none. */
+export function enlistDateLabel(addedAt: string): string {
+  if (!addedAt) return "—";
+  const date = new Date(addedAt);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/**
+ * Stamp a server bot-removed (migration 050): the bot was kicked
+ * from the guild in Discord. Best-effort — false on a pre-050
+ * database, where the column does not exist yet. Idempotent: a
+ * server already stamped is not re-stamped.
+ */
+export async function markBotRemoved(guildId: string): Promise<boolean> {
+  try {
+    await dbQuery(`UPDATE discord_servers SET bot_removed_at = now() WHERE guild_id = $1 AND bot_removed_at IS NULL`, [guildId]);
+    return true;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/** Clear the bot-removed stamp: the bot is back in the guild (enlistment just proved it, or a live presence check). Best-effort, pre-050-safe. */
+export async function clearBotRemoved(guildId: string): Promise<boolean> {
+  try {
+    await dbQuery(`UPDATE discord_servers SET bot_removed_at = NULL WHERE guild_id = $1 AND bot_removed_at IS NOT NULL`, [guildId]);
+    return true;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Remove ALL of one server's content (Dec 25 final model — when a
+ * server is removed / its subscription ends, its content goes with
+ * it). Shared by unenlistServer and the billing-expiry cron's
+ * expired-cancel path, so both end the same way:
+ * - the bot stops reading the server: its discord_channels rows are
+ *   disabled (the pull joins on s.enabled too, but this is explicit);
+ * - its listings leave the marketplace: live ones flip to 'ended'
+ *   (the same flip markExternalEnded uses — the row stays so order
+ *   history still resolves);
+ * - its server digests are deleted outright.
+ * The discord_servers row itself is NOT deleted — it is the tombstone
+ * (who enlisted, when, what billing was), and deleting it would
+ * break the server_digests FK and the dedupe record. discord_messages
+ * rows are kept for the same reason: they are the pull's seen-set,
+ * and deleting them would re-import old posts as new drafts if the
+ * server ever re-enlists. Returns false when the database is not set
+ * up. NOTE: a live Stripe subscription is NOT cancelled here — there
+ * is no immediate-cancel helper and no live billing exists yet (the
+ * settings cancel is cancel-at-period-end, test-mode only); the DB
+ * billing_status is 'cancelled' and the Stripe immediate-cancel is a
+ * follow-up for the live-billing slice.
+ */
+export async function removeServerContent(guildId: string): Promise<boolean> {
+  try {
+    await dbQuery(`UPDATE discord_channels SET enabled = FALSE WHERE guild_id = $1`, [guildId]);
+    await dbQuery(`UPDATE listings SET status = 'ended' WHERE source_guild_id = $1 AND status IN ('active', 'draft', 'reserved')`, [guildId]);
+    await dbQuery(`DELETE FROM server_digests WHERE guild_id = $1`, [guildId]);
+    return true;
+  } catch (error) {
+    if (isDbNotSetupError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Remove / unsubscribe a server (§38.2 + §35 — every server row needs an
+ * obvious remove action). Stakeholder-only: the server stops being scraped,
+ * its storefront goes dark, billing is cancelled so the $19/mo never bills
+ * again, and ALL of its content is removed (removeServerContent). The row
+ * itself is kept, disabled (reversible — re-enlisting starts fresh).
+ * The bot also LEAVES the Discord server (Dec 25 acceptance test): a
+ * leave that only looks like it worked is not a leave, so the bot must
+ * be verifiably gone from the member list. Returns { removed, botLeft }:
+ * the Charsi-side removal always happens when the gate passes; botLeft
+ * is false when Discord could not be reached or the token is stale, and
+ * the caller must say so plainly instead of claiming the bot left — the
+ * owner can then remove it from Discord themselves (Server Settings →
+ * Members). Returns false when the database is not set up; throws
+ * GuildNotFoundError / NotManagerError otherwise.
+ */
+export async function unenlistServer(guildId: string, userId: string, memberRoles: string[] | null): Promise<{ removed: boolean; botLeft: boolean }> {
+  const existing = await getGuildConfigRaw(guildId);
+  if (!existing) throw new GuildNotFoundError();
+  if (!canManageServer(userId, existing, memberRoles)) throw new NotManagerError();
+  try {
+    await dbQuery(
+      `UPDATE discord_servers SET enabled = FALSE, storefront_enabled = FALSE, billing_status = 'cancelled' WHERE guild_id = $1`,
+      [guildId],
+    );
+    await removeServerContent(guildId);
+    const botLeft = await leaveGuild(guildId);
+    return { removed: true, botLeft };
+  } catch (error) {
+    if (isDbNotSetupError(error)) return { removed: false, botLeft: false };
+    throw error;
+  }
 }

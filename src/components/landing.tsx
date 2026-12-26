@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { AnvilIcon } from "@/components/charsi-icons";
+import { useMe } from "@/components/account-menu";
 
 /**
- * Slice 25 — the logged-out front door. Signed-in users never see this:
- * `src/app/page.tsx` gates on the session and keeps the Desk homepage
- * for them. This page is the sign-up funnel for slice 11, so every CTA
- * points at the owner sign-up flow at /servers/join.
+ * Slice 25 — the animated landing, at /about since Dec 25 (the Desk is
+ * the front door for everyone now, so `src/app/page.tsx` renders the
+ * Desk for signed-in and signed-out visitors alike). This page is the
+ * sign-up funnel for slice 11, so every CTA points at the owner
+ * sign-up flow at /servers/join.
  *
  * The tour animates the feature set from spec §26–§27 with real product
  * behavior, not stock filler. Scenes marked "Live in beta" run in the
@@ -135,9 +138,44 @@ function DiscordMessage({ author, channel, children }: { author: string; channel
   );
 }
 
+/** A tiny four-point star that twinkles — pure SVG + CSS, transform and
+ *  opacity only, so it stays cheap on phones. Staggered durations and
+ *  delays keep the twinkles from syncing into a blink. */
+function Sparkle({
+  size = 16,
+  className = "",
+  style,
+}: {
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <svg
+      className={`landing-sparkle pointer-events-none absolute ${className}`}
+      style={style}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden
+    >
+      <path d="M12 2 L14.5 9.5 L22 12 L14.5 14.5 L12 22 L9.5 14.5 L2 12 L9.5 9.5 Z" />
+    </svg>
+  );
+}
+
 function HeroVisual() {
   return (
-    <div className="relative mx-auto flex min-h-[320px] w-full max-w-[560px] items-center justify-center sm:min-h-[360px]" aria-hidden>
+    <div
+      className="landing-float relative mx-auto flex min-h-[320px] w-full max-w-[560px] items-center justify-center sm:min-h-[360px]"
+      aria-hidden
+    >
+      <Sparkle size={16} className="top-[6%] left-[6%] text-[#f0e2c8]" style={{ animationDuration: "3.2s", animationDelay: "0s" }} />
+      <Sparkle size={12} className="top-[14%] right-[8%] text-white/70" style={{ animationDuration: "2.8s", animationDelay: "1.1s" }} />
+      <Sparkle size={14} className="bottom-[20%] left-[2%] text-[#f0e2c8]/80" style={{ animationDuration: "3.8s", animationDelay: "0.6s" }} />
+      <Sparkle size={18} className="right-[4%] bottom-[6%] text-[#f0e2c8]" style={{ animationDuration: "3.4s", animationDelay: "1.8s" }} />
+      <Sparkle size={10} className="top-[44%] left-[12%] text-white/60" style={{ animationDuration: "2.6s", animationDelay: "2.2s" }} />
       <div className="landing-hero-message absolute inset-x-0 flex flex-col items-center gap-3">
         <DiscordMessage author="harapenyo" channel="buy-sell-trade">
           FS: Karen&rsquo;s Umbreon PSA 8, Japanese VS. Clean copy, front + back photos in thread. $3,697 OBO.
@@ -303,6 +341,14 @@ const HOW_STEPS = [
 
 export function LandingPage() {
   const rootRef = useReveal();
+  // Auth-aware CTAs (§28): the landing lives at /about for everyone —
+  // signed-in users must never see a "Sign in with Discord" button
+  // while signed in. Until the session is known the sign-in CTA still
+  // renders (same as the header's loading state), so the signed-out
+  // first paint is unchanged.
+  const { me, known } = useMe();
+  const signedIn = known && me?.user != null;
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div ref={rootRef} className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
@@ -310,20 +356,76 @@ export function LandingPage() {
           <Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">
             Charsi
           </Link>
-          <div className="flex items-center gap-2">
+          {/* Desktop CTAs (§38.1): hidden below md so the mobile header is
+              one row — the hero below carries both CTAs, so nothing is
+              lost by moving the header's copies into the menu. */}
+          <div className="hidden items-center gap-2 md:flex">
             <Link
               href={JOIN_HREF}
               className="inline-flex h-9 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground"
             >
               Add Charsi to your server
             </Link>
-            <Link
-              href={SIGNIN_HREF}
-              className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
-            >
-              Sign in with Discord
-            </Link>
+            {signedIn ? (
+              <Link
+                href="/"
+                className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
+              >
+                Go to your Desk
+              </Link>
+            ) : (
+              <Link
+                href={SIGNIN_HREF}
+                className="inline-flex h-9 items-center rounded-full border border-white/15 px-3 text-sm hover:bg-white/10"
+              >
+                Sign in with Discord
+              </Link>
+            )}
           </div>
+          {/* Mobile hamburger pill (Dan, Dec 25): bars that animate into
+              an X when open, not the word "Menu" — same treatment as the
+              site header. Bar centers sit 5px apart (2px bar + 3px gap). */}
+          <button
+            type="button"
+            className="inline-flex h-8 items-center rounded-full border border-white/15 px-3 hover:bg-white/10 md:hidden"
+            aria-label={menuOpen ? "Close menu" : "Menu"}
+            aria-expanded={menuOpen}
+            aria-controls="landing-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <span className="flex flex-col items-center gap-[3px]" aria-hidden>
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "translate-y-[5px] rotate-45" : ""}`} />
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "opacity-0" : ""}`} />
+              <span className={`block h-[2px] w-5 rounded bg-[#f3ecdf] transition-all duration-200 ${menuOpen ? "-translate-y-[5px] -rotate-45" : ""}`} />
+            </span>
+          </button>
+          {menuOpen ? (
+            <div id="landing-menu" className="absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-var(--site-header-height,9rem))] flex-col items-start gap-1 overflow-y-auto rounded-b-2xl border border-white/15 bg-[#2e2620] px-4 pt-3 pb-3 shadow-2xl shadow-black/60 md:hidden" onClick={() => setMenuOpen(false)}>
+              {/* Mobile menu panel (Dec 25 contrast fix): a distinct
+                  surface, not the page background — same treatment as the
+                  site menu. The old bg-[#14110e] matched the page, so the
+                  panel had no visible edge and the hero's "See the tour"
+                  pill half-covered under it looked clipped instead of
+                  covered. max-h caps the panel at the viewport (it only
+                  holds two items today, but it must never outgrow the
+                  screen). */}
+              <Link
+                href={JOIN_HREF}
+                className="inline-flex h-9 w-full items-center rounded-lg bg-primary px-2 text-sm font-medium text-primary-foreground"
+              >
+                Add Charsi to your server
+              </Link>
+              {signedIn ? (
+                <Link href="/" className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10">
+                  Go to your Desk
+                </Link>
+              ) : (
+                <Link href={SIGNIN_HREF} className="inline-flex h-9 w-full items-center rounded-lg px-2 text-sm text-[#f3ecdf] hover:bg-white/10">
+                  Sign in with Discord
+                </Link>
+              )}
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -342,9 +444,20 @@ export function LandingPage() {
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link
               href={JOIN_HREF}
-              className="inline-flex h-11 items-center rounded-full bg-primary px-6 text-base font-medium text-primary-foreground"
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-base font-medium text-primary-foreground"
             >
-              Add Charsi to your server
+              <AnvilIcon className="size-5 shrink-0" /> Add Charsi to your server
+            </Link>
+            {/* Try the Desk needs no sign-in (Dec 25, Dan): the Desk is
+                the front door for everyone, so the hero offers it
+                directly. Signing in is still offered in the header, the
+                menu, and the closing CTA — saving to a collection or
+                wishlist is what needs an account, not trying the Desk. */}
+            <Link
+              href="/"
+              className="inline-flex h-11 items-center rounded-full border border-white/15 px-6 text-base hover:bg-white/10"
+            >
+              Try the Desk
             </Link>
             <Link
               href="#tour"
@@ -353,7 +466,7 @@ export function LandingPage() {
               See the tour
             </Link>
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Members use the site free</p>
+          <p className="mt-4 text-sm text-muted-foreground">Free 30-day pilot for server owners · Then $19/mo + 2% per sale, paid by the seller</p>
           <div className="mt-10">
             <HeroVisual />
             <p className="sr-only">
@@ -448,7 +561,10 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-[1200px] px-4 pt-6 pb-16 text-center sm:pb-24">
+        <section className="relative mx-auto max-w-[1200px] px-4 pt-6 pb-16 text-center sm:pb-24">
+          <Sparkle size={16} className="top-[2%] left-[10%] hidden text-[#f0e2c8] sm:block" style={{ animationDuration: "3.4s", animationDelay: "0.4s" }} />
+          <Sparkle size={12} className="top-[8%] right-[12%] hidden text-white/70 sm:block" style={{ animationDuration: "2.9s", animationDelay: "1.5s" }} />
+          <Sparkle size={14} className="top-[22%] left-[20%] hidden text-[#f0e2c8]/80 md:block" style={{ animationDuration: "3.7s", animationDelay: "2.1s" }} />
           <h2 className="landing-reveal mx-auto max-w-2xl font-serif text-4xl leading-tight italic sm:text-5xl">
             Turn your server into a marketplace.
           </h2>
@@ -463,12 +579,21 @@ export function LandingPage() {
             >
               Add Charsi to your server
             </Link>
-            <Link
-              href={SIGNIN_HREF}
-              className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
-            >
-              Sign in with Discord
-            </Link>
+            {signedIn ? (
+              <Link
+                href="/"
+                className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
+              >
+                Go to your Desk
+              </Link>
+            ) : (
+              <Link
+                href={SIGNIN_HREF}
+                className="inline-flex h-12 items-center rounded-full border border-white/15 px-8 text-base hover:bg-white/10"
+              >
+                Sign in with Discord
+              </Link>
+            )}
           </div>
           <p className="mx-auto mt-10 max-w-xl text-xs leading-relaxed text-muted-foreground">
             Tour scenes follow the Charsi feature set. Scenes marked &ldquo;Live in beta&rdquo; run in the test server

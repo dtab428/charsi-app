@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  billingStateForStripeSubscription,
   billingStatusForStripeSubscription,
   billingStatusLabel,
   effectiveBillingStatus,
@@ -16,8 +17,8 @@ import {
   type BillingStatus,
 } from "./server-billing";
 
-// Server subscription (slice 12, spec §17.4): free 30-day pilot, then
-// $19/month + 2% per sale, paid by the seller. Pure state machine — no Stripe, no DB.
+// Server subscription (slice 12, spec §17.3): free 30-day pilot, then
+// $19/month + 2% per sale. Pure state machine — no Stripe, no DB.
 
 describe("decided numbers", () => {
   it("the pilot is 30 days, the subscription is $19/month, the take is 2%", () => {
@@ -56,8 +57,8 @@ describe("pilotEndsAt / pilotDaysLeft", () => {
 });
 
 describe("effectiveBillingStatus", () => {
-  function row(status: BillingStatus, startedAt: string | null) {
-    return { billingStatus: status, pilotStartedAt: startedAt ? new Date(startedAt) : null };
+  function row(status: BillingStatus, startedAt: string | null, cancelAt: string | null = null) {
+    return { billingStatus: status, pilotStartedAt: startedAt ? new Date(startedAt) : null, cancelAt: cancelAt ? new Date(cancelAt) : null };
   }
 
   it("a pilot inside its 30 days stays a pilot", () => {
@@ -78,12 +79,32 @@ describe("effectiveBillingStatus", () => {
   it("a pilot with no start date never expires on a guess", () => {
     assert.equal(effectiveBillingStatus(row("pilot", null), new Date("2027-06-01T00:00:00.000Z")), "pilot");
   });
+
+  it("a canceling plan stays canceling until its cancel_at, then reads as cancelled", () => {
+    assert.equal(
+      effectiveBillingStatus(row("canceling", null, "2027-02-15T00:00:00.000Z"), new Date("2027-02-14T00:00:00.000Z")),
+      "canceling",
+    );
+    assert.equal(
+      effectiveBillingStatus(row("canceling", null, "2027-02-15T00:00:00.000Z"), new Date("2027-02-15T00:00:00.000Z")),
+      "cancelled",
+    );
+    assert.equal(
+      effectiveBillingStatus(row("canceling", null, "2027-02-15T00:00:00.000Z"), new Date("2027-03-01T00:00:00.000Z")),
+      "cancelled",
+    );
+  });
+
+  it("a canceling plan with no cancel_at never flips on a guess", () => {
+    assert.equal(effectiveBillingStatus(row("canceling", null, null), new Date("2027-06-01T00:00:00.000Z")), "canceling");
+  });
 });
 
 describe("isBillingCurrent / billingStatusLabel", () => {
-  it("pilot and active are current; past_due and cancelled are not", () => {
+  it("pilot, active and canceling are current; past_due and cancelled are not", () => {
     assert.equal(isBillingCurrent("pilot"), true);
     assert.equal(isBillingCurrent("active"), true);
+    assert.equal(isBillingCurrent("canceling"), true);
     assert.equal(isBillingCurrent("past_due"), false);
     assert.equal(isBillingCurrent("cancelled"), false);
   });
@@ -95,6 +116,14 @@ describe("isBillingCurrent / billingStatusLabel", () => {
     assert.equal(billingStatusLabel("active"), "Subscribed — $19/month");
     assert.equal(billingStatusLabel("past_due"), "Payment past due");
     assert.equal(billingStatusLabel("cancelled"), "Subscription cancelled");
+  });
+
+  it("a canceling plan names its end date, or the period when the date is unknown", () => {
+    assert.equal(
+      billingStatusLabel("canceling", null, new Date("2027-02-15T00:00:00.000Z")),
+      "Cancelling — access until February 15, 2027",
+    );
+    assert.equal(billingStatusLabel("canceling", null, null), "Cancelling at the end of the current paid period");
   });
 });
 
@@ -118,5 +147,46 @@ describe("billingStatusForStripeSubscription", () => {
     assert.equal(billingStatusForStripeSubscription("incomplete"), null);
     assert.equal(billingStatusForStripeSubscription("paused"), null);
     assert.equal(billingStatusForStripeSubscription(""), null);
+  });
+});
+
+describe("billingStateForStripeSubscription", () => {
+  it("an active subscription with cancel_at_period_end records as canceling, with its dates", () => {
+    const state = billingStateForStripeSubscription({
+      status: "active",
+      cancel_at_period_end: true,
+      cancel_at: 1790000000,
+      current_period_end: 1790000000,
+    });
+    assert.deepEqual(state, {
+      status: "canceling",
+      cancelAtPeriodEnd: true,
+      cancelAt: new Date(1790000000 * 1000),
+      currentPeriodEnd: new Date(1790000000 * 1000),
+    });
+  });
+
+  it("an active subscription without the flag records as active, cancel flags clear", () => {
+    const state = billingStateForStripeSubscription({ status: "active", cancel_at_period_end: false, current_period_end: 1790000000 });
+    assert.deepEqual(state, {
+      status: "active",
+      cancelAtPeriodEnd: false,
+      cancelAt: new Date(1790000000 * 1000),
+      currentPeriodEnd: new Date(1790000000 * 1000),
+    });
+  });
+
+  it("a canceled subscription clears the cancel flags", () => {
+    assert.deepEqual(billingStateForStripeSubscription({ status: "canceled", cancel_at_period_end: true }), {
+      status: "cancelled",
+      cancelAtPeriodEnd: false,
+      cancelAt: null,
+      currentPeriodEnd: null,
+    });
+  });
+
+  it("incomplete and unknown statuses cause no transition", () => {
+    assert.equal(billingStateForStripeSubscription({ status: "incomplete" }), null);
+    assert.equal(billingStateForStripeSubscription({ status: "paused" }), null);
   });
 });

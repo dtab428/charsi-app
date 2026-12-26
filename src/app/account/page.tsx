@@ -1,151 +1,73 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { AccountMenu, SiteHeader } from "@/components/account-menu";
-import { CancelListingButton } from "@/components/cancel-listing-button";
-import { DatabaseSetupNotice } from "@/components/listings";
-import { PayoutsSection } from "@/components/payouts-section";
-import { Button } from "@/components/ui/button";
-import { getBankLast4, getConnectAccount } from "@/lib/connect";
+import { SignInButton, SignOutButton, SiteHeader } from "@/components/account-menu";
+import { AccountTabs } from "@/components/account-tabs";
+import { CurrencySelect } from "@/components/currency";
+import { AccountAnchorRedirect } from "@/components/account-anchor-redirect";
+import { ListRow, ListRowAside, ListRowBody, ListRowMeta, ListRowMetaText, ListRowTile, ListRowTitle, ListRows } from "@/components/list-row";
+import { Tooltip } from "@/components/tooltip";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
-import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
-import { money } from "@/lib/format";
-import { listBuyerOffers, listListings } from "@/lib/marketplace-store";
-import { listOrdersForUser } from "@/lib/order-store";
-import { listSharedServers } from "@/lib/seller-loop";
-import type { Order } from "@/lib/orders";
+import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
+import { getAnnounceSellerName } from "@/lib/user-preferences";
+import { getBankLast4, getConnectAccount } from "@/lib/connect";
+import { getGuildConfig } from "@/lib/guild-config";
+import { getNotificationPreferences } from "@/lib/notifications";
 import { discordAccountAgeDays } from "@/lib/reputation";
-import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
-import { feeFramingLine } from "@/lib/server-billing";
-import { SEED_ORDERS, SEED_ORDERS_NOTE } from "@/lib/seed-orders";
+import { accountAgeLabel } from "@/lib/reputation-pure";
+import { getSellerBadge, sellerBadgeLine } from "@/lib/seller-badge";
+import { listConnectedAccounts, SOCIAL_PROVIDERS } from "@/lib/social-accounts";
+import { listSharedServers } from "@/lib/seller-loop";
 import { currentUser } from "@/lib/session";
-import { stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Account · Charsi" };
 
-const ALERT_NOTICES: Record<string, string> = {
-  saved: "Alerts saved. You’ll get one message when a card on your wishlist gets a new listing.",
-  disabled: "Listing alerts turned off.",
-  invalid: "Enter a valid email address.",
-  error: "Alerts live in the database, which isn’t configured yet.",
-};
-// "saved-nochannel" is not in ALERT_NOTICES: it gets its own banner below
-// instead of a one-line note, because the email saved but the channel choice
-// did not — and that must be impossible to miss.
-
-const BADGE_NOTICES: Record<string, string> = {
-  granted: "Seller badge granted — it shows on your listings and in Discord alerts.",
-  already: "You already have the Seller badge.",
-  "too-new": "Your Discord account needs to be at least 30 days old before the Seller badge is available.",
-  "unknown-age": "Charsi could not read your Discord account age, so the Seller badge is not available yet.",
-  attestation: "Confirm the attestation to get the Seller badge.",
-  error: "The Seller badge needs the database update (migration 020) before it can be granted.",
-};
-
-
-
-const PAYOUT_NOTICES: Record<string, string> = {
-  done: "Thanks — payout setup is complete on Stripe’s side. The status below can take a moment to update.",
-  refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
-};
-
-const ANNOUNCE_NOTICES: Record<string, string> = {
-  saved: "Saved. Your name will be shown on sale announcements from now on.",
-  "saved-off": "Saved. Sale announcements will name the card and price only, never you.",
-  "needs-update": "That choice needs the database update (migration 017) before it can be saved.",
-  error: "That didn’t save right now.",
-};
-
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ alerts?: string; payouts?: string; announce?: string }> }) {
+/**
+ * Account hub (IA restructure slice 3): /account stops being a
+ * settings page and becomes a slim hub — identity card + one summary
+ * row per area, each linking to the page that manages it. The ten
+ * sections became four focused pages (Notifications in slice 1,
+ * Payouts in slice 2, Connected accounts in this slice, Servers
+ * already at /servers/my), the Seller badge moved to the Seller
+ * Dashboard, and Support is a link row. Nothing on the hub has a
+ * save button except the currency select. No info lost: every
+ * section/control on the old page has a named home (see the
+ * per-row comments below).
+ */
+export default async function AccountPage() {
   const user = await currentUser();
-  const { alerts, payouts, announce } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
+        <AccountAnchorRedirect />
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Account</h1>
-          <p className="mt-2 text-sm text-[#b3a694]">Your listings, your offers, and your order history.</p>
+          <p className="mt-2 text-sm text-[#b3a694]">Who you&apos;re signed in as, and the state of payouts, servers, notifications, connected accounts, and your seller badge — each one tap from the page that manages it.</p>
         </div>
-        <BadgeNotice searchParams={searchParams} />
+        <AccountTabs current="settings" />
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">Sign in with Discord to see your account.</p>
-            <AccountMenu />
+            <SignInButton />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} alertsOutcome={alerts ?? null} alertsNotice={alerts ? (ALERT_NOTICES[alerts] ?? null) : null} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} announceNotice={announce ? (ANNOUNCE_NOTICES[announce] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} />
         )}
       </main>
     </div>
   );
 }
 
-/** Save the alert email + channel from the account-page form, then reload with a one-line notice. */
-async function saveAlertEmail(formData: FormData) {
-  "use server";
-  const user = await currentUser();
-  if (!user) redirect("/account?alerts=error");
-  const enabled = formData.get("enabled") === "on";
-  const email = validateAlertEmail(formData.get("email"));
-  const channel: AlertChannel | null = parseAlertChannel(formData.get("channel"));
-  let outcome: "saved" | "saved-nochannel" | "disabled" | "invalid" | "error";
-  try {
-    if (!email) {
-      // No (valid) email typed: the only thing left to do is turn off a saved address.
-      if (!enabled && (await setAlertsEnabled(user.id, false))) outcome = "disabled";
-      else outcome = "invalid";
-    } else {
-      await upsertAlertSettings(user.id, email, enabled);
-      outcome = enabled ? "saved" : "disabled";
-    }
-    // Channel choice is separate (migration 010): a missing column never
-    // blocks the email save — the user just stays on email.
-    if (outcome === "saved" && channel) {
-      if (!(await setAlertChannel(user.id, channel))) outcome = "saved-nochannel";
-    }
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) outcome = "error";
-    else throw error;
-  }
-  redirect(`/account?alerts=${outcome}`);
-}
-
-/** Save the sales-announcement name consent (slice 10): off by default, the seller opts in. */
-async function saveAnnouncementConsent(formData: FormData) {
-  "use server";
-  const user = await currentUser();
-  if (!user) redirect("/account?announce=error");
-  const consented = formData.get("announce_seller_name") === "on";
-  try {
-    const saved = await setAnnounceSellerName(user.id, consented);
-    redirect(`/account?announce=${saved ? (consented ? "saved" : "saved-off") : "needs-update"}`);
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) redirect("/account?announce=error");
-    throw error;
-  }
-}
-
-async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payoutsNotice, announceNotice }: { userId: string; userName: string; alertsOutcome: string | null; alertsNotice: string | null; payoutsNotice: string | null; announceNotice: string | null }) {
-  let listings = null as Awaited<ReturnType<typeof listListings>> | null;
-  let offers = null as Awaited<ReturnType<typeof listBuyerOffers>> | null;
-  let unconfigured = false;
-  try {
-    [listings, offers] = await Promise.all([listListings({ sellerId: userId, status: "all", limit: 50 }), listBuyerOffers(userId)]);
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) unconfigured = true;
-    else throw error;
-  }
-  const stripe = stripeStatus();
+async function AccountBody({ userId, userName }: { userId: string; userName: string }) {
+  // Notification settings now live on /account/notifications (IA
+  // restructure slice 1) — this page only reads them to render the
+  // one-line summary row that links there. No forms, no saves here.
   let alertSettings = null as Awaited<ReturnType<typeof getAlertSettings>> | null;
-  let alertsUnconfigured = false;
   try {
     alertSettings = await getAlertSettings(userId);
   } catch (error) {
-    if (error instanceof DatabaseUnavailableError) alertsUnconfigured = true;
-    else throw error;
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
   // Channel choice reads as 'email' until migration 010 is applied.
   const alertChannel = await getAlertChannel(userId);
@@ -156,13 +78,20 @@ async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payo
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
-  // Payouts (migration 009) and real orders: both read as "not set up"
-  // when the tables aren't there yet, never an error page.
-  let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
-  let realOrders: Order[] = [];
+  // Slice 22: notification channel toggles read as defaults until
+  // migration 035 is applied — DM on, everything else off.
+  let notificationPrefs = null as Awaited<ReturnType<typeof getNotificationPreferences>> | null;
+  try {
+    notificationPrefs = await getNotificationPreferences(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
   // Slice 12: the Seller badge. Reads as "no badge" until migration
-  // 020 is applied — never an error page. Account age comes from the
-  // Discord snowflake itself (reputation.ts), so no lookup is needed.
+  // 020 is applied — never an error page. The grant flow and the
+  // eligibility explainer live on the Seller Dashboard now (IA slice
+  // 3) — this page only reads the badge to render the one-line
+  // status row that links there. Account age comes from the Discord
+  // snowflake itself (reputation.ts), so no lookup is needed.
   let sellerBadge = null as Awaited<ReturnType<typeof getSellerBadge>> | null;
   let sellerAccountAgeDays: number | null = null;
   try {
@@ -171,32 +100,120 @@ async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payo
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
-  const sellerBadgeEligibility = badgeEligibility({ accountAgeDays: sellerAccountAgeDays, attested: false, alreadyBadged: sellerBadge !== null });
+  // Spec §36.2: connected social accounts. Empty until migration 046
+  // is applied — never an error page. The link/verify/unlink forms
+  // live on /account/connected now (IA slice 3) — this page only
+  // reads them to render the one-line summary row that links there.
+  let connectedAccounts: Awaited<ReturnType<typeof listConnectedAccounts>> = [];
+  try {
+    connectedAccounts = await listConnectedAccounts(userId);
+  } catch (error) {
+    if (!(error instanceof DatabaseUnavailableError)) throw error;
+  }
+  // Payouts (migration 009) now live on /account/payouts (IA
+  // restructure slice 2) — this page only reads the Connect state to
+  // render the one-line summary row that links there. No forms, no
+  // saves here. Reads as "not set up" when the table isn't there yet,
+  // never an error page — exactly like the section used to render.
+  // The refresh-on-landing re-read lives on the payouts page now:
+  // Stripe sends the seller back there (?payouts=done / refresh),
+  // not here.
+  let payoutsState = null as { status: string; bankLast4: string | null } | null;
   try {
     const connect = await getConnectAccount(userId);
     if (connect) {
       const bankLast4 = connect.onboardingStatus === "ready" ? await getBankLast4(userId) : null;
-      payoutsInitial = {
-        status: connect.onboardingStatus,
-        chargesEnabled: connect.chargesEnabled,
-        payoutsEnabled: connect.payoutsEnabled,
-        detailsSubmitted: connect.detailsSubmitted,
-        bankLast4,
-      };
+      payoutsState = { status: connect.onboardingStatus, bankLast4 };
     }
-    realOrders = await listOrdersForUser(userId);
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
   // Slice 17 (§26 B4): the enlisted Discord servers this user shares
-  // with Charsi, refreshed at every sign-in. A member in several
-  // servers sees all of them. Empty before migration 018.
+  // with Charsi. The full management UI — billing, channels the bot
+  // reads, cancel, remove, leave — lives on /servers/my only (IA
+  // slice 3 deleted the account-page copy); this page only reads
+  // each server's stakeholder/member role to render the one-line
+  // summary row that links there. Empty before migration 018.
   let sharedServers: Awaited<ReturnType<typeof listSharedServers>> = [];
   try {
     sharedServers = await listSharedServers(userId);
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
+  const serverRoleLabels: string[] = [];
+  for (const server of sharedServers) {
+    let isOwner: boolean | null = null;
+    try {
+      const config = await getGuildConfig(server.guildId);
+      isOwner = config?.ownerId != null ? config.ownerId === userId : null;
+    } catch (error) {
+      if (!(error instanceof DatabaseUnavailableError)) throw error;
+    }
+    serverRoleLabels.push(isOwner === null ? server.name : `${server.name} (${isOwner ? "stakeholder" : "member"})`);
+  }
+
+  // One-line notification state for the summary row (IA slice 1):
+  // alerts on/off + channel, DM/email channels, how many kinds are
+  // muted, and whether the seller's name shows on announcements.
+  // Anything unreadable just drops out of the line — the row still
+  // links to the page that manages it.
+  const notificationSummaryParts: string[] = [];
+  if (notificationPrefs === null) {
+    notificationSummaryParts.push("Settings unavailable right now");
+  } else {
+    notificationSummaryParts.push(notificationPrefs.discordDm ? "Discord DM on" : "Discord DM off");
+    notificationSummaryParts.push(notificationPrefs.email ? "Email on" : "Email off");
+    if (notificationPrefs.mutedTypes.length > 0) {
+      notificationSummaryParts.push(`${notificationPrefs.mutedTypes.length} muted`);
+    }
+  }
+  if (alertSettings) {
+    const channelLabel = alertChannel === "discord" ? "Discord DM" : alertChannel === "both" ? "email + Discord DM" : "email";
+    notificationSummaryParts.push(alertSettings.enabled ? `Wishlist alerts on (${channelLabel})` : "Wishlist alerts off");
+  }
+  notificationSummaryParts.push(announceSellerName ? "Name shown on announcements" : "Name hidden on announcements");
+  const notificationSummary = notificationSummaryParts.join(" · ");
+
+  // One-line payout state for the summary row (IA slice 2): the same
+  // status the payouts section renders, in a few words. An unreadable or
+  // missing row reads as "not set up", exactly like the section did —
+  // the row still links to the page that manages it.
+  const payoutSummary =
+    payoutsState?.status === "ready"
+      ? `Payouts ready${payoutsState.bankLast4 ? ` · bank ••${payoutsState.bankLast4}` : ""}`
+      : payoutsState?.status === "pending"
+        ? "Verification in progress"
+        : payoutsState?.status === "incomplete"
+          ? "Payout setup isn't finished yet"
+          : "Not set up — Connect your bank to get paid";
+
+  // One-line servers state for the summary row (IA slice 3): how many
+  // servers, each with the viewer's role in it. The full cards —
+  // billing, channels, cancel, remove, leave — live on /servers/my.
+  const serversSummary =
+    serverRoleLabels.length === 0
+      ? "No servers yet — enlist one to sell from Discord"
+      : `${serverRoleLabels.length} ${serverRoleLabels.length === 1 ? "server" : "servers"} · ${serverRoleLabels.join(", ")}`;
+
+  // One-line connected-accounts state for the summary row (IA slice 3):
+  // how many linked, each with its platform and handle. The
+  // link/verify/unlink forms live on /account/connected.
+  const connectedSummary =
+    connectedAccounts.length === 0
+      ? "No accounts linked yet — link Reddit, Instagram, X, Facebook, or eBay"
+      : `${connectedAccounts.length} linked · ${connectedAccounts
+          .map((account) => `${SOCIAL_PROVIDERS.find((p) => p.id === account.provider)?.label ?? account.provider} · ${account.displayHandle}`)
+          .join(", ")}`;
+
+  // One-line seller-badge state for the summary row (IA slice 3): the
+  // same line the badge card shows, or the nudge to get one. The
+  // grant flow and explainer live on the Seller Dashboard.
+  const badgeSummary = sellerBadge ? sellerBadgeLine(sellerBadge) : "No Seller badge yet — verify on your seller dashboard";
+
+  // Identity: Discord account age in plain words, from the snowflake.
+  // Unknown age just drops the line — the name still shows.
+  const accountAge = sellerAccountAgeDays === null ? null : accountAgeLabel(sellerAccountAgeDays);
+  const accountAgeLine = accountAge === null ? null : `Discord account ${accountAge} old`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -205,270 +222,127 @@ async function AccountBody({ userId, userName, alertsOutcome, alertsNotice, payo
         <p className="text-sm text-[#f3ecdf]">
           {userName} · Discord
         </p>
-        <p className="mt-2 text-sm text-[#b3a694]">
-          Stripe:{" "}
-          {stripe === "test"
-            ? "connected in test mode — checkouts open a test page and no real money moves."
-            : stripe === "live"
-              ? "connected in live mode — checkouts take real payments."
-              : stripe === "mismatched"
-                ? "the Stripe key doesn’t match this environment. Production needs a live key (sk_live_…); everywhere else needs a test key (sk_test_…)."
-                : "not connected. Set STRIPE_SECRET_KEY in Vercel to try checkout."}
-        </p>
-        <p className="mt-2 text-sm text-[#b3a694]">
-          Selling?{" "}
-          <Link href="/account/seller" className="text-[#ecd0ab] hover:underline">
-            Open your seller dashboard
-          </Link>{" "}
-          — revenue, coupons, your referral link, and giveaways.
-        </p>
+        {accountAgeLine ? <p className="mt-1 text-sm text-[#b3a694]">{accountAgeLine}</p> : null}
+        <div className="mt-3">
+          <SignOutButton />
+        </div>
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
-        {sharedServers.length > 0 ? (
-          <>
-            <ul className="flex flex-col gap-1">
-              {sharedServers.map((server) => (
-                <li key={server.guildId} className="text-sm text-[#f3ecdf]">
-                  {server.name}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-sm text-[#b3a694]">
-              Servers you share with Charsi. Listings from your posts in these servers show up under My listings — signing in is the claim: they’re yours to review and publish.
-            </p>
-          </>
-        ) : (
-          <p className="text-sm text-[#b3a694]">
-            You don’t share a Charsi server yet. Once the Charsi bot is in a server you’re in, it shows up here — and listings from your posts there show up under My listings.
-          </p>
-        )}
-      </section>
-
-      <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Seller badge</h3>
-        {sellerBadge ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
-            <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the badge are never sold to individual users.</p>
-          </div>
-        ) : (
-          <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
-            <p className="text-sm text-[#b3a694]">
-              {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — roles and the badge are never sold to individual users — and it is a trust signal, not a guarantee.
-            </p>
-            <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
-            <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
-              <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
-            </label>
-            <Button type="submit">Verify me as a seller</Button>
-          </form>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Listing alerts</h3>
-        {alertsOutcome === "saved-nochannel" ? (
-          <div role="alert" className="mb-4 rounded-xl border-2 border-amber-400/70 bg-amber-400/15 p-4">
-            <p className="text-base font-bold text-[#ffd98a]">Your channel choice did NOT save — alerts are still set to email.</p>
-            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
-              Your email was saved, but the Discord choice could not be saved yet: the alerts table needs the database update (migration 010) applied in Neon first. Until then, alerts will go to your email, not Discord.
-            </p>
-            <p className="mt-2 text-sm leading-relaxed text-[#f3ecdf]">
-              To fix it, paste migration 010 into Neon, then come back here, pick your channel again, and save.
-            </p>
-          </div>
-        ) : null}
-        {alertsUnconfigured ? (
-          <p className="text-sm text-[#b3a694]">Alerts live in the database, which isn’t configured yet.</p>
-        ) : (
-          <form action={saveAlertEmail} className="flex flex-col items-start gap-3">
-            <p className="text-sm text-[#b3a694]">
-              Get one message when a card on your wishlist gets a new listing. Discord sign-in doesn’t share your email, so type the address to use — it stays the fallback when a Discord DM can’t be delivered.
-            </p>
-            <label className="flex w-full max-w-sm flex-col gap-1 text-sm text-[#f3ecdf]">
-              Email for alerts
-              <input
-                type="email"
-                name="email"
-                required={!alertSettings?.email}
-                defaultValue={alertSettings?.email ?? ""}
-                placeholder="you@example.com"
-                className="h-10 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf]"
-              />
-            </label>
-            <fieldset className="flex flex-col gap-2 text-sm text-[#f3ecdf]">
-              <legend className="text-[#f3ecdf]">Where to send alerts</legend>
-              <label className="flex items-center gap-2">
-                <input type="radio" name="channel" value="email" defaultChecked={alertChannel === "email"} />
-                Email
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="radio" name="channel" value="discord" defaultChecked={alertChannel === "discord"} />
-                Discord DM from the Charsi bot
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="radio" name="channel" value="both" defaultChecked={alertChannel === "both"} />
-                Both email and Discord DM
-              </label>
-              <p className="text-xs text-[#b3a694]">Discord DMs need you to share a server with the Charsi bot (LowPopping). If a DM can’t be delivered, the email goes out instead.</p>
-            </fieldset>
-            <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
-              <input type="checkbox" name="enabled" defaultChecked={alertSettings?.enabled ?? true} />
-              Send me alerts about new listings
-            </label>
-            {alertsNotice ? <p className="text-sm text-[#ecd0ab]">{alertsNotice}</p> : null}
-            <Button type="submit">Save alerts</Button>
-          </form>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Sales announcements</h3>
-        <form action={saveAnnouncementConsent} className="flex flex-col items-start gap-3">
-          <p className="text-sm text-[#b3a694]">
-            When one of your cards sells on Charsi, the bot posts it to the announcements channel — card and price. Your name is only shown if you opt in here.
-          </p>
-          <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
-            <input type="checkbox" name="announce_seller_name" defaultChecked={announceSellerName} />
-            Show my name on sale announcements
-          </label>
-          {announceNotice ? <p className="text-sm text-[#ecd0ab]">{announceNotice}</p> : null}
-          <Button type="submit">Save announcements</Button>
-        </form>
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My listings</h3>
-        {unconfigured ? (
-          <DatabaseSetupNotice />
-        ) : listings && listings.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {listings.map((listing) => (
-              <li key={listing.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>
-                  <Link href={`/listings/${listing.id}`} className="text-[#f3ecdf] hover:underline">
-                    {listing.card?.name ?? listing.cardId} · {listing.printLabel}
-                  </Link>{" "}
-                  <span className="text-[#b3a694]">
-                    {money(listing.priceCents / 100, "USD")} · {listing.status}
-                    {listing.status === "draft" ? " — review to publish" : ""}
-                  </span>
-                </span>
-                {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[#b3a694]">No listings yet. List a copy from your collection.</p>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">My offers</h3>
-        {unconfigured ? (
-          <p className="text-sm text-[#b3a694]">Offers live in the database, which isn’t configured yet.</p>
-        ) : offers && offers.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {offers.map((offer) => (
-              <li key={offer.id} className="text-sm">
-                <Link href={`/listings/${offer.listingId}`} className="text-[#f3ecdf] hover:underline">
-                  {money(offer.amountCents / 100, "USD")}
-                </Link>{" "}
-                <span className="text-[#b3a694]">· {offer.status}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[#b3a694]">No offers yet.</p>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Order history</h3>
-        {realOrders.length > 0 ? (
-          <ul className="flex flex-col gap-3">
-            {realOrders.map((order) => (
-              <li key={order.id}>
-                <Link
-                  href={`/account/orders/${order.id}`}
-                  className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
-                >
-                  <span className="text-[#f3ecdf]">
-                    {order.cardName} · {order.printLabel}{" "}
-                    <span className="text-[#b3a694]">
-                      {order.role === "sold" ? "sold" : "bought"} · {order.date}
-                    </span>
-                  </span>
-                  <span className="flex items-baseline gap-3">
-                    <span className="text-xs text-[#b3a694]">{order.status}</span>
-                    <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mb-3 text-sm text-[#b3a694]">No real orders yet.</p>
-        )}
-        <p className="mb-3 text-xs text-[#b3a694]">{SEED_ORDERS_NOTE}</p>
-        <ul className="flex flex-col gap-3">
-          {SEED_ORDERS.map((order) => (
-            <li key={order.id}>
-              <Link
-                href={`/account/orders/${order.id}`}
-                className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/5"
-              >
-                <span className="text-[#f3ecdf]">
-                  {order.cardName} · {order.printLabel}{" "}
-                  <span className="text-[#b3a694]">
-                    {order.role === "sold" ? "sold" : "bought"} · {order.date}
-                  </span>
-                </span>
-                <span className="flex items-baseline gap-3">
-                  <span className="text-xs text-[#b3a694]">{order.status}</span>
-                  <span className="font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
-                </span>
+        <ListRows>
+          <ListRow>
+            <ListRowTile label="Bank" />
+            <ListRowBody>
+              <ListRowTitle>Payouts</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{payoutSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/account/payouts" className="text-[#ecd0ab] hover:underline">
+                Manage →
               </Link>
-            </li>
-          ))}
-        </ul>
+            </ListRowAside>
+          </ListRow>
+          <ListRow>
+            <ListRowTile label="Server" />
+            <ListRowBody>
+              {/* IA slice 5 (§4.4): the fee math lives in the "Plan pricing"
+                  tooltip on this row, one tap away — the hub row itself
+                  never carried the fee line, so this is the hub's copy
+                  of the same wording the server surfaces carry. */}
+              <ListRowTitle>
+                Servers{" "}
+                <Tooltip label="Plan pricing">$19/mo + 2% per sale (seller pays, ~5% total with Stripe).</Tooltip>
+              </ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{serversSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/servers/my" className="text-[#ecd0ab] hover:underline">
+                Manage →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+          <ListRow>
+            <ListRowTile label="Alerts" />
+            <ListRowBody>
+              <ListRowTitle>Notifications</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{notificationSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/account/notifications" className="text-[#ecd0ab] hover:underline">
+                Manage →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+          <ListRow>
+            <ListRowTile label="Social" />
+            <ListRowBody>
+              <ListRowTitle>Connected accounts</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{connectedSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/account/connected" className="text-[#ecd0ab] hover:underline">
+                Manage →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+          <ListRow>
+            <ListRowTile label="Badge" />
+            <ListRowBody>
+              <ListRowTitle>Seller badge</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{badgeSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/account/seller#seller-badge" className="text-[#ecd0ab] hover:underline">
+                View →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+          {/* Display currency (Dan, Dec 25): the persistent home for the
+              preference — the header switcher stays, but this is where it
+              lives as a setting. IA slice 5 (§4.4): the "checkout always
+              charges in USD" line lives in the tooltip on the row, not as
+              a visible paragraph — same wording, one tap away. Saved in the
+              browser (localStorage), so it follows this device, not the
+              account — cross-device persistence is a known gap, not a bug
+              to silently paper over. */}
+          <ListRow>
+            <ListRowTile label="Money" />
+            <ListRowBody>
+              <ListRowTitle>
+                Display currency{" "}
+                <Tooltip label="How display currency works">Checkout always charges in US dollars — this only changes how prices are shown.</Tooltip>
+              </ListRowTitle>
+              <div className="mt-2">
+                <CurrencySelect label="Display currency" />
+              </div>
+            </ListRowBody>
+          </ListRow>
+          <ListRow>
+            <ListRowTile label="Help" />
+            <ListRowBody>
+              <ListRowTitle>Support</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>Open a ticket from any order, or see your tickets.</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/support/tickets" className="text-[#ecd0ab] hover:underline">
+                View →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+        </ListRows>
       </section>
     </div>
   );
-}
-
-/** Slice 12: grant the Seller badge — Discord account 30+ days old + a one-click attestation. The grant itself goes through the single funnel grantSellerBadge (seller-badge.ts). */
-async function verifySellerBadge(formData: FormData) {
-  "use server";
-  const user = await currentUser();
-  if (!user) redirect("/account?badge=error");
-  const attested = formData.get("attested") === "on";
-  try {
-    const result = await grantSellerBadge(user.id, { attested });
-    if (result.granted) redirect("/account?badge=granted");
-    if (result.badge) redirect("/account?badge=already");
-    if (!result.eligibility.eligible) {
-      const reason = result.eligibility.reasons[0];
-      redirect(`/account?badge=${reason === "account-too-new" ? "too-new" : reason === "unknown-account-age" ? "unknown-age" : "attestation"}`);
-    }
-    // Eligible but no badge came back: the badge table is not there
-    // yet (migration 020 not applied).
-    redirect("/account?badge=error");
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) redirect("/account?badge=error");
-    throw error;
-  }
-}
-
-/** Slice 12: the Seller-badge grant notice, read from ?badge=... . A separate
- * async component so the page signature (shared with slice 10's announce
- * param) stays untouched. */
-async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string }> }) {
-  const { badge } = (await searchParams) ?? {};
-  const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
-  return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
 }
