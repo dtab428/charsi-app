@@ -38,7 +38,8 @@ import { appOrigin } from "@/lib/session";
 import { finalizeExpiredAuctions, sendReservedReminder } from "@/lib/auction-notify";
 import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-store";
 import { sweepStaleReservations } from "@/lib/order-store";
-import { defaultListingWatchStore, pollEbayListingWatches } from "@/lib/ebay-listing-watch";
+import { pollEbayListingWatches } from "@/lib/ebay-listing-watch";
+import { defaultListingWatchStore } from "@/lib/ebay-listing-watch-store";
 
 /**
  * Vercel Cron: notify users about new listings for their favorited cards.

@@ -38,11 +38,11 @@ import { gradeFromQuery } from "./discord-watch";
 import type { DiscordComponent, DiscordEmbed } from "./discord";
 import {
   createListingWatch,
-  defaultListingWatchStore,
   detectListingWatchIntent,
   listingWatchReplyText,
   type CreateListingWatchResult,
 } from "./ebay-listing-watch";
+import { defaultListingWatchStore } from "./ebay-listing-watch-store";
 
 /**
  * Natural-language bot (Dan, Dec 24 ~11:52pm): talk to the bot like

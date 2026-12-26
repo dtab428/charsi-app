@@ -1,5 +1,5 @@
 import { dbErrorResponse, guardWrite, noStore } from "@/lib/market-guard";
-import { defaultListingWatchStore } from "@/lib/ebay-listing-watch";
+import { defaultListingWatchStore } from "@/lib/ebay-listing-watch-store";
 
 /**
  * Cancel one of the signed-in user's eBay listing watches. Only

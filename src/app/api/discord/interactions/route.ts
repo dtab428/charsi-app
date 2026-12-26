@@ -104,10 +104,10 @@ import { getAlertSettings } from "@/lib/favorites-store";
 import { parseEbayItemUrl } from "@/lib/ebay-import";
 import {
   createListingWatch,
-  defaultListingWatchStore,
   listingWatchReplyText,
   watchLabel,
 } from "@/lib/ebay-listing-watch";
+import { defaultListingWatchStore } from "@/lib/ebay-listing-watch-store";
 
 /**
  * Discord interactions endpoint (slice 2: /listings + /card, hardened

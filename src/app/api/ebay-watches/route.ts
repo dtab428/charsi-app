@@ -1,5 +1,6 @@
 import { dbErrorResponse, guardAuthed, guardWrite, noStore } from "@/lib/market-guard";
-import { createListingWatch, defaultListingWatchStore, listingWatchReplyText } from "@/lib/ebay-listing-watch";
+import { createListingWatch, listingWatchReplyText } from "@/lib/ebay-listing-watch";
+import { defaultListingWatchStore } from "@/lib/ebay-listing-watch-store";
 
 /**
  * eBay listing watches (the Watching home's listing half).
