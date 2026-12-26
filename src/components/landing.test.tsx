@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LandingPage } from "./landing";
 
-// The landing is the logged-out front door and the slice 11 sign-up
+// The landing lives at /about (slice 25) and is the slice 11 sign-up
 // funnel: the owner CTA must point at /servers/join wherever it appears,
 // and members must always have a way to sign in with Discord.
 function html(): string {
@@ -29,6 +29,15 @@ test("landing offers Discord sign-in", () => {
   const rendered = html();
   assert.ok((rendered.match(/href="\/api\/auth\/discord"/g) ?? []).length >= 2);
   assert.match(rendered, /Sign in with Discord/);
+});
+
+test("landing offers the Desk without signing in", () => {
+  // Dec 25, Dan: the Desk needs no account, so the hero offers it
+  // directly — a visitor can try it before ever signing in. Sign-in
+  // stays offered (above) for saving to a collection or wishlist.
+  const rendered = html();
+  assert.match(rendered, /Try the Desk/);
+  assert.match(rendered, /href="\/"/);
 });
 
 test("landing tours all five spec scenes", () => {

@@ -12,6 +12,7 @@ import {
   Newspaper,
   Package,
   Server,
+  ServerCog,
   Settings,
   ShieldAlert,
   Store,
@@ -69,16 +70,18 @@ export type NavLink = {
 };
 
 export const NAV_LINKS: NavLink[] = [
-  // The Desk lives at "/" once signed in (lib/home.ts: homeVariant
-  // returns "desk" for a signed-in user, "landing" otherwise) — there
-  // is deliberately NO /desk route, so /desk 404s. The blurb says so
-  // outright: signed out, this link just reloads the landing page,
-  // and that is expected — signing in opens the Desk.
-  { href: "/", label: "Desk", placement: ["menu", "footer"], group: "Support & info", icon: House, blurb: "The Desk lives on your home page — sign in to open it. Search, price, and lay down a list." },
+  // The Desk lives at "/" for everyone (Dec 25, Dan: no sign-in wall
+  // at the door) — there is deliberately NO /desk route, so /desk
+  // 404s. The blurb says so outright: no sign-in is needed to try it.
+  { href: "/", label: "Desk", placement: ["menu", "footer"], group: "Support & info", icon: House, blurb: "The Desk lives on your home page. Search, price, and lay down a list — no sign-in needed to try it." },
   { href: "/listings", label: "Marketplace", placement: ["header", "menu", "footer"], group: "Marketplace", icon: Store, blurb: "All listings across every server." },
   { href: "/servers", label: "Servers", placement: ["menu", "footer"], group: "Marketplace", icon: Server, blurb: "Every Discord server on Charsi — browse a server, see its listings." },
   { href: "/servers/digests", label: "Server digests", placement: ["menu", "footer"], group: "Marketplace", icon: Newspaper, blurb: "The week in each server, in one digest." },
   { href: "/fake-watch", label: FAKE_WATCH_NAME, placement: ["menu", "footer"], group: "Marketplace", icon: ShieldAlert, blurb: "Fake eBay listings Dan has flagged — what to look for." },
+  { href: "/servers/my", label: "My servers", placement: ["menu", "footer"], group: "Marketplace", icon: ServerCog, blurb: "Your enlisted servers — subscription, and the channels the bot reads. Enlist another server from there." },
+  // The add flow stays its own nav entry (§38.3 site map: every page
+  // has a decided placement). "My servers" is where enlisted servers
+  // are seen and managed; this is only the way to enlist a new one.
   { href: "/servers/join", label: "Add your server", placement: ["menu", "footer"], group: "Marketplace", icon: CirclePlus, blurb: "Enlist your Discord server — free 30-day pilot, then $19/mo + 2% per sale (seller pays, ~5% total with Stripe)." },
   { href: "/trades", label: "Trades", placement: ["header", "menu", "footer"], group: "Marketplace", icon: ArrowLeftRight, blurb: "Import a trade post as a draft listing." },
   { href: "/collection", label: "My Collection", placement: ["header", "menu", "footer"], group: "Your account", icon: Layers },

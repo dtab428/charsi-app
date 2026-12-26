@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
+  AlreadyEnlistedError,
   BOT_INSTALL_PERMISSIONS,
   DISCORD_APP_ID,
   TEST_SERVER_GUILD_ID,
+  alreadyEnlistedLine,
   billingLabel,
   botInstallUrl,
   buildEnlistment,
   canManageServer,
   detectCategoriesFromChannels,
+  enlistDateLabel,
   enlistServer,
   getGuildConfig,
   mergeBranding,
+  NotServerMemberError,
   pilotDaysRemaining,
   pilotEndsAt,
   resolveCategories,
@@ -263,7 +267,7 @@ describe("buildEnlistment", () => {
     assert.equal(detected.categoriesSource, "auto");
   });
 
-  it("a first enlistment starts the pilot; a re-sign-up never resets billing", () => {
+  it("a first enlistment starts the pilot; an enabled row keeps its billing (a removed row re-enlists fresh — enlistServer passes no existing billing for it)", () => {
     const first = buildEnlistment({ guildId: "123456789012345678", ownerId: "111111111111111111", guildIcon: null, detectedCategories: [] });
     assert.equal(first.billingStatus, "pilot");
     assert.ok(first.pilotStartedAt);
@@ -292,13 +296,31 @@ describe("buildEnlistment", () => {
   });
 });
 
-describe("canManageServer", () => {
-  it("the owner always can; a staff-role member can; anyone else cannot", () => {
+describe("canManageServer (Dec 25 final model: ONLY the stakeholder manages)", () => {
+  it("the stakeholder can; a staff-role member cannot; anyone else cannot; no stakeholder means no one can", () => {
     const owned = config({ roleGating: { staffRoleIds: ["999999999999999999"], verifiedSellerRoleId: null, canListRoleIds: [] } });
     assert.equal(canManageServer("111111111111111111", owned, null), true);
-    assert.equal(canManageServer("222222222222222222", owned, ["999999999999999999"]), true);
+    assert.equal(canManageServer("111111111111111111", owned, ["999999999999999999"]), true);
+    assert.equal(canManageServer("222222222222222222", owned, ["999999999999999999"]), false);
     assert.equal(canManageServer("222222222222222222", owned, ["888888888888888888"]), false);
     assert.equal(canManageServer("222222222222222222", owned, null), false);
+    assert.equal(canManageServer("111111111111111111", config({ ownerId: null }), null), false);
+  });
+});
+
+describe("alreadyEnlistedLine / enlistDateLabel", () => {
+  it("names the stakeholder and the date; 'you' for the viewer; no one for the grandfathered test server", () => {
+    assert.equal(alreadyEnlistedLine("@vex", "2026-12-25T00:00:00.000Z"), "Already enlisted by @vex on Dec 25, 2026");
+    assert.equal(alreadyEnlistedLine("you", "2026-12-25T00:00:00.000Z"), "Already enlisted by you on Dec 25, 2026");
+    assert.equal(alreadyEnlistedLine(null, "2026-12-25T00:00:00.000Z"), "Already enlisted on Dec 25, 2026");
+    assert.equal(alreadyEnlistedLine("@vex", ""), "Already enlisted by @vex");
+    assert.equal(alreadyEnlistedLine("another member", "not-a-date"), "Already enlisted by another member");
+  });
+
+  it("formats the enlist date, or an em dash when the row has none", () => {
+    assert.equal(enlistDateLabel("2026-12-25T00:00:00.000Z"), "Dec 25, 2026");
+    assert.equal(enlistDateLabel(""), "—");
+    assert.equal(enlistDateLabel("not-a-date"), "—");
   });
 });
 
@@ -326,6 +348,13 @@ describe("test server grandfathering (spec §17)", () => {
   });
 });
 
+describe("AlreadyEnlistedError / NotServerMemberError", () => {
+  it("carry the plain messages the join flow and the API route surface", () => {
+    assert.equal(new AlreadyEnlistedError().message, "That server is already enlisted on Charsi.");
+    assert.equal(new NotServerMemberError().message, "You need to be in that server to enlist it.");
+  });
+});
+
 describe("enlistServer verification gates (fetch mocked, no DB write reached)", () => {
   const realFetch = globalThis.fetch;
 
@@ -334,6 +363,11 @@ describe("enlistServer verification gates (fetch mocked, no DB write reached)", 
       const path = String(url);
       if (path.endsWith("/guilds/123456789012345678")) {
         return { ok: true, status: 200, json: async () => ({ id: "123456789012345678", name: "Other Server", icon: null, owner_id: "999999999999999999" }) } as unknown as Response;
+      }
+      // A member of the guild (not its owner): roles come back, so
+      // the member gate passes. Anyone else 404s — not a member.
+      if (path.endsWith("/guilds/123456789012345678/members/111111111111111111")) {
+        return { ok: true, status: 200, json: async () => ({ user: { id: "111111111111111111" }, roles: [] }) } as unknown as Response;
       }
       return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
     }) as unknown as typeof fetch;
@@ -354,8 +388,21 @@ describe("enlistServer verification gates (fetch mocked, no DB write reached)", 
     await assert.rejects(() => enlistServer({ guildId: "123456789012345679", ownerId: "111111111111111111" }), /not in that server/);
   });
 
-  it("refuses when the caller does not own the guild", async () => {
+  it("refuses when the caller is not a member of the guild", async () => {
     process.env.DISCORD_BOT_TOKEN = "test-token";
-    await assert.rejects(() => enlistServer({ guildId: "123456789012345678", ownerId: "111111111111111111" }), /Only the server owner/);
+    await assert.rejects(() => enlistServer({ guildId: "123456789012345678", ownerId: "222222222222222222" }), NotServerMemberError);
+  });
+
+  it("lets a member who does not own the guild past the gates (Dec 25 final model: anyone in the server can enlist)", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    // No database in this test: the gates pass and the config read
+    // is what stops it — proving no owner check ran first.
+    const saved = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      await assert.rejects(() => enlistServer({ guildId: "123456789012345678", ownerId: "111111111111111111" }), DatabaseUnavailableError);
+    } finally {
+      if (saved !== undefined) process.env.DATABASE_URL = saved;
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isDbNotSetupError } from "@/lib/db";
 import { createBackfillRun, isBackfillWindowDays } from "@/lib/discord-backfill";
-import { BotNotInGuildError, enlistServer, NotServerOwnerError, updateGuildSettings } from "@/lib/guild-config";
+import { AlreadyEnlistedError, BotNotInGuildError, enlistServer, NotServerMemberError, updateGuildSettings } from "@/lib/guild-config";
 import { appOrigin, currentUser } from "@/lib/session";
 
 /**
@@ -19,6 +19,11 @@ import { appOrigin, currentUser } from "@/lib/session";
  * the opt-in; a channel with no row is never read). A form post
  * lands on step 4 of the join flow; a JSON post returns the
  * storefront URL plus the step-4 URL.
+ *
+ * An already-enlisted server is not re-enlisted (enlistServer
+ * throws AlreadyEnlistedError): a form post lands on My servers
+ * with a notice, a JSON post gets a 409 with the storefront URL —
+ * the caller already has what they need there.
  *
  * Onboarding backfill (Dan Dec 25): `backfill` (form) or
  * `backfillDays` (JSON) — "none" (default, forward-only), 7 or 30 —
@@ -91,7 +96,15 @@ export async function POST(request: Request) {
     url.searchParams.set("guild", config.guildId);
     return NextResponse.redirect(url, 303);
   } catch (error) {
-    if (error instanceof BotNotInGuildError || error instanceof NotServerOwnerError) return fail(403, error.message);
+    if (error instanceof AlreadyEnlistedError) {
+      if (wantsJson) {
+        return NextResponse.json({ ok: false, error: error.message, alreadyEnlisted: true, storefrontUrl: `/servers/${guildId}` }, { status: 409 });
+      }
+      const url = new URL("/servers/my", origin);
+      url.searchParams.set("alreadyEnlisted", guildId);
+      return NextResponse.redirect(url, 303);
+    }
+    if (error instanceof BotNotInGuildError || error instanceof NotServerMemberError) return fail(403, error.message);
     if (error instanceof Error && error.message.includes("server id")) return fail(400, error.message);
     if (isDbNotSetupError(error)) return fail(503, "Database migration 019 (storefronts) is not applied yet.");
     return fail(500, "Could not enlist the server. Try again.");

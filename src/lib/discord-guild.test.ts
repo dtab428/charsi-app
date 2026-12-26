@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { discordGuildConfigured, fetchGuild, fetchGuildChannels, fetchGuildMember, guildIconUrl } from "./discord-guild";
+import { discordGuildConfigured, fetchGuild, fetchGuildChannels, fetchGuildMember, fetchGuildPresence, guildIconUrl, leaveGuild } from "./discord-guild";
 
 // Slice 11 — Discord guild reads (spec §26 A). Fetch is mocked the same
 // way discord-scrape.test.ts mocks it; no bot token is ever needed.
@@ -113,6 +113,84 @@ describe("fetchGuildMember", () => {
   it("returns null when the member has no roles array", async () => {
     payload = { user: { id: "111111111111111111" } };
     assert.equal(await fetchGuildMember(GUILD, "111111111111111111"), null);
+  });
+});
+
+describe("fetchGuildPresence (Dec 25: only a 404 means the bot was kicked)", () => {
+  const realFetch = globalThis.fetch;
+  let status = 200;
+  let throws = false;
+
+  before(() => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    globalThis.fetch = (async () => {
+      if (throws) throw new Error("socket hang up");
+      return { ok: status >= 200 && status < 300, status, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("is 'in' on 200, 'not-in' on 404, and 'unknown' on 401, 500 and a network failure — never marking on a stale token", async () => {
+    status = 200;
+    throws = false;
+    assert.equal(await fetchGuildPresence(GUILD), "in");
+    status = 404;
+    assert.equal(await fetchGuildPresence(GUILD), "not-in");
+    status = 401;
+    assert.equal(await fetchGuildPresence(GUILD), "unknown");
+    status = 500;
+    assert.equal(await fetchGuildPresence(GUILD), "unknown");
+    throws = true;
+    assert.equal(await fetchGuildPresence(GUILD), "unknown");
+  });
+});
+
+describe("leaveGuild (Dec 25: unsubscribe makes the bot leave the guild)", () => {
+  const realFetch = globalThis.fetch;
+  let status = 204;
+  let throws = false;
+  let seenMethod = "";
+  let seenUrl = "";
+
+  before(() => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    globalThis.fetch = (async (url: string, init?: { method?: string }) => {
+      seenUrl = url;
+      seenMethod = init?.method ?? "";
+      if (throws) throw new Error("socket hang up");
+      return { ok: status >= 200 && status < 300, status, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("DELETEs /users/@me/guilds/{id} and returns true on 204, false on 404/401 and on a network failure — never throws", async () => {
+    status = 204;
+    throws = false;
+    assert.equal(await leaveGuild(GUILD), true);
+    assert.equal(seenMethod, "DELETE");
+    assert.equal(seenUrl, `https://discord.com/api/v10/users/@me/guilds/${GUILD}`);
+    status = 404;
+    assert.equal(await leaveGuild(GUILD), false);
+    status = 401;
+    assert.equal(await leaveGuild(GUILD), false);
+    throws = true;
+    assert.equal(await leaveGuild(GUILD), false);
+  });
+
+  it("returns false when no bot token is configured", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    throws = false;
+    status = 204;
+    assert.equal(await leaveGuild(GUILD), false);
+    process.env.DISCORD_BOT_TOKEN = "test-token";
   });
 });
 

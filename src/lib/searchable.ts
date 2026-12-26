@@ -2,6 +2,7 @@ import { catalogSearchTokens, toPublic, type IndexedCatalog } from "./catalog";
 import { findAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
 import { normalize, numbersEqual } from "./parse";
 import { parseNaturalQuery, stripTrailingStages, type ParsedQuery } from "./query-parse";
+import { preferredCardIdForQuery } from "./resolve";
 
 /**
  * Desk search autocomplete (Dec 25, 2026, Dan on a voice call): as
@@ -253,5 +254,18 @@ export function suggestItems(
     });
   }
 
-  return suggestions.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, limit);
+  const ranked = suggestions.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  // A curated preference (see resolve.ts PREFERRED_CARD) settles a tie
+  // the scorer can't: "Pikachu 025" names the 151 Pikachu, not the
+  // McDonald's one it used to tie with at the top. The pick stays
+  // available below — this only orders the list.
+  const preferredId = preferredCardIdForQuery([...matchTokens, ...(numberToken ? [numberToken] : [])].join(" "));
+  if (preferredId) {
+    const at = ranked.findIndex((suggestion) => suggestion.kind === "card" && suggestion.id === preferredId);
+    if (at > 0) {
+      const [preferred] = ranked.splice(at, 1);
+      if (preferred) ranked.unshift(preferred);
+    }
+  }
+  return ranked.slice(0, limit);
 }

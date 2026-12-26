@@ -464,11 +464,69 @@ async function fetchSales(key: string, scope: string, window: number): Promise<P
  * On an exact miss, retries the finish-twin keys (twinSalesKeys) —
  * the print may live on the sibling card, as Skyridge Umbreon H30
  * does for the 32/144 page's holo finish.
+ * Before the twins, a holo-finish request retries the card's own
+ * `::normal` print — but only when that is the card's ONLY recorded
+ * print key. A holo-only card (Giratina LV.X DP38, Gold Star Espeon
+ * pop5-16) files its only print under `normal` while the page asks
+ * for the feed's `holo` slug; a card with rows under two slugs has
+ * two prints with recorded sales and is never blended.
  */
+/**
+ * The distinct print keys ever recorded for one card, fail-soft [].
+ * price_sales.card_id is NOT NULL (migration 012) with an index on
+ * (card_id, grade_scope, sold_at), so this is one indexed read. A
+ * missing table/column answers [] instead of failing the page.
+ */
+async function recordedPrintKeys(cardId: string): Promise<string[]> {
+  try {
+    const rows = await dbQuery<{ print_key: string }>(
+      `SELECT DISTINCT print_key FROM price_sales WHERE card_id = $1`,
+      [cardId],
+    );
+    return rows
+      .map((row) => row.print_key)
+      .filter((key): key is string => typeof key === "string" && key.length > 0);
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) return [];
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/**
+ * Pure decision for the same-card base fallback: given the requested
+ * print key and the card's recorded print keys, return the `::normal`
+ * key to retry, or null. Only fires for a holo-finish request whose
+ * card has exactly one recorded print key, and that key is `::normal`.
+ * Reverse-holo requests never fall back (a different print more
+ * often), and a card with two recorded slugs never blends prints.
+ */
+export function sameCardBaseKey(printKeyValue: string, recordedKeys: string[]): string | null {
+  const parsed = parsePrintKey(printKeyValue);
+  if (!parsed) return null;
+  if (finishOf(parsed.slug) !== "holo") return null;
+  const base = printKey(parsed.cardId, "normal");
+  if (base === printKeyValue) return null;
+  if (recordedKeys.length === 1 && recordedKeys[0] === base) return base;
+  return null;
+}
+
 export async function getPriceSales(key: string, scope: string = "raw", days = COMP_WINDOW_DAYS): Promise<PriceSaleRow[]> {
   const window = Math.max(1, Math.min(COMP_WINDOW_DAYS, Math.floor(days) || COMP_WINDOW_DAYS));
   const rows = await fetchSales(key, scope, window);
   if (rows.length > 0) return rows;
+  // Same-card base fallback: a holo-only card files its only print
+  // under `::normal` while the page asks for the feed's `::holo`
+  // slug. Retry `::normal` only when it is the card's only recorded
+  // print key — distinct prints are never blended.
+  const parsed = parsePrintKey(key);
+  if (parsed && finishOf(parsed.slug) === "holo") {
+    const baseKey = sameCardBaseKey(key, await recordedPrintKeys(parsed.cardId));
+    if (baseKey) {
+      const baseRows = await fetchSales(baseKey, scope, window);
+      if (baseRows.length > 0) return baseRows;
+    }
+  }
   let cards: ReadonlyArray<{ id: string; set: string; name: string; rarity?: string | null }>;
   try {
     cards = getCatalog().cards;

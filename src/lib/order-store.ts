@@ -122,32 +122,28 @@ function toOrder(row: OrderDbRow, viewerId: string): Order {
     breakdown: { itemCents: row.finalCents, shippingCents: null, feesCents: row.feeCents > 0 ? row.feeCents : null, taxCents: null, totalCents: row.finalCents },
     shipping: { carrier: row.shippingCarrier, trackingNumber: row.shippingTracking, address: row.shippingAddress },
     paymentMethod: row.paymentMethod,
-    isDemo: false,
     refundRequested: row.refundRequested,
   };
 }
 
 /**
- * Sample (test) orders, flagged by migration 045 (`orders.is_sample`).
- * Read best-effort, the way lot items and product info are: a pre-045
- * database has no such column, and the read returns an empty set
- * instead of failing the whole order list. The order-history page maps
- * flagged rows to isDemo, so they render with a SAMPLE badge.
+ * Whether the user has any sample (test) orders — the rows migration
+ * 045 flags is_sample. The order-history page reads this only to decide
+ * whether to show the quiet "clear demo orders" link at the bottom;
+ * sample rows themselves render exactly like real orders, with no badge
+ * or marker anywhere. Best-effort: a pre-045 database has no flag and
+ * this returns false instead of failing the page.
  */
-export async function getSampleOrderIds(ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
+export async function hasSampleOrdersForUser(userId: string): Promise<boolean> {
   try {
-    const rows = await dbQuery<{ id: string }>(`SELECT id FROM orders WHERE id = ANY($1) AND is_sample`, [ids]);
-    return new Set(rows.map((row) => row.id));
+    const row = await dbOne<{ n: string }>(
+      `SELECT COUNT(*)::text AS "n" FROM orders WHERE is_sample AND (buyer_id = $1 OR seller_id = $1)`,
+      [userId],
+    );
+    return Number(row?.n ?? 0) > 0;
   } catch {
-    return new Set();
+    return false;
   }
-}
-
-/** Pure: mark the orders whose ids are flagged sample. Tested in order-store.test.ts. */
-export function markSampleOrders(orders: Order[], sampleIds: Set<string>): Order[] {
-  if (sampleIds.size === 0) return orders;
-  return orders.map((order) => (sampleIds.has(order.id) ? { ...order, isDemo: true } : order));
 }
 
 /**
@@ -279,7 +275,7 @@ export async function recordOrderAttribution(
  * One order by id, for a participant only — a buyer or seller who is not
  * a party to the order gets null. Returns the public Order shape, or
  * null when the order is missing, 009 is not applied, or the viewer is
- * not a party. (Demo orders live in the seed, not here.)
+ * not a party.
  */
 export async function getDbOrder(id: string, viewerId: string): Promise<Order | null> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
@@ -287,7 +283,6 @@ export async function getDbOrder(id: string, viewerId: string): Promise<Order | 
     const row = await dbOne<OrderDbRow>(`SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.id = $1 AND (o.buyer_id = $2 OR o.seller_id = $2)`, [id, viewerId]);
     if (!row) return null;
     const order = toOrder(row, viewerId);
-    if ((await getSampleOrderIds([order.id])).has(order.id)) order.isDemo = true;
     // Slice 14 (§16.3): product type + title + delivery, best-effort —
     // a pre-022 database answers null and the order renders as a card.
     // A non-card order is named by its title, and a paid download/key
@@ -322,15 +317,14 @@ export async function getOrderForListing(listingId: string): Promise<OrderDbRow 
   }
 }
 
-/** The user's real orders (bought and sold), newest first. Empty when 009 is not applied. Sample rows (migration 045) are flagged isDemo. */
+/** The user's real orders (bought and sold), newest first. Empty when 009 is not applied. Sample rows (migration 045, is_sample) are ordinary rows here — they render exactly like real orders; the flag only drives the clear-demo cleanup. */
 export async function listOrdersForUser(userId: string): Promise<Order[]> {
   try {
     const rows = await dbQuery<OrderDbRow>(
       `SELECT ${ORDER_COLS} FROM ${ORDER_JOIN} WHERE o.buyer_id = $1 OR o.seller_id = $1 ORDER BY o.created_at DESC LIMIT 50`,
       [userId],
     );
-    const orders = rows.map((row) => toOrder(row, userId));
-    return markSampleOrders(orders, await getSampleOrderIds(rows.map((row) => row.id)));
+    return rows.map((row) => toOrder(row, userId));
   } catch (error) {
     if (isPaymentsNotSetupError(error)) return [];
     throw error;

@@ -6,10 +6,11 @@ import { AnvilIcon } from "@/components/charsi-icons";
 import { useMe } from "@/components/account-menu";
 
 /**
- * Slice 25 — the logged-out front door. Signed-in users never see this:
- * `src/app/page.tsx` gates on the session and keeps the Desk homepage
- * for them. This page is the sign-up funnel for slice 11, so every CTA
- * points at the owner sign-up flow at /servers/join.
+ * Slice 25 — the animated landing, at /about since Dec 25 (the Desk is
+ * the front door for everyone now, so `src/app/page.tsx` renders the
+ * Desk for signed-in and signed-out visitors alike). This page is the
+ * sign-up funnel for slice 11, so every CTA points at the owner
+ * sign-up flow at /servers/join.
  *
  * The tour animates the feature set from spec §26–§27 with real product
  * behavior, not stock filler. Scenes marked "Live in beta" run in the
@@ -340,11 +341,11 @@ const HOW_STEPS = [
 
 export function LandingPage() {
   const rootRef = useReveal();
-  // Auth-aware CTAs (§28): the landing is the logged-out front door, but
-  // /about renders it for signed-in users too — they must never see a
-  // "Sign in with Discord" button while signed in. Until the session is
-  // known the sign-in CTA still renders (same as the header's loading
-  // state), so the signed-out first paint is unchanged.
+  // Auth-aware CTAs (§28): the landing lives at /about for everyone —
+  // signed-in users must never see a "Sign in with Discord" button
+  // while signed in. Until the session is known the sign-in CTA still
+  // renders (same as the header's loading state), so the signed-out
+  // first paint is unchanged.
   const { me, known } = useMe();
   const signedIn = known && me?.user != null;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -446,6 +447,17 @@ export function LandingPage() {
               className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-base font-medium text-primary-foreground"
             >
               <AnvilIcon className="size-5 shrink-0" /> Add Charsi to your server
+            </Link>
+            {/* Try the Desk needs no sign-in (Dec 25, Dan): the Desk is
+                the front door for everyone, so the hero offers it
+                directly. Signing in is still offered in the header, the
+                menu, and the closing CTA — saving to a collection or
+                wishlist is what needs an account, not trying the Desk. */}
+            <Link
+              href="/"
+              className="inline-flex h-11 items-center rounded-full border border-white/15 px-6 text-base hover:bg-white/10"
+            >
+              Try the Desk
             </Link>
             <Link
               href="#tour"

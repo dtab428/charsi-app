@@ -4,8 +4,8 @@ import { normalize } from "./parse";
 
 /**
  * The card art for an order row. Real orders carry the catalog image
- * (order-store resolves the listing's card id); demo and legacy orders
- * only have a name, so match the catalog by name and prefer the holo
+ * (order-store resolves the listing's card id); orders without stored
+ * art only have a name, so match the catalog by name and prefer the holo
  * print when the order names one. Returns null when nothing matches;
  * callers render the name tile instead of a broken image.
  */
