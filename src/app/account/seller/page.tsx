@@ -21,6 +21,7 @@ import {
   StatusPill,
 } from "@/components/list-row";
 import { GiveawayDrawButton, ReferralLinkBox } from "@/components/seller-growth-buttons";
+import { Tooltip } from "@/components/tooltip";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { listingPrice, money, relativeDateLabel } from "@/lib/format";
 import { orderImageUrl } from "@/lib/order-images";
@@ -148,17 +149,25 @@ async function SellerBadgeCard({ userId }: { userId: string }) {
 
   return (
     <section id="seller-badge" className="scroll-mt-6 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Seller badge</h3>
+      <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
+        Seller badge{" "}
+        {/* IA slice 5 (§4.4): the badge explainer lives in this tooltip on
+            the badge card — same wording, one tap away, in both the
+            badged and unbadged states. The unbadged branch used to
+            restate it reordered ("It is free — … — and it is a trust
+            signal"); that rewording is folded into this one copy. */}
+        <Tooltip label="What the badge means">
+          The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the
+          Seller badge are never sold to individual users.
+        </Tooltip>
+      </h3>
       {sellerBadge ? (
         <div className="flex flex-col gap-2">
           <p className="text-sm text-[#f3ecdf]">{sellerBadgeLine(sellerBadge)}</p>
-          <p className="text-sm text-[#b3a694]">The badge shows on your listings and in Discord alerts. It is a trust signal, not a guarantee — and it is free; roles and the Seller badge are never sold to individual users.</p>
         </div>
       ) : (
         <form action={verifySellerBadge} className="flex flex-col items-start gap-3">
-          <p className="text-sm text-[#b3a694]">
-            {badgeEligibilityNote(sellerBadgeEligibility)} The badge shows on your listings and in Discord alerts. It is free — roles and the Seller badge are never sold to individual users — and it is a trust signal, not a guarantee.
-          </p>
+          <p className="text-sm text-[#b3a694]">{badgeEligibilityNote(sellerBadgeEligibility)}</p>
           <p className="text-sm text-[#b3a694]">{feeFramingLine()}</p>
           <label className="flex items-center gap-2 text-sm text-[#f3ecdf]">
             <input type="checkbox" name="attested" />I confirm the cards I list are mine to sell, and I agree to Charsi’s seller terms.
@@ -216,14 +225,19 @@ async function SellerBody({ userId }: { userId: string }) {
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Referrals</h3>
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">
+          Referrals{" "}
+          {/* IA slice 5 (§4.4): the referral explainer lives in this
+              tooltip on the Referrals heading — same wording, one tap
+              away. The counts line stays visible. */}
+          <Tooltip label="How referrals count">
+            Referrals count at sign-up: someone who creates their Charsi account through your link is yours, and their first sale or
+            purchase is what a future reward would trigger on. The reward itself hasn&apos;t been decided yet.
+          </Tooltip>
+        </h3>
         <p className="text-sm text-[#f3ecdf]">
           {dashboard.referralSignupCount} {dashboard.referralSignupCount === 1 ? "person" : "people"} signed up through your link ·{" "}
           {dashboard.referralActivatedCount} completed a first sale or purchase
-        </p>
-        <p className="mt-1 text-sm text-[#b3a694]">
-          Referrals count at sign-up: someone who creates their Charsi account through your link is yours, and their first sale or purchase is
-          what a future reward would trigger on. The reward itself hasn&apos;t been decided yet.
         </p>
         {!dashboard.referralAvailable ? (
           <p className="mt-2 text-xs text-[#b3a694]">Referral numbers need migration 030 — apply it in Neon and they start counting.</p>

@@ -5,6 +5,7 @@ import { AccountTabs } from "@/components/account-tabs";
 import { CurrencySelect } from "@/components/currency";
 import { AccountAnchorRedirect } from "@/components/account-anchor-redirect";
 import { ListRow, ListRowAside, ListRowBody, ListRowMeta, ListRowMetaText, ListRowTile, ListRowTitle, ListRows } from "@/components/list-row";
+import { Tooltip } from "@/components/tooltip";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
 import { getAnnounceSellerName } from "@/lib/user-preferences";
@@ -246,7 +247,14 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
           <ListRow>
             <ListRowTile label="Server" />
             <ListRowBody>
-              <ListRowTitle>Servers</ListRowTitle>
+              {/* IA slice 5 (§4.4): the fee math lives in the "Plan pricing"
+                  tooltip on this row, one tap away — the hub row itself
+                  never carried the fee line, so this is the hub's copy
+                  of the same wording the server surfaces carry. */}
+              <ListRowTitle>
+                Servers{" "}
+                <Tooltip label="Plan pricing">$19/mo + 2% per sale (seller pays, ~5% total with Stripe).</Tooltip>
+              </ListRowTitle>
               <ListRowMeta>
                 <ListRowMetaText>{serversSummary}</ListRowMetaText>
               </ListRowMeta>
@@ -301,19 +309,19 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
           </ListRow>
           {/* Display currency (Dan, Dec 25): the persistent home for the
               preference — the header switcher stays, but this is where it
-              lives as a setting. It only changes how prices are shown:
-              listing pages show USD first with the equivalent in
-              parentheses, and checkout always charges in USD. Saved in the
+              lives as a setting. IA slice 5 (§4.4): the "checkout always
+              charges in USD" line lives in the tooltip on the row, not as
+              a visible paragraph — same wording, one tap away. Saved in the
               browser (localStorage), so it follows this device, not the
               account — cross-device persistence is a known gap, not a bug
               to silently paper over. */}
           <ListRow>
             <ListRowTile label="Money" />
             <ListRowBody>
-              <ListRowTitle>Display currency</ListRowTitle>
-              <ListRowMeta>
-                <ListRowMetaText>Checkout always charges in US dollars — this only changes how prices are shown.</ListRowMetaText>
-              </ListRowMeta>
+              <ListRowTitle>
+                Display currency{" "}
+                <Tooltip label="How display currency works">Checkout always charges in US dollars — this only changes how prices are shown.</Tooltip>
+              </ListRowTitle>
               <div className="mt-2">
                 <CurrencySelect label="Display currency" />
               </div>
