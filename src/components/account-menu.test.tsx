@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SignInButton, SiteHeader } from "./account-menu";
+import { CharsiLogoLink, SignInButton, SiteHeader } from "./account-menu";
 import { CurrencyProvider } from "./currency";
 import { HEADER_PILL_LINKS, MENU_LINKS } from "../lib/nav";
 
@@ -203,4 +203,71 @@ test("header wordmark carries the brand mark, the same file as the favicon", () 
   const rendered = html();
   assert.match(rendered, /<img[^>]*src="\/icon\.svg"[^>]*>/);
   assert.match(rendered, /href="\/"[^>]*>[\s\S]*?Charsi/);
+});
+
+// Logo easter egg (Dec 26): tapping the Charsi logo makes her say her
+// Diablo 2 blacksmith line, "What'cha need?" — in a speech bubble that
+// never shifts layout. The first tap greets instead of navigating; the
+// next tap on the logo dismisses the bubble AND navigates home, so the
+// logo still takes you home.
+test("logo greeting shows Charsi's exact line in a speech bubble", () => {
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes(`{"What'cha need?"}`), "bubble must carry the exact line What'cha need?");
+  assert.ok(source.includes('role="status"'), "bubble must be a live status so the line is announced");
+  assert.ok(source.includes('id="charsi-greeting"'), "bubble must be labelled for the logo's aria-controls");
+});
+
+test("logo bubble is absolutely positioned and fits a 390px viewport", () => {
+  // Out of flow (no layout jump, header height unchanged) and capped at
+  // the viewport width with no wrapping, so the line can never push the
+  // header wider than the phone.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const bubbleAt = source.indexOf('id="charsi-greeting"');
+  assert.ok(bubbleAt > 0, "bubble missing from account-menu source");
+  // The opening tag spans lines and its onClick carries a `=>`, so cut by
+  // window, not by the first `>`.
+  const bubbleTag = source.slice(bubbleAt, bubbleAt + 800);
+  assert.ok(bubbleTag.includes("absolute top-full left-0"), "bubble must hang below the logo, out of flow");
+  assert.ok(bubbleTag.includes("max-w-[calc(100vw-2rem)]"), "bubble must be capped at the viewport width");
+  assert.ok(bubbleTag.includes("whitespace-nowrap"), "bubble line must not wrap");
+});
+
+test("logo bubble is closed by default, so first paint never shifts", () => {
+  const rendered = html();
+  assert.ok(!rendered.includes('id="charsi-greeting"'), "bubble must not render until the logo is tapped");
+  assert.match(rendered, /aria-expanded="false"/);
+  assert.match(rendered, /aria-controls="charsi-greeting"/);
+});
+
+test("first logo tap greets, next tap navigates home", () => {
+  // The click handler holds the navigation only while the bubble is
+  // closed; once it is open the link navigates as it always has.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const handlerAt = source.indexOf("First tap greets instead of navigating");
+  assert.ok(handlerAt > 0, "logo click handler missing from account-menu source");
+  const handler = source.slice(handlerAt, handlerAt + 600);
+  assert.ok(handler.includes("if (!greetingOpen)"), "navigation must be held only while the bubble is closed");
+  assert.ok(handler.includes("event.preventDefault()"), "first tap must hold the navigation so the bubble is seen");
+  assert.ok(handler.includes("setGreetingOpen(true)"), "first tap must open the bubble");
+  const rendered = html();
+  assert.match(rendered, /href="\/"/);
+});
+
+test("logo bubble dismisses on tap elsewhere, on Escape, and on the bubble itself", () => {
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes('event.key === "Escape"'), "Escape must dismiss the bubble");
+  assert.ok(source.includes("!wrapRef.current.contains(event.target as Node)"), "a tap outside the logo must dismiss the bubble");
+  const bubbleAt = source.indexOf('id="charsi-greeting"');
+  const bubble = source.slice(bubbleAt, bubbleAt + 800);
+  assert.ok(bubble.includes("setGreetingOpen(false)"), "tapping the bubble itself must dismiss it");
+});
+
+test("landing header uses the same logo link, so the greeting works there too", () => {
+  const source = readFileSync(new URL("./landing.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("CharsiLogoLink"), "landing header must use the shared logo link");
+  assert.ok(!source.includes('<Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">'), "landing header must not keep its own separate logo link");
+  const rendered = renderToStaticMarkup(<CharsiLogoLink className="font-serif text-3xl leading-none italic tracking-tight" />);
+  assert.match(rendered, /href="\/"/);
+  assert.match(rendered, /Charsi/);
+  assert.ok(!rendered.includes('id="charsi-greeting"'), "landing logo bubble must also start closed");
 });
