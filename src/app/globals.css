@@ -596,3 +596,54 @@
     left: max(1rem, calc(anchor(right) - 24rem));
   }
 }
+
+/* Shared "?" tooltip (src/components/tooltip.tsx): CSS anchor positioning.
+ *
+ * Every "?" on the site uses this one component (sales panel,
+ * reputation chips, server settings, collection) — one fix here
+ * fixes all of them. The trigger carries a per-instance anchor name
+ * (--tip-<id>, set inline via --charsi-tip-name); the popover hangs
+ * below it, its left edge clamped with max()/min() so it can never
+ * run off either viewport edge. That clamp is the point: on a 390px
+ * phone the trigger often sits mid-row, so a plain left-aligned
+ * panel (the old `absolute left-0`, 260px wide) ran off the right
+ * edge — the reputation "?" tooltip clipped exactly that way (Dan's
+ * Dec 25 screenshot). `position-try-fallbacks: flip-block` alone
+ * cannot fix it — flipping above/below does nothing for horizontal
+ * overflow — the max()/min() clamp is what guarantees it stays in
+ * view, on mobile and desktop alike.
+ *
+ * Support: Chrome 125+, Safari 26+, Firefox 147+ (Baseline since
+ * Jan 2026). Older browsers ignore the @supports block and get the
+ * fallback: a bottom sheet, same content, always inside the
+ * viewport, never clipped. The popover is `position: fixed` in both
+ * cases, so opening it never moves the layout.
+ */
+.charsi-tooltip-trigger {
+  anchor-name: var(--charsi-tip-name);
+}
+
+.charsi-tooltip-pop {
+  position: fixed;
+  left: 1rem;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 60;
+  max-width: 24rem;
+  margin-inline: auto;
+}
+
+@supports (position-anchor: --charsi-tip-name) {
+  .charsi-tooltip-pop {
+    position-anchor: var(--charsi-tip-name);
+    top: calc(anchor(bottom) + 0.5rem);
+    left: max(0.5rem, min(calc(anchor(left)), calc(100vw - 16.25rem - 0.5rem)));
+    right: auto;
+    bottom: auto;
+    width: 16.25rem;
+    max-width: calc(100vw - 1rem);
+    margin-inline: 0;
+    position-try-fallbacks: flip-block;
+    position-visibility: anchors-visible;
+  }
+}
