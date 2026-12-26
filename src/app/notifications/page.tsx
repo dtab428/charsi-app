@@ -47,6 +47,9 @@ export default async function NotificationsPage() {
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Notifications</h1>
+          {/* IA slice 4: one feed, two doors — the bell dropdown and this
+              full feed show the same notifications. */}
+          <p className="mt-2 text-sm text-[#b3a694]">One feed, two doors — the bell in the header and this page show the same notifications.</p>
           <p className="mt-2 text-sm text-[#b3a694]">
             Everything in one place — offers, bids, sales, orders, ticket replies, and matches for your wishlist. Change which
             channels these go out on from your{" "}
