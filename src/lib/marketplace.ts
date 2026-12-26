@@ -230,6 +230,16 @@ export type InquiryRow = {
   buyerName: string;
   message: string;
   createdAt: string;
+  /**
+   * The on-site thread this inquiry seeded (Dec 25, 2026 — buyer
+   * messages as an entry point): one conversation per (listing,
+   * buyer, seller), so the listing page can link each message into
+   * its thread. Null for inquiries that predate the threads
+   * (migration 049) or landed while the thread tables were missing —
+   * those render as a plain preview with no thread to open, never a
+   * link to a thread that does not exist.
+   */
+  conversationId: string | null;
 };
 
 /**
