@@ -358,7 +358,7 @@ export function pilotDaysRemaining(config: Pick<GuildConfig, "billingStatus" | "
 export function billingLabel(config: Pick<GuildConfig, "billingStatus" | "pilotStartedAt" | "cancelAt">, now = new Date()): string {
   if (config.billingStatus === "pilot") {
     const days = pilotDaysRemaining(config, now);
-    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale`;
+    return days === null ? "Free 30-day pilot" : `Free 30-day pilot — ${days} ${days === 1 ? "day" : "days"} left, then $19/mo + 2% per sale (seller pays)`;
   }
   if (config.billingStatus === "active") return "Active — $19/mo + 2% per sale (seller pays, ~5% total with Stripe)";
   if (config.billingStatus === "canceling") {

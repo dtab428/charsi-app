@@ -11,6 +11,17 @@ describe("computeFee", () => {
     });
   });
 
+  it("the worked examples: a $100 sale takes $2.00, a $1,200 sale takes $24.00", () => {
+    assert.deepEqual(computeFee({ finalCents: 10000, buyerId: "b", sellerId: "s" }), {
+      feeCents: 200,
+      sellerReceivesCents: 9800,
+    });
+    assert.deepEqual(computeFee({ finalCents: 120000, buyerId: "b", sellerId: "s" }), {
+      feeCents: 2400,
+      sellerReceivesCents: 117600,
+    });
+  });
+
   it("rounds to the nearest cent — a $0.50 sale takes 1¢, a $1,000 sale takes $20", () => {
     assert.equal(computeFee({ finalCents: 50, buyerId: "b", sellerId: "s" }).feeCents, 1);
     assert.equal(computeFee({ finalCents: 50, buyerId: "b", sellerId: "s" }).sellerReceivesCents, 49);

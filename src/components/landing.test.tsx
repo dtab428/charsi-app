@@ -71,6 +71,7 @@ test("landing states the owner pricing from the spec", () => {
   assert.match(rendered, /Free 30-day pilot/);
   assert.match(rendered, /\$19\/mo \+ 2% per sale/);
   assert.match(rendered, /paid by the seller/);
+  assert.match(rendered, /Members use the site free/);
 });
 
 test("landing animated panels reserve fixed height so loops cannot shift layout", () => {
