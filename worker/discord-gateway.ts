@@ -12,7 +12,10 @@
  * message (bot mentioned, "charsi" lead, or any DM) gets a
  * natural-language answer in-channel, from the same lookups the
  * slash commands use plus the general-AI agent
- * (`src/lib/discord-gateway-nl.ts`). This worker is THE gateway
+ * (`src/lib/discord-gateway-nl.ts`). After that, a post in a channel
+ * named `fakes` is logged to Fake Watch and answered in-channel
+ * about what was posted, never with a fake/real verdict
+ * (`src/lib/discord-fakes-reply.ts`). This worker is THE gateway
  * entrypoint: never run a second gateway connection.
  *
  * No discord.js, no new dependencies — plain WebSocket (Node 22
@@ -32,6 +35,7 @@
 import { getCatalog } from "@/lib/catalog";
 import { handleGatewayMessageCreate } from "@/lib/discord-gateway";
 import { handleGatewayNaturalLanguage } from "@/lib/discord-gateway-nl";
+import { handleFakesChannelMessage } from "@/lib/discord-fakes-reply";
 import { sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
 import { createMemoryListingFlowStore } from "@/lib/discord-listing-flow";
 
@@ -216,6 +220,26 @@ async function main(): Promise<void> {
           log("info", "gateway.message.nl-replied", { messageId: event.id, channelId: event.channel_id, ms: Date.now() - started });
         } else if (nl.outcome === "fetch-failed" || nl.outcome === "reply-failed") {
           log("warn", "gateway.message.nl-failed", { messageId: event.id, channelId: event.channel_id, outcome: nl.outcome, error: nl.error });
+        }
+        // #fakes-channel replies run AFTER the import and the
+        // natural-language reply, in the same serial queue: a post in
+        // a channel named "fakes" is logged to Fake Watch and
+        // answered in-channel about what was posted — never with a
+        // fake/real verdict (there is no detector yet). The handler
+        // decides by channel name, so most messages cost it one
+        // cached guild channel lookup and nothing else.
+        const fakes = await handleFakesChannelMessage({
+          catalog,
+          event: event as unknown as Parameters<typeof handleFakesChannelMessage>[0]["event"],
+          botUserId,
+          origin,
+        });
+        if (fakes.outcome === "replied") {
+          log("info", "gateway.message.fakes-replied", { messageId: event.id, channelId: event.channel_id, ms: Date.now() - started });
+        } else if (fakes.outcome === "log-failed") {
+          log("warn", "gateway.message.fakes-log-failed", { messageId: event.id, channelId: event.channel_id, ms: Date.now() - started });
+        } else if (fakes.outcome === "fetch-failed" || fakes.outcome === "reply-failed") {
+          log("warn", "gateway.message.fakes-failed", { messageId: event.id, channelId: event.channel_id, outcome: fakes.outcome, error: fakes.error });
         }
       })
       .catch((error) => {
