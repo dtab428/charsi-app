@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ListingSalesView, sourcesTooltipBody } from "./listing-sales";
+import { ListingSalesView, sourcesTooltipBody, VERIFIED_CHECKMARK_TOOLTIP } from "./listing-sales";
 import { Tooltip } from "./tooltip";
 import type { CompSummary } from "../lib/comp-engine";
 import type { PriceSaleRow } from "../lib/price-history";
@@ -108,7 +108,7 @@ test("listing sales: hidden estimate shows the range and the reason — no estim
   assert.match(rendered, /Dec 20, 2026/);
 });
 
-test("listing sales: no % for a priceless listing, verified badge on one line, no per-row provenance", () => {
+test("listing sales: no % for a priceless listing, verified checkmark with no word Verified on the row, no per-row provenance", () => {
   const rendered = html({
     scope: "PSA-8",
     summary: summary(),
@@ -116,13 +116,51 @@ test("listing sales: no % for a priceless listing, verified badge on one line, n
     priceCents: null,
   });
   assert.doesNotMatch(rendered, /This listing/);
-  assert.match(rendered, /✓ Verified/);
-  // Dan Dec 25: the badge must not break to two lines at 390px —
-  // it is shrink-0 and no-wrap by construction.
-  assert.match(rendered, /whitespace-nowrap/);
+  // Dan Dec 25 ~11:12pm: the word "Verified" itself confuses users —
+  // the row carries a plain green checkmark, nothing else.
+  const list = listHtml(rendered);
+  assert.doesNotMatch(list, /Verified/);
+  assert.doesNotMatch(list, /unverified/i);
+  assert.match(list, /What this checkmark means/);
+  assert.match(list, /lucide-check/);
+  // The checkmark must not break the row at 390px — it is shrink-0
+  // by construction, and it is NOT inside the row link (a button
+  // inside an anchor would navigate when tapped).
+  assert.match(list, /shrink-0/);
+  for (const anchor of list.match(/<a\b[^>]*>.*?<\/a>/g) ?? []) {
+    assert.doesNotMatch(anchor, /<button/);
+  }
   // Provenance never renders on a row anymore.
   assert.doesNotMatch(rendered, /from Dan&#x27;s records/);
   assert.doesNotMatch(listHtml(rendered), /from /);
+});
+
+test("listing sales: unverified rows show nothing extra — no checkmark, no label", () => {
+  const rendered = html({
+    scope: "PSA-8",
+    summary: summary(),
+    sales: [row({ itemId: "u", verified: false, priceCents: 100000 })],
+    priceCents: null,
+  });
+  const list = listHtml(rendered);
+  assert.doesNotMatch(list, /lucide-check/);
+  assert.doesNotMatch(list, /What this checkmark means/);
+  assert.doesNotMatch(list, /Verified/);
+  assert.doesNotMatch(list, /unverified/i);
+  // The sale itself still lists — the absence is the signal.
+  assert.match(list, /\$1,000/);
+});
+
+test("listing sales: checkmark tooltip carries Dan's plain-language explanation, verbatim", () => {
+  assert.match(VERIFIED_CHECKMARK_TOOLTIP, /^We triple-checked this sale: the grading cert number is on file, the all-in price was confirmed, and we opened the source page\./);
+  assert.match(VERIFIED_CHECKMARK_TOOLTIP, /A sale without a checkmark is still a real completed sale — it just has one source behind it instead of three\.$/);
+  const body = renderToStaticMarkup(
+    <Tooltip label="What this checkmark means" defaultOpen>
+      {VERIFIED_CHECKMARK_TOOLTIP}
+    </Tooltip>,
+  );
+  assert.match(body, /We triple-checked this sale/);
+  assert.match(body, /A sale without a checkmark is still a real completed sale/);
 });
 
 test("listing sales: panel tooltip explains sources and Verified once, for manual-seed rows", () => {
