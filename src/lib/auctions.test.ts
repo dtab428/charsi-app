@@ -8,6 +8,7 @@ import {
   bidIncrementCents,
   canBid,
   canCancelAuction,
+  canConvertToAuction,
   formatTimeLeft,
   isAuctionEnded,
   maskBidderName,
@@ -182,6 +183,35 @@ describe("canCancelAuction matrix", () => {
     assert.equal(canCancelAuction(auction({ listingType: "fixed" }), "seller-1"), false);
     assert.equal(canCancelAuction(auction({ status: "reserved", currentBidCents: 5000 }), "seller-1"), false);
     assert.equal(canCancelAuction(auction({ status: "cancelled" }), "seller-1"), false);
+  });
+});
+
+describe("canConvertToAuction matrix", () => {
+  type ConvertShape = Pick<ListingRow, "listingType" | "status" | "sellerId" | "productType">;
+
+  function fixed(overrides: Partial<ConvertShape> = {}): ConvertShape {
+    return { listingType: "fixed", status: "active", sellerId: "seller-1", productType: "card", ...overrides };
+  }
+
+  it("allows the owner to convert a fixed active card listing", () => {
+    assert.equal(canConvertToAuction(fixed(), "seller-1"), true);
+  });
+
+  it("blocks non-owners and signed-out viewers", () => {
+    assert.equal(canConvertToAuction(fixed(), "buyer-1"), false);
+    assert.equal(canConvertToAuction(fixed(), null), false);
+  });
+
+  it("blocks auctions, drafts, and terminal listings", () => {
+    assert.equal(canConvertToAuction(fixed({ listingType: "auction" }), "seller-1"), false);
+    for (const status of ["draft", "reserved", "sold", "cancelled", "ended"] as const) {
+      assert.equal(canConvertToAuction(fixed({ status }), "seller-1"), false, status);
+    }
+  });
+
+  it("blocks non-card products", () => {
+    assert.equal(canConvertToAuction(fixed({ productType: "digital_download" }), "seller-1"), false);
+    assert.equal(canConvertToAuction(fixed({ productType: "physical_item" }), "seller-1"), false);
   });
 });
 

@@ -1,4 +1,4 @@
-import { asAuctionDurationDays } from "./auctions";
+import { asAuctionDurationDays, auctionEndsAt } from "./auctions";
 import { finalizeExpiredAuctions, finalizeListingRow } from "./auction-notify";
 import { getCatalog, toPublic } from "./catalog";
 import { asCertNumber } from "./cert";
@@ -1158,6 +1158,66 @@ export async function decideOffer(
     }
     return updated[0] as OfferRow;
   });
+}
+
+/**
+ * Convert a fixed-price listing to an auction (Dec 25, 2026 — Dan).
+ * Every listing starts fixed / Best Offer; converting is just a type
+ * change — the previous price does not carry over, the seller sets a
+ * fresh starting bid + duration, and ends_at is computed server-side.
+ * Open offers are voided (declined + a history step each), not
+ * blockers: an auction has no accept-offer path, so an open offer
+ * would dangle — a buyer thinking their offer is live on a listing
+ * that can never accept it — and blocking conversion would punish
+ * the seller for having interest. Returns null when the listing is
+ * missing, not theirs, or not a fixed active card listing; a second
+ * convert is a no-op null, never a double flip. The caller notifies
+ * the voided buyers. The product-type check reads through
+ * getProductInfo (best-effort, pre-022 databases have no column and
+ * only ever held cards) instead of the UPDATE guard, and the type
+ * never changes after creation, so the check cannot race.
+ */
+export async function convertListingToAuction(
+  listingId: string,
+  sellerId: string,
+  startingBidCents: number,
+  durationDays: number,
+): Promise<{ listing: PublicListing; voidedOffers: { id: string; buyerId: string; amountCents: number }[] } | null> {
+  const info = await getProductInfo(listingId);
+  if (info && info.productType !== "card") return null;
+  const voidedOffers = await dbTx(async (query) => {
+    const rows = await query<ListingRow>(`SELECT ${LISTING_COLS} FROM listings WHERE id = $1 FOR UPDATE`, [listingId]);
+    const row = rows[0];
+    if (!row) return null;
+    if (row.sellerId !== sellerId) return null;
+    if (row.listingType !== "fixed" || row.status !== "active") return null;
+    const endsAt = auctionEndsAt(durationDays);
+    const updated = await query<ListingRow>(
+      `UPDATE listings SET listing_type = 'auction', ends_at = $2, starting_bid_cents = $3, price_cents = $3, quantity = 1,
+         current_bid_cents = NULL, current_bidder_id = NULL, current_bidder_name = NULL, updated_at = now()
+       WHERE id = $1 AND seller_id = $4 AND listing_type = 'fixed' AND status = 'active'
+       RETURNING ${LISTING_COLS}`,
+      [listingId, endsAt.toISOString(), startingBidCents, sellerId],
+    );
+    if (updated.length === 0) return null;
+    // The other open offers are declined too — each one gets its own
+    // history step, so their buyers see why, not just "declined".
+    const voided = await query<{ id: string; buyerId: string; amountCents: number }>(
+      `UPDATE offers SET status = 'declined', updated_at = now() WHERE listing_id = $1 AND status = 'open' RETURNING id, buyer_id AS "buyerId", amount_cents AS "amountCents"`,
+      [listingId],
+    );
+    for (const other of voided) {
+      await query(
+        `INSERT INTO offer_events (offer_id, actor_id, actor_role, kind, amount_cents, message) VALUES ($1, $2, 'seller', 'declined', $3, '')`,
+        [other.id, sellerId, other.amountCents],
+      ).catch(() => undefined);
+    }
+    return voided;
+  });
+  if (voidedOffers === null) return null;
+  const listing = await getListing(listingId);
+  if (!listing) return null;
+  return { listing, voidedOffers };
 }
 
 export async function withdrawOffer(listingId: string, offerId: string, buyerId: string): Promise<OfferRow | null> {
