@@ -4,12 +4,25 @@ import { redirect } from "next/navigation";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CardPicture } from "@/components/card-picture";
+import {
+  ListRow,
+  ListRowAside,
+  ListRowBody,
+  ListRowMeta,
+  ListRowMetaText,
+  ListRowPrice,
+  ListRowTile,
+  ListRowTitle,
+  ListRows,
+  ORDER_STATUS_TONES,
+  StatusPill,
+} from "@/components/list-row";
 import { TicketStatusIcon } from "@/components/ticket-status-icon";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { money, relativeDateLabel } from "@/lib/format";
 import { orderImageUrl } from "@/lib/order-images";
 import { deleteSampleOrdersForUser, hasSampleOrdersForUser, listOrdersForUser } from "@/lib/order-store";
-import type { Order, OrderStatus } from "@/lib/orders";
+import type { Order } from "@/lib/orders";
 import { SUBSCRIPTION_PLAN_NAME, listSubscriptionPaymentsForOwner, subscriptionPeriodLabel, type SubscriptionPayment } from "@/lib/subscription-payments";
 import { currentUser } from "@/lib/session";
 import { defaultTicketStore, type TicketStatus } from "@/lib/tickets";
@@ -156,74 +169,50 @@ async function OrderHistoryBody({ userId, samplesParam }: { userId: string; samp
 }
 
 /**
- * The status as its own pill, on its own line under the card name — the
- * old row ran it as small grey text on the same baseline as the name,
- * so "delivered" blurred into the title and the row read as one long
- * line. A pill reads at a glance, the way eBay's purchase history and
- * the order-history pattern (status badge + thumbnail + total) do it.
- */
-const STATUS_PILL: Record<OrderStatus, string> = {
-  delivered: "bg-[#d4a574]/25 text-[#ecd0ab]",
-  shipped: "bg-white/10 text-[#f3ecdf]",
-  paid: "bg-white/10 text-[#f3ecdf]",
-  unpaid: "bg-white/10 text-[#f3ecdf]",
-  refunded: "bg-white/5 text-[#b3a694]",
-  cancelled: "bg-white/5 text-[#b3a694]",
-  disputed: "bg-red-400/10 text-red-200",
-};
-
-function StatusPill({ status }: { status: OrderStatus }) {
-  return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-[0.12em] uppercase ${STATUS_PILL[status]}`}>
-      {status}
-    </span>
-  );
-}
-
-/**
- * One order per row: thumbnail, name, status pill + meta, price. The
- * rows share dividers instead of floating apart in a gap, so four
- * orders read as four bounded rows and the count in the section header
- * matches what the eye sees. The thumbnail is the catalog art for the
- * card (order-images.ts); with no match the name tile renders instead
- * of a broken image.
+ * One order per row: thumbnail, name, status pill + meta, price — the
+ * shared list-row pattern. The rows share dividers instead of floating
+ * apart in a gap, so four orders read as four bounded rows and the count
+ * in the section header matches what the eye sees. The thumbnail is the
+ * catalog art for the card (order-images.ts); with no match the name
+ * tile renders instead of a broken image. The status pill never wraps:
+ * it is its own non-wrapping chip, so "delivered" can't dangle alone
+ * on a wrapped line the way the old inline status text did.
  */
 function OrderRows({ orders, openTicketByOrder }: { orders: Order[]; openTicketByOrder?: Map<string, { id: string; status: TicketStatus }> }) {
   return (
-    <ul className="flex flex-col divide-y divide-white/10">
+    <ListRows>
       {orders.map((order) => (
-        <li key={order.id}>
-          <Link
-            href={`/account/orders/${order.id}`}
-            className="flex items-center gap-3 px-1 py-2.5 text-sm hover:bg-white/5"
-          >
+        <ListRow key={order.id}>
+          <Link href={`/account/orders/${order.id}`} className="flex min-w-0 flex-1 items-center gap-3">
             <span className="w-11 shrink-0">
               <CardPicture src={orderImageUrl(order) ?? ""} alt={order.cardName} finish={null} width={63} height={88} />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-[#f3ecdf]">
+            <ListRowBody>
+              <ListRowTitle>
                 {order.cardName}
                 {order.printLabel ? ` · ${order.printLabel}` : ""}
-              </span>
-              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <StatusPill status={order.status} />
+              </ListRowTitle>
+              <ListRowMeta>
+                <StatusPill label={order.status} tone={ORDER_STATUS_TONES[order.status]} />
                 {openTicketByOrder?.get(order.id) ? (
                   <span className="flex items-center gap-1 text-xs text-[#ecd0ab]">
                     <TicketStatusIcon status={openTicketByOrder.get(order.id)?.status ?? "open"} className="h-3.5 w-3.5 shrink-0" />
                     Ticket open
                   </span>
                 ) : null}
-                <span className="text-xs text-[#b3a694]">
+                <ListRowMetaText>
                   {order.role === "sold" ? "Sold" : "Bought"} · {relativeDateLabel(order.date)}
                   {order.condition ? ` · ${order.condition}` : ""}
-                </span>
-              </span>
-            </span>
-            <span className="shrink-0 font-serif text-lg text-[#f3ecdf]">{money(order.priceCents / 100, "USD")}</span>
+                </ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <ListRowPrice>{money(order.priceCents / 100, "USD")}</ListRowPrice>
+            </ListRowAside>
           </Link>
-        </li>
+        </ListRow>
       ))}
-    </ul>
+    </ListRows>
   );
 }
 
@@ -234,32 +223,32 @@ function OrderRows({ orders, openTicketByOrder }: { orders: Order[]; openTicketB
  */
 function SubscriptionRows({ payments }: { payments: SubscriptionPayment[] }) {
   return (
-    <ul className="flex flex-col divide-y divide-white/10">
+    <ListRows>
       {payments.map((payment) => {
         const period = subscriptionPeriodLabel(payment);
         return (
-          <li key={payment.id}>
-            <Link href={`/account/subscriptions/${payment.id}`} className="flex items-center gap-3 px-1 py-2.5 text-sm hover:bg-white/5">
-              <span className="flex w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 py-3 text-[10px] font-medium tracking-wide text-[#d4a574] uppercase">
-                Plan
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium text-[#f3ecdf]">
+          <ListRow key={payment.id}>
+            <Link href={`/account/subscriptions/${payment.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+              <ListRowTile label="Plan" />
+              <ListRowBody>
+                <ListRowTitle>
                   {payment.serverName} · {SUBSCRIPTION_PLAN_NAME}
-                </span>
-                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <StatusPill status={payment.status} />
-                  <span className="text-xs text-[#b3a694]">
+                </ListRowTitle>
+                <ListRowMeta>
+                  <StatusPill label={payment.status} tone={ORDER_STATUS_TONES[payment.status]} />
+                  <ListRowMetaText>
                     {payment.kind === "initial" ? "First charge" : "Renewal"} · {relativeDateLabel(payment.paidAt.toISOString())}
                     {period ? ` · ${period}` : ""}
-                  </span>
-                </span>
-              </span>
-              <span className="shrink-0 font-serif text-lg text-[#f3ecdf]">{money(payment.amountCents / 100, payment.currency.toUpperCase())}</span>
+                  </ListRowMetaText>
+                </ListRowMeta>
+              </ListRowBody>
+              <ListRowAside>
+                <ListRowPrice>{money(payment.amountCents / 100, payment.currency.toUpperCase())}</ListRowPrice>
+              </ListRowAside>
             </Link>
-          </li>
+          </ListRow>
         );
       })}
-    </ul>
+    </ListRows>
   );
 }
