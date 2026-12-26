@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrencyProvider } from "./currency";
 import { DeskThumb, DeskNav } from "./desk";
-import { CardMarket, ConditionControls, MarketFilters, MarketStrip, RowView } from "./market";
+import { CardMarket, CompactSection, ConditionControls, MarketFilters, MarketStrip, RowView } from "./market";
 import { PrintingPicker } from "./printing-picker";
-import { DEFAULT_FILTERS, type FeedSummary } from "../lib/feed";
+import { buildFeed, DEFAULT_FILTERS, type FeedRow, type FeedSummary } from "../lib/feed";
 import type { ListingLane, Pin, PriceQuote, PublicCard, VariantQuote } from "../lib/types";
 
 // Desk + market cleanup (Dec 21, 2026): the market lanes stack with Live
@@ -113,6 +113,143 @@ test("Ended recently renders only under the Cardmarket filter, with sales averag
   assert.ok(html.includes("Sold average"), "sold average row is in Ended recently");
   assert.ok(html.includes("€41.00"), "Cardmarket figure carries its currency");
   assert.equal(html.indexOf("Reference prices"), -1, "no market rows are kept under this filter");
+});
+
+test("extra detail renders as a compact stat list, keeping every figure", () => {
+  // Dan, Dec 25 ~11:43pm: the extra-detail cards (Cardmarket trend
+  // price, 7-day price, lowest listing, sold average, price range, and
+  // the search link-outs) were huge stacked cards. The compact list
+  // keeps every figure — label, scope, source, freshness, value —
+  // as two tight lines per row, with no big-card chrome: no badge
+  // pill, no serif hero price.
+  const rows: FeedRow[] = [
+    { id: "cardmarket-1", source: "cardmarket", label: "Sold average", sub: "7-day average · raw, ungraded", value: "€41.00", when: "As of Dec 20, 2026", href: "https://www.cardmarket.com/en/Pokemon/Products/Singles/Unseen-Forces/Umbreon-ex", link: false, at: 0, order: 2 },
+    { id: "trend", source: "cardmarket", label: "Trend price", sub: "Raw, ungraded", value: "€38.50", when: "As of Dec 20, 2026", href: "https://www.cardmarket.com/en/Pokemon/Products/Singles/Unseen-Forces/Umbreon-ex", link: false, at: 0, order: 1 },
+    { id: "low", source: "cardmarket", label: "Lowest listing", sub: "Raw, ungraded", value: "€30.00", when: "As of Dec 20, 2026", href: "https://www.cardmarket.com/en/Pokemon/Products/Singles/Unseen-Forces/Umbreon-ex", link: false, at: 0, order: 2 },
+    { id: "range", source: "tcgplayer", label: "Price range", sub: "holofoil · raw, Near Mint · Mid $275.00", value: "$200.00 – $350.00", when: "Refreshed Dec 20, 2026", href: "https://www.tcgplayer.com/product/1", link: false, at: 0, order: 0 },
+    { id: "facebook", source: "pin", badge: "Facebook", label: "Marketplace search", sub: "Opens Facebook. Not scanned.", value: "Open", when: null, href: "https://www.facebook.com/marketplace/search/?query=Umbreon%20ex", link: true, at: 0, order: 8 },
+  ];
+  const html = renderToStaticMarkup(<CompactSection title="More" rows={rows} />);
+  assert.ok(html.includes("More"), "section heading stays");
+  for (const row of rows) {
+    assert.ok(html.includes(row.label), `${row.label} label stays`);
+    assert.ok(html.includes(row.value), `${row.label} value stays`);
+    if (row.sub) assert.ok(html.includes(row.sub), `${row.label} scope stays`);
+    if (row.when) assert.ok(html.includes(row.when), `${row.label} freshness stays`);
+  }
+  assert.ok(html.includes("Cardmarket"), "Cardmarket rows still carry their source");
+  assert.ok(html.includes("TCGplayer"), "TCGplayer row still carries its source");
+  assert.ok(html.includes("Facebook"), "search link-out still carries its source");
+  assert.ok(html.includes("divide-y divide-white/[0.06]"), "rows share one divided list, not separate cards");
+  assert.ok(!html.includes("text-xl"), "no big serif price");
+  assert.ok(!html.includes("rounded-full px-2 py-0.5"), "no badge pill");
+  assert.ok(html.includes("text-sm font-medium"), "values render at compact size");
+});
+
+test("extra detail with no rows renders nothing", () => {
+  assert.equal(renderToStaticMarkup(<CompactSection title="More" rows={[]} />), "", "empty list renders nothing");
+});
+
+test("Ended recently under the Cardmarket filter is compact too", () => {
+  // The same sold-average rows land in "Ended recently" under the
+  // Cardmarket filter — they were big cards there as well, so they get
+  // the same compact treatment instead of staying huge under that
+  // filter. Reuses the withSales fixture from the section test above.
+  const withSales: PriceQuote = {
+    ...quote,
+    cardmarket: { trend: null, avg1: null, avg7: 41, avg30: null, low: null, currency: "EUR", updatedAt: null, url: null, holo: null },
+  };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={card}
+        modifiers={[]}
+        quote={withSales}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ ...DEFAULT_FILTERS, source: "cardmarket" }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  assert.ok(html.includes("Sold average"), "sold average still renders");
+  assert.ok(html.includes("€41.00"), "figure still renders");
+  assert.ok(html.includes("divide-y divide-white/[0.06]"), "Ended recently uses the compact list");
+  assert.ok(!html.includes("text-xl"), "no big-card price anywhere in this view");
+});
+
+test("Extra detail toggle counts every more row, collapsed by default", () => {
+  // Full raw view: price range + 3 Cardmarket averages + trend +
+  // lowest listing + 4 search link-outs = 10 rows behind the toggle.
+  const full: PriceQuote = {
+    ...quote,
+    variants: [{ key: "holofoil", label: "holofoil", market: 250, low: 200, mid: 275, high: 350, currency: "USD", productUrl: null }],
+    cardmarket: { trend: 38.5, avg1: 39, avg7: 41, avg30: 45, low: 30, currency: "EUR", updatedAt: "2026-12-20", url: null, holo: null },
+  };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={card}
+        modifiers={[]}
+        quote={full}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ ...DEFAULT_FILTERS }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  assert.ok(html.includes("Extra detail (10)"), "toggle counts all ten more rows");
+  assert.ok(!html.includes("Trend price"), "rows stay hidden until the toggle opens");
+  assert.ok(!html.includes("divide-y divide-white/[0.06]"), "no compact list renders while collapsed");
+});
+
+test("Extra detail in a graded view counts only the raw Cardmarket averages", () => {
+  // Graded views get no search link-outs in "more" — just the raw
+  // Cardmarket averages beside the grade.
+  const withSales: PriceQuote = {
+    ...quote,
+    cardmarket: { trend: 38.5, avg1: 39, avg7: 41, avg30: 45, low: 30, currency: "EUR", updatedAt: "2026-12-20", url: null, holo: null },
+  };
+  const html = renderToStaticMarkup(
+    <CurrencyProvider>
+      <CardMarket
+        card={card}
+        modifiers={[]}
+        quote={withSales}
+        loading={false}
+        auctions={emptyLane}
+        buyNow={emptyLane}
+        pin={emptyPin}
+        onPin={() => undefined}
+        filters={{ ...DEFAULT_FILTERS, condition: "PSA", grade: "8" }}
+        variantKey={null}
+      />
+    </CurrencyProvider>,
+  );
+  assert.ok(html.includes("Extra detail (3)"), "graded view counts the three sold averages");
+});
+
+test("Extra detail with no Cardmarket data counts only the search link-outs", () => {
+  // Empty state: no Cardmarket figures at all — the toggle offers the
+  // four search link-outs plus the honest "no euro sale average" row,
+  // and no Cardmarket figure is invented.
+  const html = marketMarkup();
+  assert.ok(html.includes("Extra detail (5)"), "toggle counts the four search link-outs plus the no-data row");
+  assert.ok(!html.includes("Sold average"), "no sold average without Cardmarket data");
+  assert.ok(!html.includes("Trend price"), "no trend price without Cardmarket data");
+  // The no-data row itself lives behind the toggle, so verify it in the
+  // feed directly rather than in the collapsed markup.
+  const feed = buildFeed({ card, modifiers: [], quote, variantKey: null, auctions: emptyLane, buyNow: emptyLane, pin: emptyPin, filters: { ...DEFAULT_FILTERS } });
+  assert.equal(feed.more.length, 5, "five more rows: no-data row plus four search link-outs");
+  assert.ok(feed.more.some((row) => row.id === "cardmarket-missing"), "the honest no-data row is in more");
+  assert.ok(feed.more.some((row) => row.sub === "No euro sale average for this card"), "the no-data row says so plainly");
 });
 
 test("market summary is a stat strip with Market as the hero", () => {
