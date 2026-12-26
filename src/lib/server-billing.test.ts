@@ -27,14 +27,17 @@ describe("decided numbers", () => {
     assert.equal(PLATFORM_FEE_BPS, 200);
   });
 
-  it("the fee framing is ~5% total vs eBay ~13%+", () => {
+  it("the fee framing is ~5% total vs eBay ~13%+, with the $100-sale math and the seller as payer", () => {
     assert.equal(STRIPE_PROCESSING_BPS_ESTIMATE, 300);
     assert.equal(EBAY_FEE_BPS_REFERENCE, 1300);
     const line = feeFramingLine();
     assert.match(line, /5%/);
     assert.match(line, /13%/);
     assert.match(line, /2% Charsi/);
+    assert.match(line, /\$3\.20 Stripe \+ \$2\.00 Charsi = ~\$5\.20 total/);
+    assert.match(line, /paid by the seller/);
     assert.match(line, /\$19\/month/);
+    assert.match(line, /members use the site free/);
   });
 });
 

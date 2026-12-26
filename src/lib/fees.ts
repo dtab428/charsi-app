@@ -12,8 +12,11 @@
  * The fee model is DECIDED (Dec 23 ~00:13am, spec §17.3, superseding the
  * Dec 22 1%): free 30-day pilot, then $19/month server subscription +
  * 2% per sale through Charsi, paid by the seller, plus Stripe's cut
- * (~2.9% + 30¢) — about 5% total, matching DoubleHollow's 5%. The 2%
- * is Charsi's take; Stripe's processing is separate. The existing
+ * (~2.9% + 30¢) — about 5% total, matching DoubleHollow's 5%. On a
+ * $100 sale that is ~$3.20 Stripe + $2.00 Charsi = ~$5.20 total. The
+ * server owner pays ONLY the $19/month subscription, never the
+ * per-sale cut. The 2% is Charsi's take; Stripe's processing is
+ * separate. The existing
  * checkout already uses destination charges with
  * application_fee_amount, so the 2% flows through that plumbing, but no
  * live payments move until the chargeback / dispute design is decided.
