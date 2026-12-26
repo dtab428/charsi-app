@@ -15,9 +15,14 @@ export default async function NewListingPage({ searchParams }: { searchParams: P
   return (
     <div className="min-h-screen">
       <SiteHeader />
-      <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
+      {/* Dec 26 — Dan: the form stretched narrow controls across a
+          1200px page and left big dead areas. The page is a single
+          form, so it sits in a narrower column (880px) with a smaller
+          heading; the form itself packs its short fields two-across
+          (see ListCopyForm). No field moved or removed. */}
+      <main className="mx-auto flex w-full max-w-[880px] flex-col gap-5 px-4 py-5">
         <div>
-          <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">List a copy</h1>
+          <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-4xl">List a copy</h1>
           <p className="mt-2 text-sm text-[#b3a694]">One exact print, one price. Buyers see the print, the condition, and your name.</p>
         </div>
         {!user ? (
