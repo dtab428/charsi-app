@@ -72,6 +72,13 @@ export default async function SellerDashboardPage({ searchParams }: { searchPara
             </Link>{" "}
             — connect your bank through Stripe to receive your sales.
           </p>
+          <p className="mt-2 text-sm text-[#b3a694]">
+            Building with the API?{" "}
+            <Link href="/developers" className="text-[#ecd0ab] hover:underline">
+              Developers →
+            </Link>{" "}
+            — API keys, webhooks, and the buy button.
+          </p>
         </div>
         <BadgeNotice badge={badge ?? null} />
         {!user ? (

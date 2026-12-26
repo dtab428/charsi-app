@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FOOTER_SECTIONS, HEADER_PILL_LINKS, MENU_LINKS, MENU_SECTIONS, NAV_GROUPS, NAV_LINKS } from "./nav";
 
@@ -10,11 +11,14 @@ test("nav lists every page on the site", () => {
   for (const href of [
     "/",
     "/listings",
+    "/sealed",
     "/servers",
     "/servers/digests",
     "/fake-watch",
     "/servers/join",
     "/trades",
+    "/claims",
+    "/developers",
     "/collection",
     "/wishlist",
     "/account/listings",
@@ -39,9 +43,15 @@ test("seller dashboard gets a header link, visible to everyone", () => {
   assert.ok(seller.placement.includes("header"), "seller dashboard must be in the header");
 });
 
-test("mobile menu reaches every link — nothing drops out of reach", () => {
-  assert.equal(MENU_LINKS.length, NAV_LINKS.length);
-  for (const link of NAV_LINKS) assert.ok(MENU_LINKS.includes(link));
+test("mobile menu reaches every menu-placed link — footer-only links stay out", () => {
+  const menuHrefs = MENU_LINKS.map((link) => link.href);
+  for (const link of NAV_LINKS.filter((candidate) => candidate.placement.includes("menu"))) {
+    assert.ok(menuHrefs.includes(link.href), `menu missing: ${link.href}`);
+  }
+  for (const link of NAV_LINKS.filter((candidate) => !candidate.placement.includes("menu"))) {
+    assert.ok(!menuHrefs.includes(link.href), `menu must not carry footer-only: ${link.href}`);
+  }
+  assert.equal(MENU_LINKS.length, NAV_LINKS.filter((link) => link.placement.includes("menu")).length);
 });
 
 test("footer sections cover the whole site map", () => {
@@ -70,8 +80,11 @@ test("the Desk link points at home and says the Desk lives there", () => {
   const desk = NAV_LINKS.find((link) => link.label === "Desk");
   assert.ok(desk, "site map has a Desk link");
   assert.equal(desk.href, "/", "the Desk lives at /, not at a /desk route");
-  assert.ok(desk.blurb?.includes("home page"), "the blurb says the Desk lives on the home page");
-  assert.ok(desk.blurb?.includes("no sign-in"), "the blurb says no sign-in is needed to try it");
+  // IA slice 4: the blurb is one short line; the "lives on the home
+  // page" detail moved to the tooltip — the two together still say it.
+  const deskCopy = `${desk.blurb ?? ""} ${desk.tooltip ?? ""}`;
+  assert.ok(deskCopy.includes("home page"), "the Desk copy says the Desk lives on the home page");
+  assert.ok(deskCopy.includes("no sign-in"), "the Desk copy says no sign-in is needed to try it");
   assert.ok(!NAV_LINKS.some((link) => link.href === "/desk" || link.href.startsWith("/desk/")), "no nav link points at a /desk route that does not exist");
 });
 
@@ -94,22 +107,87 @@ test("every link carries an icon", () => {
   }
 });
 
-test("menu sections cover every link exactly once, grouped", () => {
+test("menu sections cover every menu link exactly once, grouped", () => {
   const sectionHrefs = MENU_SECTIONS.flatMap((section) => section.links.map((link) => link.href));
   assert.equal(new Set(sectionHrefs).size, sectionHrefs.length, "a link appears in two menu sections");
-  for (const link of NAV_LINKS) assert.ok(sectionHrefs.includes(link.href), `menu sections missing: ${link.href}`);
+  for (const link of MENU_LINKS) assert.ok(sectionHrefs.includes(link.href), `menu sections missing: ${link.href}`);
   for (const section of MENU_SECTIONS) {
     assert.ok(NAV_GROUPS.includes(section.heading), `unknown menu section: ${section.heading}`);
     for (const link of section.links) assert.equal(link.group, section.heading, `${link.href} sits under the wrong heading`);
   }
 });
 
-test("footer sections are the same groups as the menu", () => {
+test("footer sections are the same groups as the menu, plus the footer-only links", () => {
   assert.deepEqual(
     FOOTER_SECTIONS.map((section) => section.heading),
     MENU_SECTIONS.map((section) => section.heading),
   );
   const footerHrefs = FOOTER_SECTIONS.flatMap((section) => section.links.map((link) => link.href));
   const menuHrefs = MENU_SECTIONS.flatMap((section) => section.links.map((link) => link.href));
-  assert.deepEqual([...footerHrefs].sort(), [...menuHrefs].sort());
+  for (const href of menuHrefs) assert.ok(footerHrefs.includes(href), `footer missing a menu link: ${href}`);
+  for (const link of NAV_LINKS) assert.ok(footerHrefs.includes(link.href), `footer missing: ${link.href}`);
+  // The footer is the full site map: it carries every link, including
+  // the footer-only ones the menu leaves out.
+  assert.equal(new Set(footerHrefs).size, NAV_LINKS.length);
+});
+
+// IA slice 4 (Dec 25) — nav + footer: Sealed + Developers + Claim
+// queue get homes, Trades moves group, footer blurbs go to one line.
+
+test("sealed products get their own Marketplace link (P4)", () => {
+  const sealed = NAV_LINKS.find((link) => link.href === "/sealed");
+  assert.ok(sealed, "site map has a Sealed products link");
+  assert.equal(sealed.label, "Sealed products");
+  assert.equal(sealed.group, "Marketplace", "sealed is a browse surface, it belongs with browsing");
+  assert.ok(sealed.placement.includes("menu"), "sealed must be in the menu (and the desktop dropdowns, which share its sections)");
+  assert.ok(sealed.placement.includes("footer"), "sealed must be in the footer");
+  assert.ok(!sealed.placement.includes("header"), "sealed is not a header pill — the pill row is full by design");
+});
+
+test("claim queue lives in Your account, in the menu and the footer (P4)", () => {
+  const claims = NAV_LINKS.find((link) => link.href === "/claims");
+  assert.ok(claims, "site map has a Claim queue link");
+  assert.equal(claims.label, "Claim queue");
+  assert.equal(claims.group, "Your account", "sellers look for the queue near their own stuff");
+  assert.ok(claims.placement.includes("menu"), "claim queue must be in the menu");
+  assert.ok(claims.placement.includes("footer"), "claim queue must be in the footer");
+});
+
+test("developers is footer-only, in Support & info, plus Seller Dashboard (P4)", () => {
+  const devs = NAV_LINKS.find((link) => link.href === "/developers");
+  assert.ok(devs, "site map has a Developers link");
+  assert.equal(devs.group, "Support & info");
+  assert.deepEqual(devs.placement, ["footer"], "developers is footer-only — most users never need it, so it stays out of the header and the menu");
+  const sellerSource = readFileSync(new URL("../app/account/seller/page.tsx", import.meta.url), "utf8");
+  assert.ok(sellerSource.includes('href="/developers"'), "Seller Dashboard must link to Developers");
+});
+
+test("trades moved from Marketplace to Your account (P10)", () => {
+  const trades = NAV_LINKS.find((link) => link.href === "/trades");
+  assert.ok(trades, "site map still has a Trades link");
+  assert.equal(trades.group, "Your account", "trades is listing creation, not browsing");
+  assert.equal(trades.href, "/trades", "the URL did not change, so no redirect is needed — the link itself moved groups");
+  assert.ok(!MENU_SECTIONS.find((section) => section.heading === "Marketplace")?.links.some((link) => link.href === "/trades"), "no Trades entry may remain under Marketplace");
+  assert.ok(MENU_SECTIONS.find((section) => section.heading === "Your account")?.links.some((link) => link.href === "/trades"), "Trades must sit under Your account in the menu");
+  assert.ok(FOOTER_SECTIONS.find((section) => section.heading === "Your account")?.links.some((link) => link.href === "/trades"), "Trades must sit under Your account in the footer");
+});
+
+test("add your server keeps its nav entry", () => {
+  const add = NAV_LINKS.find((link) => link.href === "/servers/join");
+  assert.ok(add, "Add your server must still be in the nav");
+  assert.equal(add.label, "Add your server");
+  assert.ok(add.placement.includes("menu"), "Add your server must stay in the menu");
+  assert.ok(add.placement.includes("footer"), "Add your server must stay in the footer");
+});
+
+test("footer blurbs are one short line; longer detail is a tooltip, not visible text", () => {
+  for (const link of NAV_LINKS) {
+    if (!link.blurb) continue;
+    assert.ok(link.blurb.length <= 60, `${link.href} blurb is ${link.blurb.length} chars — trim it to one short line and move the rest to a tooltip`);
+  }
+  // The five blurbs trimmed in this slice still carry their detail.
+  for (const href of ["/", "/servers", "/servers/my", "/servers/join", "/account/seller"]) {
+    const link = NAV_LINKS.find((candidate) => candidate.href === href);
+    assert.ok(link?.tooltip && link.tooltip.length > 0, `${href} must keep its trimmed detail as a tooltip`);
+  }
 });
