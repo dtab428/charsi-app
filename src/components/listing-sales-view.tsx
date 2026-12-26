@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { Check } from "lucide-react";
 import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
 import { ebaySoldItemUrl } from "@/lib/ebay-links";
 import { money, quoteDate } from "@/lib/format";
@@ -50,6 +51,15 @@ function saleTypeTag(saleType: string | null | undefined): string | null {
   if (type.includes("best_offer")) return "best offer";
   return null;
 }
+
+/** The checkmark's own explanation, verbatim (Dan Dec 25 ~11:12pm):
+ * the word "Verified" invited "verified vs what?", so a verified
+ * row carries a small green checkmark and nothing else — the
+ * explanation lives one tap away on the checkmark itself. Rows
+ * without the checkmark show nothing extra; the panel's "i"
+ * tooltip still explains it once. */
+export const VERIFIED_CHECKMARK_TOOLTIP =
+  "We triple-checked this sale: the grading cert number is on file, the all-in price was confirmed, and we opened the source page. A sale without a checkmark is still a real completed sale — it just has one source behind it instead of three.";
 
 /** The panel's one "i" tooltip: where the sales came from, stated
  * once — never per row. Manual-seed rows were hand-assembled from
@@ -196,34 +206,41 @@ export function ListingSalesView({
               const typeTag = saleTypeTag(sale.saleType);
               const date = quoteDate(sale.soldAt) ?? "date unknown";
               // One glanceable line: price first, then the mark and the
-              // date; the Verified pill sits at the right edge, one
-              // line, never wrapping. The date is the only shrinkable
-              // piece, so a long price can never push the row off the
-              // panel at 390px.
-              const row = (
-                <span className="group flex min-w-0 items-center gap-2">
+              // date; a verified sale carries a small green checkmark
+              // at the right edge — no word, no pill. The checkmark is
+              // a button, so it sits OUTSIDE the row link: a button
+              // inside an anchor would navigate when tapped. The date
+              // is the only shrinkable piece, so a long price can never
+              // push the row off the panel at 390px.
+              const left = (
+                <>
                   <span className="shrink-0 text-[15px] font-semibold text-[#f3ecdf] group-hover:underline">
                     {money(sale.priceCents / 100, "USD")}
                   </span>
                   <MarketplaceMark source={sale.source} />
                   <span className="min-w-0 truncate text-xs text-[#b3a694]">{date}</span>
                   {typeTag ? <span className="shrink-0 text-[11px] whitespace-nowrap text-[#b3a694]">{typeTag}</span> : null}
-                  {sale.verified ? (
-                    <span className="ml-auto shrink-0 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] whitespace-nowrap text-[#bfe3b8]">
-                      ✓ Verified
-                    </span>
-                  ) : null}
-                </span>
+                </>
               );
+              const check = sale.verified ? (
+                <span className="ml-auto shrink-0">
+                  <Tooltip label="What this checkmark means" trigger={<Check className="size-4 text-[#bfe3b8]" aria-hidden />}>
+                    {VERIFIED_CHECKMARK_TOOLTIP}
+                  </Tooltip>
+                </span>
+              ) : null;
               return (
                 <li key={sale.itemId} className="min-w-0">
-                  {sale.url ? (
-                    <a href={ebaySoldItemUrl(sale.url) ?? sale.url} target="_blank" rel="noreferrer" className="block min-w-0">
-                      {row}
-                    </a>
-                  ) : (
-                    row
-                  )}
+                  <span className="group flex min-w-0 items-center gap-2">
+                    {sale.url ? (
+                      <a href={ebaySoldItemUrl(sale.url) ?? sale.url} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2">
+                        {left}
+                      </a>
+                    ) : (
+                      <span className="flex min-w-0 flex-1 items-center gap-2">{left}</span>
+                    )}
+                    {check}
+                  </span>
                 </li>
               );
             })}

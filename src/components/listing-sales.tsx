@@ -4,7 +4,7 @@ import { printKey } from "@/lib/prints";
 import { compSummaryForPrint } from "@/lib/sales-ingest";
 import { ListingSalesView } from "./listing-sales-view";
 
-export { ListingSalesView, sourcesTooltipBody } from "./listing-sales-view";
+export { ListingSalesView, sourcesTooltipBody, VERIFIED_CHECKMARK_TOOLTIP } from "./listing-sales-view";
 
 /**
  * Recent sales on the listing page (slice 18C, spec §34.7, Dan
