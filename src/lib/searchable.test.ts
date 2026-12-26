@@ -157,4 +157,36 @@ describe("suggestItems — Desk autocomplete (Dec 25)", () => {
     // ...and with no sealed items passed, the same query is cards only.
     assert.equal(suggestItems(catalog, "evolving skies booster box").some((result) => result.kind === "sealed"), false);
   });
+
+  // December 25, 2026 — Dan on a voice call: "Gold Star" is the
+  // community nickname for ALL ★ cards, not a per-card entry. Typing
+  // it must bring up the ★ card as the nickname match — top billing,
+  // "Also known as Gold Star …", the way Moonbreon does — not a
+  // token-scored tie with every other ★ card.
+  test("'Gold Star <name>' suggests the ★ card as the nickname match", () => {
+    const cases: [string, string, string, string][] = [
+      ["Gold Star Espeon", "pop5-16", "Espeon ★", "Gold Star Espeon"],
+      ["Gold Star Charizard", "ex15-100", "Charizard ★ δ", "Gold Star Charizard"],
+      ["Gold Star Alakazam", "ex14-99", "Alakazam ★", "Gold Star Alakazam"],
+      ["Gold Star Rayquaza", "ex8-107", "Rayquaza ★", "Gold Star Rayquaza"],
+      ["Gold Star Pikachu", "ex13-104", "Pikachu ★", "Gold Star Pikachu"],
+      ["Gold Star Mew", "ex15-101", "Mew ★ δ", "Gold Star Mew"],
+    ];
+    for (const [query, cardId, name, alias] of cases) {
+      const [first] = suggestItems(catalog, query);
+      assert.ok(first, query);
+      assert.equal(first.id, cardId, query);
+      assert.equal(first.name, name, query);
+      assert.equal(first.aliasMatched, alias, query);
+      assert.equal(first.score, 100, query);
+    }
+  });
+
+  test("'Gold Star Umbreon' suggests the original POP Series 5 print, not the Celebrations reprint", () => {
+    const [first] = suggestItems(catalog, "Gold Star Umbreon");
+    assert.ok(first);
+    assert.equal(first.id, "pop5-17");
+    assert.equal(first.setName, "POP Series 5");
+    assert.equal(first.aliasMatched, "Gold Star Umbreon");
+  });
 });

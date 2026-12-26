@@ -9,7 +9,8 @@ import { BillingModeBadge } from "@/components/billing-mode-badge";
 import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
 import { fetchGuildChannels, fetchGuildMember } from "@/lib/discord-guild";
-import { billingLabel, canManageServer, getGuildConfig, listMonitoredChannels } from "@/lib/guild-config";
+import { billingStateLabel } from "@/lib/billing-state-label";
+import { canManageServer, getGuildConfig, listMonitoredChannels } from "@/lib/guild-config";
 import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
 import { firstChargeDateLabel } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
@@ -130,13 +131,16 @@ export default async function StorefrontSettingsPage({
                 <h2 className="font-serif text-2xl">Plan &amp; billing</h2>
                 <BillingModeBadge stripe={stripe} />
               </div>
+              {/* IA slice 5 (§4.4): the fee math lives in the "Plan pricing"
+                  tooltip on the billing line, not as a visible paragraph —
+                  same wording, one tap away. The "members use the site
+                  free" line that used to sit under it rides in the same
+                  tooltip, so it isn't lost either. */}
               <p className="text-sm text-[#b3a694]">
-                <span className="text-[#f3ecdf]">{billingLabel(config)}</span>
-              </p>
-              <p className="flex items-center gap-2 text-sm text-[#b3a694]">
-                $19/month + 2% per sale (seller pays, ~5% total with Stripe).{" "}
-                <Tooltip label="Who pays what">
-                  Members use the site free, and paid perks come later — roles and the Seller badge are never sold to individual users.
+                <span className="text-[#f3ecdf]">{billingStateLabel(config)}</span>{" "}
+                <Tooltip label="Plan pricing">
+                  $19/month + 2% per sale (seller pays, ~5% total with Stripe). Members use the site free, and paid perks come later —
+                  roles and the Seller badge are never sold to individual users.
                 </Tooltip>
               </p>
               <div className="flex flex-col gap-2 border-t border-white/10 pt-3">

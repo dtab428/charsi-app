@@ -1,20 +1,25 @@
 import { certCheckSales, type CertCheckDeps } from "./cert-check";
-import {
-  EBAY_COLLECTOR_LIMIT,
-  EBAY_COLLECTOR_PER_RUN,
-  orderSeriesByHeat,
-  type HeatSignal,
-} from "./collector-rules";
+import { EBAY_COLLECTOR_LIMIT } from "./collector-rules";
 import { compInputFromCanonical, compInputFromRow, compSummary, COMP_WINDOW_DAYS, isUsableCompSale, type CompSummary } from "./comp-engine";
 import { dbQuery, DatabaseUnavailableError, isDbNotSetupError } from "./db";
-import { listAllInBucket, type CollectionEntry } from "./collection-store";
-import { getCatalog, toPublic, type IndexedCatalog } from "./catalog";
-import { favoritePrintKeys, getLatestSold, getPriceSales, gradeScope, type FavoritePrint } from "./price-history";
+import { ebaySoldItemUrl } from "./ebay-links";
+import { getCatalog, toPublic } from "./catalog";
+import { getPriceSales, gradeScope } from "./price-history";
 import { printKey, parsePrintKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
+import { fetchFreeLaneSeries, type FreeLaneDeps, type FreeLaneResult } from "./free-lane-ebay";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
+import {
+  houseKeysConfigured,
+  loadBatchQueue,
+  newestSoldAtSeen,
+  nextDueSeries,
+  recordSeriesRefresh,
+  seriesKeyFor,
+  type QueuedSeries,
+} from "./batch-queue";
 import type { PublicCard } from "./types";
 
 /**
@@ -161,7 +166,7 @@ export function priceSaleRowForCanonical(
     soldAt: sale.soldAt,
     marketplace: sale.source === "charsi_internal" ? "charsi" : sale.source === "soldcomps" ? "ebay" : sale.source,
     source: sale.source,
-    url: sale.sourceUrl,
+    url: ebaySoldItemUrl(sale.sourceUrl),
     title: sale.listingTitleRaw,
     buyerPremiumCents: sale.buyerPremiumCents,
     hammerPriceCents: sale.hammerPriceCents,
@@ -492,8 +497,8 @@ export async function removeCharsiInternalSale(orderId: string): Promise<boolean
   }
 }
 
-/** One house fetch for one card + grade, normalized and stored. */
-export type HouseIngestCounts = { goldin: number; fanatics: number; heritage: number; dropped: number };
+/** One house fetch for one card + grade, normalized and stored. `newestSoldAt` is the newest sale date the fetch covered — the batch watermark's coverage, recorded after the run. */
+export type HouseIngestCounts = { goldin: number; fanatics: number; heritage: number; dropped: number; newestSoldAt: string | null };
 
 /**
  * Fetch all three houses for one card + grade scope and store the
@@ -513,13 +518,13 @@ export async function ingestHouseSalesForCard(
   const scope = gradeScope(grade);
   const key = printKey(card.id, printSlug ?? "normal");
   const store = deps.store ?? storeCanonicalSales;
-  const counts: HouseIngestCounts = { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 };
   const [goldin, fanatics, heritage] = await Promise.all([
     fetchGoldinSales(card, printSlug, grade, 10, deps).catch(() => ({ configured: false, sales: [] as CanonicalSale[] })),
     fetchFanaticsSales(card, printSlug, grade, 10, deps).catch(() => ({ configured: false, sales: [] as CanonicalSale[] })),
     fetchHeritageSales(card, printSlug, grade, 10, deps).catch(() => ({ configured: false, sales: [] as CanonicalSale[] })),
   ]);
   const allSales = [...goldin.sales, ...fanatics.sales, ...heritage.sales];
+  const counts: HouseIngestCounts = { goldin: 0, fanatics: 0, heritage: 0, dropped: 0, newestSoldAt: newestSoldAtSeen(allSales.map((sale) => sale.soldAt)) };
   if (allSales.length === 0) return counts;
   const checked = await certCheckSales(allSales, deps.certDeps).catch(() => ({
     kept: allSales,
@@ -545,8 +550,8 @@ export async function ingestHouseSalesForCard(
   return counts;
 }
 
-/** One eBay fetch for one card + grade, normalized and stored. */
-export type EbayIngestCounts = { stored: number; dropped: number; walled: boolean; configured: boolean };
+/** One eBay fetch for one card + grade, normalized and stored. `newestSoldAt` is the newest sale date the fetch covered — the batch watermark's coverage, recorded after the run. */
+export type EbayIngestCounts = { stored: number; dropped: number; walled: boolean; configured: boolean; newestSoldAt: string | null };
 
 /**
  * The eBay SoldComps collector (slice 18B, spec §34.1): one SoldComps
@@ -567,7 +572,7 @@ export async function ingestEbaySalesForCard(
 ): Promise<EbayIngestCounts> {
   const fetchSold = deps.fetchSold ?? fetchSoldComps;
   const result = await fetchSold(buildSoldQuery(card, printSlug, grade), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
-  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false, newestSoldAt: null };
   const sales = result.items
     .map((item) => canonicalSaleFromSold(item, grade))
     .filter((sale): sale is CanonicalSale => sale !== null);
@@ -582,7 +587,7 @@ export async function ingestEbaySalesForCard(
   const key = printKey(card.id, printSlug ?? "normal");
   const store = deps.store ?? storeCanonicalSales;
   const stored = await store(key, scope, card.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
-  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true };
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true, newestSoldAt: newestSoldAtSeen(sales.map((sale) => sale.soldAt)) };
 }
 
 /**
@@ -599,7 +604,7 @@ export async function ingestEbaySalesForSealed(
 ): Promise<EbayIngestCounts> {
   const fetchSold = deps.fetchSold ?? fetchSoldComps;
   const result = await fetchSold(buildSealedSoldQuery(product), EBAY_COLLECTOR_LIMIT).catch(() => ({ configured: false as const }));
-  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false };
+  if (!result.configured) return { stored: 0, dropped: 0, walled: false, configured: false, newestSoldAt: null };
   const sales = result.items
     .map((item) => canonicalSaleFromSold(item, null))
     .filter((sale): sale is CanonicalSale => sale !== null);
@@ -613,106 +618,196 @@ export async function ingestEbaySalesForSealed(
   const key = printKey(product.id, SEALED_PRINT_SLUG);
   const store = deps.store ?? storeCanonicalSales;
   const stored = await store(key, SEALED_GRADE_SCOPE, product.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
-  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true };
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled ?? false, configured: true, newestSoldAt: newestSoldAtSeen(sales.map((sale) => sale.soldAt)) };
 }
 
-/** Outer safety bound on how many favorited prints one run enumerates. */
-const MAX_INGEST_PRINTS = 200;
+/**
+ * The batch queue for one refresh run (slice 3c): the global
+ * heat-ranked queue from batch-queue.ts, or a prebuilt queue
+ * passed by a test / future caller. The live queue is loaded
+ * fresh per run — favorites + recorded-sale velocity + watches +
+ * wiis risers, heat-ordered, watermarked — never the old
+ * favorites-only 200-print cap.
+ */
+export type BatchQueueRefreshDeps = {
+  /** Prebuilt queue — when absent, the live global queue is loaded. */
+  queue?: QueuedSeries[];
+  /** Override for tests — defaults to the live queue loader. */
+  loadQueue?: () => Promise<QueuedSeries[]>;
+};
+
+/** The hottest due series that is a card (not sealed) — the free lane and the house legs are card-only. */
+function nextDueCardSeries(queue: QueuedSeries[]): QueuedSeries | undefined {
+  return queue.find((series) => series.due && !findSealedProduct(series.cardId));
+}
 
 /**
- * Heat signals for a set of favorited series: latest stored median +
- * day from price_history, set id from the catalog. A missing
- * row is not an error — the series is simply unvalued and unrefreshed.
+ * Stamp the watermark after a series was fetched — best-effort,
+ * never fails the tick. This is the write that stops the next
+ * tick re-fetching the same series: without it the free-lane
+ * ticks re-fetch the heat-top series every 15 minutes, because
+ * nothing else records that the fetch happened.
  */
-async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCatalog): Promise<Map<string, HeatSignal>> {
-  const signals = new Map<string, HeatSignal>();
-  for (const print of prints) {
-    const latest = await getLatestSold(print.key, print.gradeScope).catch(() => null);
-    // A sealed series has no card row — its set is the product's set,
-    // so heat-ordering still ranks it with the cards.
-    const sealed = findSealedProduct(print.cardId);
-    const card = sealed ? null : catalog.cards.find((entry) => entry.id === print.cardId);
-    signals.set(`${print.key}::${print.gradeScope}`, {
-      latestMedianCents: latest ? latest.medianCents : null,
-      latestDay: latest ? latest.day : null,
-      setId: sealed ? sealed.setId : card ? card.set : null,
-    });
+async function stampWatermark(series: QueuedSeries, newestSoldAt: string | null): Promise<void> {
+  await recordSeriesRefresh(seriesKeyFor(series.key, series.gradeScope), { tier: series.tier, lastSoldAtSeen: newestSoldAt }).catch(() => undefined);
+}
+
+export type HouseRefreshSummary = {
+  refreshed: number;
+  skipped: number;
+  counts: HouseIngestCounts;
+  /** Keys-or-cut: "missing" while COMPSAPI_KEY and REEFAPI_KEY are both absent from Vercel — the legs stay off and no queue slot is spent. */
+  houseKeys: "configured" | "missing";
+  seriesKey: string | null;
+};
+
+const EMPTY_HOUSE_COUNTS: HouseIngestCounts = { goldin: 0, fanatics: 0, heritage: 0, dropped: 0, newestSoldAt: null };
+
+/**
+ * The daily house-sales import (slice 3c): at most ONE series per
+ * run, the hottest DUE series on the global heat-ranked queue —
+ * not the old favorites-only rotation. The CompsAPI Free plan is
+ * 100 requests/month shared with /popcount (2 requests per uncached
+ * pop), so one series a day (2 CompsAPI calls + 1 ReefAPI 130point
+ * call at 5 credits from the 1,000-credit free pool) is the budget.
+ *
+ * Keys-or-cut: with neither COMPSAPI_KEY nor REEFAPI_KEY in
+ * Vercel (the live state — checked Dec 26 ~01:12 UTC, names
+ * only), the legs stay OFF and the run answers houseKeys
+ * "missing" without spending a queue slot or a fetch. The batch
+ * work does not block on the keys.
+ */
+export async function refreshHouseSalesForFavorites(
+  deps: HouseSalesDeps & { store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } & BatchQueueRefreshDeps & {
+    houseKeysConfigured?: () => boolean;
+  } = {},
+): Promise<HouseRefreshSummary> {
+  const keysConfigured = (deps.houseKeysConfigured ?? houseKeysConfigured)();
+  const queue = deps.queue ?? (await (deps.loadQueue ?? loadBatchQueue)());
+  if (!keysConfigured) {
+    return { refreshed: 0, skipped: queue.length, counts: EMPTY_HOUSE_COUNTS, houseKeys: "missing", seriesKey: null };
   }
-  return signals;
-}
-
-/**
- * The daily house-sales import: at most ONE favorited (print, grade)
- * series per run, heat-ordered (hottest first — vintage PSA 8s and 9s
- * and the most expensive cards at the top, replacing the old
- * stalest-first rotation, Dan Dec 24 ~11:19pm). The CompsAPI Free plan
- * is 100 requests/month shared with /popcount (2 requests per uncached
- * pop), so one series a day (2 CompsAPI calls + 1 ReefAPI 130point call
- * at 5 credits from the 1,000-credit free pool) is the budget. A series
- * whose houses find nothing is still refreshed tomorrow — it can
- * occupy a slot, but it cannot exceed this budget, and it self-heals
- * when house sales appear.
- */
-export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {}): Promise<{ refreshed: number; skipped: number; counts: HouseIngestCounts }> {
-  const lists = await listAllInBucket("wishlists");
-  const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
+  const target = nextDueCardSeries(queue);
+  if (!target) return { refreshed: 0, skipped: queue.length, counts: EMPTY_HOUSE_COUNTS, houseKeys: "configured", seriesKey: null };
   const catalog = getCatalog();
-  // Reuse the price-history favorite enumeration (print + grade scope
-  // pairs, first-seen order) so house sales cover exactly the series
-  // the price chart already tracks.
-  const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
-  if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
-  const signals = await heatSignalsForPrints(prints, catalog);
-  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })));
-  const target = sorted[0];
-  if (!target) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
-  if (!card) return { refreshed: 0, skipped: prints.length, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
+  if (!card) return { refreshed: 0, skipped: queue.length, counts: EMPTY_HOUSE_COUNTS, houseKeys: "configured", seriesKey: null };
   const counts = await ingestHouseSalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
-  return { refreshed: 1, skipped: prints.length - 1, counts };
+  await stampWatermark(target, counts.newestSoldAt);
+  return { refreshed: 1, skipped: queue.length - 1, counts, houseKeys: "configured", seriesKey: seriesKeyFor(target.key, target.gradeScope) };
 }
 
-export type EbayRefreshSummary = { refreshed: number; skipped: number; counts: EbayIngestCounts };
+/** One free-lane fetch for one card + grade, normalized and stored. */
+export type FreeLaneIngestCounts = EbayIngestCounts & { perSource?: FreeLaneResult["perSource"] };
 
 /**
- * The eBay-sales import, driven by the 15-minute sales-poll (slice
- * 18B, spec §34.1): the scheduled SoldComps collector writing eBay
- * solds into price_sales through the normalizer/dedupe path. At most
- * SOLD_COMPS_SALES_POLL_SHARE series per run (one — the other daily
- * search belongs to the 09:00 chart refresh), heat-ordered, skipping
- * series the chart refresh already covered today. A walled run stores
- * nothing and reports walled:true; the next run resumes, never
- * hammering eBay.
+ * The free-lane eBay collector (slice 2, spec §34.1): one
+ * fetchFreeLaneSeries call for one card + grade scope — public sold
+ * pages + free aggregators, $0, no quota — stored through the same
+ * normalizer / cert check / dedupe path the SoldComps leg uses.
+ * Provenance is 'collector' (the adapter sets it explicitly). A
+ * walled run stores nothing and reports walled:true; the next run
+ * resumes, never hammering. This is the SHARED ingest the on-demand
+ * slice will call too — it takes the same (card, print, grade) and
+ * funnels through storeCanonicalSales, nothing else.
+ */
+export async function ingestFreeLaneSalesForCard(
+  card: PublicCard,
+  printSlug: string | null,
+  grade: SoldGrade,
+  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } = {},
+): Promise<FreeLaneIngestCounts> {
+  const fetchFreeLane = deps.fetchFreeLane ?? fetchFreeLaneSeries;
+  const result = await fetchFreeLane(card, printSlug, grade, deps.freeLaneDeps).catch(() => ({ sales: [], perSource: [], walled: false }) as FreeLaneResult);
+  const checked = await certCheckSales(result.sales, deps.certDeps).catch(() => ({
+    kept: result.sales,
+    dropped: 0,
+    verified: 0,
+    uncerted: 0,
+    unverified: 0,
+  }));
+  const scope = gradeScope(grade);
+  const key = printKey(card.id, printSlug ?? "normal");
+  const store = deps.store ?? storeCanonicalSales;
+  const stored = await store(key, scope, card.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled, configured: true, perSource: result.perSource, newestSoldAt: newestSoldAtSeen(result.sales.map((sale) => sale.soldAt)) };
+}
+
+export type EbayRefreshSummary = {
+  refreshed: number;
+  skipped: number;
+  counts: EbayIngestCounts;
+  seriesKey: string | null;
+};
+
+/**
+ * The eBay-sales import, driven by the 15-minute sales-poll's
+ * daily SoldComps slot (slice 3c): at most ONE series per slot
+ * run, the hottest DUE series on the global heat-ranked queue.
+ * SoldComps is 2,000 credits/month (20/search + 1/sale), so one
+ * search/day at ~30 credits (~900/month) sits inside the free
+ * tier — no budget probe (slice 1's 100-credit guard was built
+ * on a conflated quota and reverted by PR #153). The free lane
+ * may already have covered the series (the watermark is shared,
+ * so a series the free lane fetched today is never the slot's
+ * target). A walled run stores nothing and reports walled:true;
+ * the next run resumes, never hammering eBay.
  */
 export async function refreshEbaySalesForFavorites(
-  deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } = {},
+  deps: { fetchSold?: typeof fetchSoldComps; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps } & BatchQueueRefreshDeps = {},
 ): Promise<EbayRefreshSummary> {
-  const lists = await listAllInBucket("wishlists");
-  const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
+  const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: true, newestSoldAt: null };
+  const queue = deps.queue ?? (await (deps.loadQueue ?? loadBatchQueue)());
+  const target = nextDueSeries(queue);
+  if (!target) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
   const catalog = getCatalog();
-  const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
-  const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: false };
-  if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: empty };
-  const signals = await heatSignalsForPrints(prints, catalog);
-  const today = new Date().toISOString().slice(0, 10);
-  const due = orderSeriesByHeat(
-    prints
-      .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
-      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
-  ).slice(0, EBAY_COLLECTOR_PER_RUN);
-  const target = due[0];
-  if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
   // A sealed favorite refreshes through the sealed collector — same
   // SoldComps budget slot, same heat order, keyed to the product.
   const sealed = findSealedProduct(target.cardId);
   if (sealed) {
     const counts = await ingestEbaySalesForSealed(sealed, deps);
-    return { refreshed: 1, skipped: prints.length - 1, counts };
+    await stampWatermark(target, counts.newestSoldAt);
+    return { refreshed: 1, skipped: queue.length - 1, counts, seriesKey: seriesKeyFor(target.key, target.gradeScope) };
   }
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
-  if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
+  if (!card) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
   const counts = await ingestEbaySalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
-  return { refreshed: 1, skipped: prints.length - 1, counts };
+  await stampWatermark(target, counts.newestSoldAt);
+  return { refreshed: 1, skipped: queue.length - 1, counts, seriesKey: seriesKeyFor(target.key, target.gradeScope) };
+}
+
+/**
+ * The free-lane eBay-sales import, driven by the 15-minute
+ * sales-poll's 95 non-SoldComps ticks (slice 3c): at most ONE
+ * series per tick, the hottest DUE series on the global
+ * heat-ranked queue. $0 per tick, no quota: this is what makes
+ * continuous every-card coverage arithmetically possible.
+ *
+ * The watermark is what makes this a queue instead of a loop:
+ * the old "refreshed today" guard read price_history, which the
+ * free lane never writes, so the same heat-top series was
+ * re-fetched every 15 minutes. Now each tick stamps the
+ * watermark, and the series is not due again until its cadence
+ * tier's interval passes (hot daily, warm weekly, cold/tail
+ * monthly). A sealed series is left to the SoldComps slot (the
+ * free lane is card-only) WITHOUT consuming the tick's pick — a
+ * sealed heat-top series used to block every free-lane tick. A
+ * walled run stores nothing and reports walled:true; the next
+ * tick resumes.
+ */
+export async function refreshFreeLaneSalesForFavorites(
+  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } & BatchQueueRefreshDeps = {},
+): Promise<EbayRefreshSummary> {
+  const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: true, newestSoldAt: null };
+  const queue = deps.queue ?? (await (deps.loadQueue ?? loadBatchQueue)());
+  const target = nextDueCardSeries(queue);
+  if (!target) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
+  const catalog = getCatalog();
+  const card = catalog.cards.find((entry) => entry.id === target.cardId);
+  if (!card) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
+  const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
+  await stampWatermark(target, counts.newestSoldAt);
+  return { refreshed: 1, skipped: queue.length - 1, counts, seriesKey: seriesKeyFor(target.key, target.gradeScope) };
 }
 
 /** The comp summary for one print + grade scope, from stored rows only — the same rows the chart draws. The window runs three years back (§34.5). */

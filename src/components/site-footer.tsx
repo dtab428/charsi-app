@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Tooltip } from "@/components/tooltip";
 import { FOOTER_SECTIONS } from "@/lib/nav";
 
 /**
@@ -6,6 +7,9 @@ import { FOOTER_SECTIONS } from "@/lib/nav";
  * (src/components/desk.tsx) — it now renders from the root layout on every
  * page, with the full site map grouped by section. Same attribution line
  * as the Desk footer, verbatim.
+ *
+ * IA slice 4: blurbs are one short line; anything longer lives in the
+ * link's `tooltip`, one tap away — the footer is a map, not a brochure.
  */
 export function SiteFooter() {
   return (
@@ -22,7 +26,12 @@ export function SiteFooter() {
                       <link.icon className="size-3.5 shrink-0 text-[#d4a574]" aria-hidden />
                       {link.label}
                     </Link>
-                    {link.blurb ? <p className="text-xs text-[#b3a694]">{link.blurb}</p> : null}
+                    {link.blurb ? (
+                      <p className="text-xs text-[#b3a694]">
+                        {link.blurb}{" "}
+                        {link.tooltip ? <Tooltip label={`More about ${link.label}`}>{link.tooltip}</Tooltip> : null}
+                      </p>
+                    ) : null}
                   </li>
                 ))}
               </ul>

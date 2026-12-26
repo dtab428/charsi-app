@@ -363,9 +363,23 @@ describe("GET /api/cron/discord-pull — per-run stats", () => {
 
 describe("pullBudgetExceeded", () => {
   it("is false inside the budget and true past it", async () => {
-    const { pullBudgetExceeded } = await import("./route");
+    const { pullBudgetExceeded } = await import("@/lib/discord-pull-budget");
     assert.equal(pullBudgetExceeded(1000, 1000), false);
     assert.equal(pullBudgetExceeded(1000, 1000 + 239_999), false);
     assert.equal(pullBudgetExceeded(1000, 1000 + 240_001), true);
+  });
+});
+
+describe("route module exports", () => {
+  it("exports only handlers and segment config — anything else breaks the generated route types (Dec 25)", async () => {
+    // pullBudgetExceeded used to live here; its export made
+    // .next/types fail with TS2344 and the production build's type
+    // check failed. Helpers belong in a lib module, never in route.ts.
+    const mod = await import("./route");
+    const allowed = new Set([
+      "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
+      "dynamic", "runtime", "revalidate", "fetchCache", "preferredRegion", "maxDuration",
+    ]);
+    for (const key of Object.keys(mod)) assert.ok(allowed.has(key), `route.ts must not export ${key}`);
   });
 });

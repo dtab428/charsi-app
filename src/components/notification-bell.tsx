@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { exactDateTime, relativeTimeLabel } from "@/lib/format";
 import type { NotificationRow } from "@/lib/notifications";
+import { setUnreadCount } from "@/lib/unread-count-store";
 
 /**
  * Header bell (slice 22, spec §25). Signed-in users only — the parent
@@ -54,6 +55,13 @@ export function NotificationBell() {
       window.clearInterval(interval);
     };
   }, [load]);
+
+  // Publish the count to the shared unread-count store (brand slice,
+  // Dec 25) so the tab title always matches this badge — one mirror
+  // point, so no future change to unread can leave the two disagreeing.
+  useEffect(() => {
+    setUnreadCount(unread);
+  }, [unread]);
 
   useEffect(() => {
     if (!open) return;

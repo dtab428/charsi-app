@@ -26,6 +26,7 @@ function summary(overrides: Partial<CompSummary> = {}): CompSummary {
     highCents: 120000,
     saleCount: 5,
     recentCount: 5,
+    recent30dCount: 5,
     thinMarket: false,
     estimateHidden: false,
     disagreementRatio: 1.5,

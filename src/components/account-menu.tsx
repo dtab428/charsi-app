@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { CurrencySelect } from "@/components/currency";
+import { DocumentTitleSync } from "@/components/document-title-sync";
 import { MessagesNav } from "@/components/messages-nav";
 import { NotificationBell } from "@/components/notification-bell";
 import { Button } from "@/components/ui/button";
@@ -103,10 +104,11 @@ export function SignInButton() {
   );
 }
 
-export function AccountMenu() {
-  const { me, known, setMe } = useMe();
-  const [menuOpen, setMenuOpen] = useState(false);
-  useSigninNotice();
+// The one sign-out button, used by the header's auth block AND by the
+// account hub's identity card (IA slice 3) — one implementation, so
+// signing out can never drift between the two.
+export function SignOutButton() {
+  const { me, setMe } = useMe();
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -114,6 +116,19 @@ export function AccountMenu() {
     toast("Signed out.");
     window.location.reload();
   }
+
+  return (
+    <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={signOut}>
+      <LogOut className="size-4 shrink-0" aria-hidden />
+      Sign out
+    </Button>
+  );
+}
+
+export function AccountMenu() {
+  const { me, known } = useMe();
+  const [menuOpen, setMenuOpen] = useState(false);
+  useSigninNotice();
 
   // The auth block renders twice — once in the desktop row, once inside the
   // mobile menu — from this one helper, so sign-in/out can never drift
@@ -135,10 +150,7 @@ export function AccountMenu() {
             ) : null}
             <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
           </Link>
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={signOut}>
-            <LogOut className="size-4 shrink-0" aria-hidden />
-            Sign out
-          </Button>
+          <SignOutButton />
         </div>
       );
     }
@@ -281,8 +293,16 @@ export function SiteHeader() {
   }, []);
   return (
     <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
+      {/* Tab title carries the unread count (brand slice, Dec 25) —
+          mounted here so it runs on every page, signed in or out. */}
+      <DocumentTitleSync />
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">
+        <Link href="/" className="flex items-center gap-2 font-serif text-3xl leading-none italic tracking-tight">
+          {/* The brand mark — the same ball-on-anvil file as the favicon
+              (src/app/icon.svg), so header logo and tab icon are
+              literally the same brand. Decorative: the link text names it. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icon.svg" alt="" width={30} height={30} className="size-[30px] shrink-0" />
           Charsi
         </Link>
         <AccountMenu />

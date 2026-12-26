@@ -53,6 +53,13 @@ export type CompSummary = {
   saleCount: number;
   /** Usable sales in the last 90 days — the thin-market denominator. */
   recentCount: number;
+  /**
+   * Slice 4 (Dec 25, Cardboard Terminal model): usable sales in the
+   * last 30 days — the freshness count the card page shows beside
+   * the last-updated date. Counted from the stored rows in the
+   * window, never from a feed.
+   */
+  recent30dCount: number;
   /** Fewer than 3 recent sales. */
   thinMarket: boolean;
   /**
@@ -195,11 +202,12 @@ export function disagreementRatio(prices: number[]): number | null {
  * Pure: the comp summary for one exact grade scope — never blended
  * across scopes. `inputs` may carry several scopes (a chart loads
  * them all); only `gradeScope` is counted. Sales older than `days`
- * (default 3 years) are ignored entirely; the recent window is 90 days.
- * When the surviving sales disagree by multiples, the estimate is
- * hidden (both medians null, estimateHidden true) — the sale count,
- * low/high, and thin-market flag still report, so the absence is
- * explainable, not silent.
+ * (default 3 years) are ignored entirely; the recent window is 90 days
+ * (thin-market denominator) and the fresh window is 30 days (the
+ * card page's 30-day sale count). When the surviving sales disagree
+ * by multiples, the estimate is hidden (both medians null,
+ * estimateHidden true) — the sale count, low/high, and thin-market
+ * flag still report, so the absence is explainable, not silent.
  */
 export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = new Date(), days = COMP_WINDOW_DAYS): CompSummary {
   const windowStart = asOf.getTime() - days * DAY_MS;
@@ -237,6 +245,7 @@ export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = 
     .sort()
     .pop();
   const recentCount = recent.length;
+  const recent30dCount = fresh.length;
   const confidence: CompSummary["confidence"] = recentCount >= 5 ? "high" : recentCount >= 3 ? "medium" : "low";
   const sortedPrices = [...prices].sort((a, b) => a - b);
   const estimateHidden = wildDisagreement(prices);
@@ -256,6 +265,7 @@ export function compSummary(inputs: CompSaleInput[], gradeScope: string, asOf = 
     highCents: sortedPrices[sortedPrices.length - 1] ?? null,
     saleCount: usable.length,
     recentCount,
+    recent30dCount,
     thinMarket: recentCount < 3,
     estimateHidden,
     disagreementRatio: disagreementRatio(prices),

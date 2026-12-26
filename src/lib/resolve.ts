@@ -1,6 +1,6 @@
 import type { IndexedCatalog } from "./catalog";
 import { cardDisplayTokens, catalogSearchTokens, toPublic } from "./catalog";
-import { findAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
+import { findAlias, findGoldStarAlias, SEEDED_ALIASES, type CardAlias } from "./card-aliases";
 import { normalize, numbersEqual, parseList, type LineFinish, type ParsedLine } from "./parse";
 import type { CatalogCard, ResolveItem } from "./types";
 
@@ -408,24 +408,44 @@ function cardById(catalog: IndexedCatalog, id: string): CatalogCard | null {
  * nickname — "moonbreon 214" is the rainbow Umbreon VMAX, not the
  * Moonbreon — so the line falls through to normal resolution.
  * Runs BEFORE findSet: a set alias could otherwise eat a nickname
- * word ("mew" is the 151 set alias) and hide the match.
+ * word ("mew" is the 151 set alias) and hide the match. "Gold Star
+ * <name>" takes the same path via the general ★ rule in
+ * card-aliases.ts — it is a nickname for the whole class, not a
+ * per-card entry.
  */
 function aliasForLine(
   catalog: IndexedCatalog,
   line: ParsedLine,
   aliases: CardAlias[],
-): { card: CatalogCard; alias: CardAlias; fuzzy: boolean; correction?: string } | null {
+): { card: CatalogCard; alias: CardAlias; fuzzy: boolean; correction?: string; note?: string } | null {
   const nameTokens = line.tokens.filter((token) => token !== line.number);
   const tokens = [...nameTokens];
   while (tokens.length > 1 && STAGES.has(tokens[tokens.length - 1] ?? "")) tokens.pop();
   const phrase = tokens.join(" ");
   if (!phrase) return null;
   const hit = findAlias(aliases, phrase);
-  if (!hit) return null;
-  const card = cardById(catalog, hit.alias.cardId);
-  if (!card) return null;
-  if (line.number && !numbersEqual(line.number, card.num)) return null;
-  return { card, alias: hit.alias, fuzzy: hit.fuzzy, correction: hit.correction };
+  if (hit) {
+    const card = cardById(catalog, hit.alias.cardId);
+    if (!card) return null;
+    if (line.number && !numbersEqual(line.number, card.num)) return null;
+    return { card, alias: hit.alias, fuzzy: hit.fuzzy, correction: hit.correction };
+  }
+  // "Gold Star <name>" is a nickname for the whole ★ class — the
+  // general rule in card-aliases.ts, not a per-card entry. Same
+  // treatment as a seeded nickname: the community name IS the card.
+  const goldStar = findGoldStarAlias(catalog.cards, catalog.sets, phrase);
+  if (goldStar) {
+    const card = cardById(catalog, goldStar.cardId);
+    if (!card) return null;
+    if (line.number && !numbersEqual(line.number, card.num)) return null;
+    return {
+      card,
+      alias: goldStar,
+      fuzzy: false,
+      note: "Gold Star is the community nickname for ★ cards — the star in this card's name.",
+    };
+  }
+  return null;
 }
 
 function resolveLine(catalog: IndexedCatalog, line: ParsedLine, aliases: CardAlias[] = SEEDED_ALIASES): ResolveItem {
@@ -442,7 +462,10 @@ function resolveLine(catalog: IndexedCatalog, line: ParsedLine, aliases: CardAli
       rawCondition: line.rawCondition,
       status: "matched",
       confidence: aliasHit.fuzzy ? 0.9 : 1,
-      notes: [...notesFor(line), `Also known as “${aliasHit.alias.alias}” — a community nickname for this card.`],
+      notes: [
+        ...notesFor(line),
+        aliasHit.note ?? `Also known as “${aliasHit.alias.alias}” — a community nickname for this card.`,
+      ],
       corrections: aliasHit.correction ? [aliasHit.correction] : [],
       card: toPublic(catalog, aliasHit.card),
       alternatives: [],
