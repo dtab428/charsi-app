@@ -19,3 +19,12 @@ test("legacy account anchors redirect to the notifications page", () => {
 test("legacy account anchors redirect to the payouts page", () => {
   assert.ok(source.includes('"#payouts": "/account/payouts"'), "#payouts must go to the payouts page");
 });
+
+test("legacy account anchors redirect to the slice 3 homes", () => {
+  assert.ok(source.includes('"#servers": "/servers/my"'), "#servers must go to My servers — the one home for server management");
+  assert.ok(source.includes('"#connected-accounts": "/account/connected"'), "#connected-accounts must go to the connected page");
+  assert.ok(source.includes('"#connected": "/account/connected"'), "#connected must go to the connected page");
+  assert.ok(source.includes('"#seller-badge": "/account/seller#seller-badge"'), "#seller-badge must go to the badge card on Seller Dashboard");
+  assert.ok(source.includes('"#badge": "/account/seller#seller-badge"'), "#badge must go to the badge card on Seller Dashboard");
+  assert.ok(source.includes('"#support": "/support/tickets"'), "#support must go to the tickets page");
+});
