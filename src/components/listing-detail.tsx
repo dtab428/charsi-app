@@ -15,7 +15,7 @@ import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
 import { OFFER_STATUS_TONES, StatusPill } from "@/components/list-row";
 import { sellerHref } from "@/lib/seller-profile";
-import { finishOf, releaseYear } from "@/lib/format";
+import { exactDateTime, finishOf, relativeTimeLabel, releaseYear } from "@/lib/format";
 import { printKey, printLabel } from "@/lib/prints";
 import { gradeScope } from "@/lib/grade-scope";
 import { fetchListingMarketComp, type ListingMarketComp } from "@/lib/market-comp";
@@ -140,6 +140,33 @@ function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; starti
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * One buyer message row's body — buyer initial, name + time, short
+ * preview — shared by the linked and unlinked renderings so the two
+ * never drift. The "Open conversation" line renders only when the
+ * row is a link into the thread; a message with no thread shows no
+ * action, because there is nowhere to open.
+ */
+function BuyerMessageBody({ inquiry, showOpenAction = false }: { inquiry: InquiryRow; showOpenAction?: boolean }) {
+  return (
+    <>
+      <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#2e2620] text-sm font-medium text-[#f3ecdf]">
+        {inquiry.buyerName.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="truncate text-sm font-medium text-[#f3ecdf]">{inquiry.buyerName}</span>
+          <time dateTime={inquiry.createdAt} title={exactDateTime(inquiry.createdAt)} className="shrink-0 text-xs text-[#b3a694]">
+            {relativeTimeLabel(inquiry.createdAt)}
+          </time>
+        </span>
+        <span className="mt-0.5 block line-clamp-2 text-sm text-[#b3a694]">{inquiry.message}</span>
+        {showOpenAction ? <span className="mt-1 block text-xs text-[#ecd0ab] group-hover:underline">Open conversation →</span> : null}
+      </span>
+    </>
   );
 }
 
@@ -1636,8 +1663,29 @@ export function ListingDetail({
               </div>
               ) : null}
 
+              {/*
+                Messages from buyers (Dec 25, 2026 — the section is a
+                real entry point, not a dead preview): every message
+                links into its full thread, where the seller replies.
+                The section header links to the Messages inbox. A
+                message with no thread (it predates the threads, or
+                landed while the thread tables were missing) renders
+                as a plain preview — never a link to a thread that
+                does not exist. There is no per-conversation Discord
+                thread in the data model, so no Discord link is
+                rendered here either — the on-site thread is the
+                reply path. Seller-only: this whole block lives in
+                the isMine branch and the inquiries fetch runs only
+                for the seller, so signed-out and non-seller views
+                never see these messages.
+              */}
               <div className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
-                <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Messages from buyers</h3>
+                <div className="mb-2 flex items-baseline justify-between gap-2">
+                  <h3 className="text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Messages from buyers</h3>
+                  <Link href="/messages" className="shrink-0 text-xs text-[#ecd0ab] hover:underline">
+                    View all in Messages
+                  </Link>
+                </div>
                 {inquiries === null ? (
                   <p className="text-sm text-[#b3a694]">Loading…</p>
                 ) : inquiries.length === 0 ? (
@@ -1645,8 +1693,20 @@ export function ListingDetail({
                 ) : (
                   <ul className="flex flex-col gap-3">
                     {inquiries.map((inquiry) => (
-                      <li key={inquiry.id} className="text-sm">
-                        <span className="text-[#b3a694]">{inquiry.buyerName}:</span> <span className="text-[#f3ecdf]">{inquiry.message}</span>
+                      <li key={inquiry.id}>
+                        {inquiry.conversationId ? (
+                          <Link
+                            href={`/messages/${inquiry.conversationId}`}
+                            aria-label={`Open conversation with ${inquiry.buyerName}`}
+                            className="group flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3 hover:border-[#d4a574]/60"
+                          >
+                            <BuyerMessageBody inquiry={inquiry} showOpenAction />
+                          </Link>
+                        ) : (
+                          <div className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+                            <BuyerMessageBody inquiry={inquiry} />
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
