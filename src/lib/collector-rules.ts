@@ -7,15 +7,14 @@ import type { FavoritePrint } from "./price-history";
  *
  * - eBay is the strictest lane. It bot-walls aggressively: the PSA
  *   scanner earned a ~23h eBay cooldown on Dec 24 from hourly search
- *   hits, so NOTHING hits eBay directly. eBay solds come only through
- *   SoldComps (2,000 free credits/month, 20 credits per search + 1 per
- *   sale returned — a limit=10 search costs at most 30 credits). The
- *   daily budget is TWO searches: one for the 09:00 chart refresh,
- *   one for the sales-poll's daily SoldComps slot (~60 credits/day,
- *   ~1,800/month, inside the free tier). There is no public eBay
- *   push feed — the fastest honest cadence is the 15-minute poll
- *   (see the poll section below); nothing here promises or assumes
- *   instant eBay sale detection.
+ *   hits, so the SoldComps API stays the sanctioned eBay route for
+ *   metered searches. The FREE lane (slice 2, free-lane-ebay.ts)
+ *   reads eBay's public sold-search page only as its LAST resort,
+ *   once per series fetch at most, after the aggregators, with the
+ *   longest delay and backoff — and the aggregators (CardTrack,
+ *   PokeDealFinder, Hoshino, TCGParty, Gempire) first, because they
+ *   publish the same eBay solds in structured tables. A wall still
+ *   means back off, never hammer.
  * - Goldin / Fanatics Collect / Heritage publish results pages and
  *   tolerate scheduled fetches; they run in small batches with a delay
  *   between calls, and a wall still means back off, never hammer.
@@ -148,7 +147,15 @@ export type CollectorSource =
   | "heritage"
   | "tcgplayer"
   | "compsapi"
-  | "reefapi";
+  | "reefapi"
+  | "cardtrack"
+  | "pokedealfinder"
+  | "hoshino"
+  | "tcgparty"
+  | "gempire"
+  | "tcgx"
+  | "psa-apr"
+  | "ebay";
 
 /**
  * How a source may be collected. `lane` is the only sanctioned lane:
@@ -215,6 +222,62 @@ export const SOURCE_TOLERANCE: Record<CollectorSource, SourceTolerance> = {
     delayMsBetweenCalls: 0,
     backoffMsOnWall: 60_000,
     notes: "130point past sales; 1,000 free credits/month, 5 credits per call.",
+  },
+  cardtrack: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): public per-card recent-sales table (title, grade, venue, date, cert, price). No key, no quota.",
+  },
+  pokedealfinder: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): public per-card recent-sales table (date, variant, format, market, price). USD rows only — GBP rows are dropped, never converted.",
+  },
+  hoshino: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): public per-card recent-sales table (sold, venue, region, grade, price). The $ figure is the price when a cell carries two currencies.",
+  },
+  tcgparty: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): eBay sold history per card. Generic row parser — a row it cannot read is dropped, never guessed.",
+  },
+  gempire: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): public sold-history table (date, type, price). Best Offer rows land at the accepted price; Unpaid/Relisted rows are dropped.",
+  },
+  tcgx: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): 'Last Sold' list (Best Accepted Offer at the accepted price). No per-row venue — rows are dropped rather than misattributed; page needs a site-internal numeric id, so no URL builder.",
+  },
+  "psa-apr": {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 2_000,
+    backoffMsOnWall: 60_000,
+    notes: "Free lane (slice 2): PSA CardFacts Auction Prices Realized (date, price, grade, lot #, house, cert). eBay lot # is the native item id; cert published. Page needs a site-internal numeric id, so no URL builder.",
+  },
+  ebay: {
+    lane: "scrape",
+    batchSize: 10,
+    delayMsBetweenCalls: 5_000,
+    backoffMsOnWall: 300_000,
+    notes: "Free lane (slice 2), STRICTEST: eBay's public sold-search page, last resort only, once per series fetch at most, after the aggregators. A wall backs off 5 minutes and the run moves on.",
   },
 };
 
