@@ -54,3 +54,29 @@ test("footer lists the slice-4 additions in their groups", () => {
   assert.ok(rendered.includes('href="/claims"'), "footer must link the Claim queue");
   assert.ok(rendered.includes('href="/developers"'), "footer must link Developers");
 });
+
+// Commit SHA in the footer: the short SHA of the commit serving the page,
+// baked in at build time (next.config.ts: VERCEL_GIT_COMMIT_SHA, else local
+// git HEAD, else "dev") — never the full 40-char SHA.
+test("footer shows the short build SHA, never the full SHA", () => {
+  const previous = process.env.NEXT_PUBLIC_COMMIT_SHA;
+  process.env.NEXT_PUBLIC_COMMIT_SHA = "abcdef1234567890abcdef1234567890abcdef12";
+  try {
+    const rendered = html();
+    assert.ok(rendered.includes("Build abcdef1"), "footer must show the 7-char short SHA");
+    assert.ok(!rendered.includes("abcdef1234567890"), "footer must never show the full 40-char SHA");
+  } finally {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_COMMIT_SHA;
+    else process.env.NEXT_PUBLIC_COMMIT_SHA = previous;
+  }
+});
+
+test("footer falls back to dev with no build SHA", () => {
+  const previous = process.env.NEXT_PUBLIC_COMMIT_SHA;
+  delete process.env.NEXT_PUBLIC_COMMIT_SHA;
+  try {
+    assert.ok(html().includes("Build dev"), "footer must show 'dev' when no SHA was baked in");
+  } finally {
+    if (previous !== undefined) process.env.NEXT_PUBLIC_COMMIT_SHA = previous;
+  }
+});
