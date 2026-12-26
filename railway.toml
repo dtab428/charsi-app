@@ -1,0 +1,24 @@
+# Charsi Discord gateway worker — Railway Free deploy config.
+#
+# Railway auto-detects the Dockerfile; this pins the build to
+# worker/Dockerfile with the repo root as build context (the
+# Dockerfile copies the whole tree, so the worker can import
+# src/lib/*). No start command needed: the Dockerfile's CMD runs
+# `npx tsx worker/discord-gateway.ts`.
+#
+# Why Railway, not Fly.io or Render Free (Dec 26): Fly.io's free
+# allowance needs a card on file, which the free-only rule forbids.
+# Render offers no free plan for background workers, and a free web
+# service sleeps after 15 minutes without *inbound* traffic — the
+# gateway's outbound Discord traffic does not count. Railway Free is
+# $0/mo, no card, $5/mo usage credit, and free services sleep only
+# after 5–10 minutes without *outbound* traffic; the gateway's
+# Discord heartbeat (every ~41s) is outbound, so it should stay
+# awake at ~$1–2/mo inside the credit.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "worker/Dockerfile"
+
+[deploy]
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
