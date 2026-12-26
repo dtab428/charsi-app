@@ -34,7 +34,27 @@ test("listing detail main price keeps Best Offer for a priceless listing", () =>
   );
 });
 
-// Fee blurb (Dan, Dec 25): the ~5% fee framing does not belong on the
+// Discord-import provenance (Dan, Dec 25): a listing pulled from
+// Discord carries a small "Imported from Discord" chip on the listing
+// page, linking to the original message, with the channel, server,
+// and posted time in a tooltip. The chip renders only for Discord
+// listings — never for site-created ones — and never shows a raw
+// channel or guild id.
+test("listing detail flags Discord-imported listings with a provenance chip", () => {
+  const source = readFileSync(new URL("./listing-detail.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes('listing.source === "discord"'), "chip renders only for Discord listings");
+  assert.ok(source.includes("Imported from Discord"), "chip names the import source");
+  assert.ok(source.includes("href={discordProvenance.messageUrl}"), "chip links to the original message");
+  assert.ok(source.includes('target="_blank"'), "message link opens in a new tab");
+  assert.ok(source.includes('rel="noreferrer"'), "message link carries noreferrer");
+  assert.ok(source.includes("discordProvenanceTooltipText(discordProvenance)"), "tooltip carries the channel/server/posted time");
+  assert.ok(source.includes("DISCORD_PROVENANCE_UNRESOLVED_TOOLTIP"), "unresolved imports get the honest fallback tooltip");
+  assert.ok(!source.includes("discordProvenance.guildId"), "chip never renders a raw guild id");
+  assert.ok(!source.includes("discordProvenance.channelId"), "chip never renders a raw channel id");
+  const page = readFileSync(new URL("../app/listings/[id]/page.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("discordProvenance={discordProvenance}"), "listing page passes the provenance prop");
+  assert.ok(page.includes("getDiscordProvenance"), "listing page resolves the provenance server-side");
+});
 // listing page — the buyer just sees the price. Fee language lives only
 // where seller fees are relevant (checkout, listing creation, seller
 // views, pricing page). The account-page seller verification form keeps

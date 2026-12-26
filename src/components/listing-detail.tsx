@@ -20,6 +20,8 @@ import { printKey, printLabel } from "@/lib/prints";
 import { gradeScope } from "@/lib/grade-scope";
 import { fetchListingMarketComp, type ListingMarketComp } from "@/lib/market-comp";
 import { MarketPriceLine } from "@/components/market-price-line";
+import { Tooltip } from "@/components/tooltip";
+import { DISCORD_PROVENANCE_UNRESOLVED_TOOLTIP, discordProvenanceTooltipText, type DiscordProvenance } from "@/lib/discord-provenance";
 import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
@@ -160,6 +162,7 @@ export function ListingDetail({
   giveaway = null,
   sellerReputation = null,
   sellerReputationScore = null,
+  discordProvenance = null,
 }: {
   /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
   highlightOfferId?: string | null;
@@ -200,6 +203,15 @@ export function ListingDetail({
    * explainer. When present it replaces the plain line above.
    */
   sellerReputationScore?: ReputationScore | null;
+  /**
+   * Dec 25: Discord-import provenance for the "Imported from Discord"
+   * chip — the original message link, posted time, and channel/server
+   * names, all resolved server-side. Null when the listing is not
+   * Discord-imported (no chip) or when the link was not recorded
+   * (link-less chip). The client component never imports a
+   * server-only module for this.
+   */
+  discordProvenance?: DiscordProvenance | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -1070,6 +1082,27 @@ export function ListingDetail({
                 </>
               )}
             </p>
+            {listing.source === "discord" ? (
+              <p className="mt-3 flex min-h-11 flex-wrap items-center gap-2">
+                {discordProvenance ? (
+                  <a
+                    href={discordProvenance.messageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-full border border-[#d4a574]/50 bg-[#d4a574]/10 px-3 text-xs font-medium text-[#ecd0ab] hover:border-[#d4a574]"
+                  >
+                    Imported from Discord
+                  </a>
+                ) : (
+                  <span className="inline-flex min-h-11 items-center rounded-full border border-white/15 bg-white/5 px-3 text-xs font-medium text-[#b3a694]">
+                    Imported from Discord
+                  </span>
+                )}
+                <Tooltip label="About this import">
+                  {discordProvenance ? discordProvenanceTooltipText(discordProvenance) : DISCORD_PROVENANCE_UNRESOLVED_TOOLTIP}
+                </Tooltip>
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-baseline gap-4">

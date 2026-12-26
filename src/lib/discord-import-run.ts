@@ -406,6 +406,7 @@ export async function importDiscordPost(
           originRef: normalized.messageUrl,
           sourceGuildId: input.guildId,
           sourceMessageId: input.message.id,
+          sourceChannelId: input.channelId,
           origin: "auto",
           compsSnapshot,
           lotItems: candidate.lotItems,
