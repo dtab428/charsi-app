@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { FOOTER_SECTIONS, HEADER_PILL_LINKS, MENU_LINKS, MENU_SECTIONS, NAV_GROUPS, NAV_LINKS } from "./nav";
+import { FOOTER_SECTIONS, HEADER_PILL_LINKS, MENU_LINKS, MENU_SECTIONS, NAV_GROUPS, NAV_LINKS, resolveActiveNav } from "./nav";
 
 // Site map (§38.3): every page has a decided placement, and the header
 // menu + footer together reach everything — nothing exists without a path.
@@ -190,4 +190,66 @@ test("footer blurbs are one short line; longer detail is a tooltip, not visible 
     const link = NAV_LINKS.find((candidate) => candidate.href === href);
     assert.ok(link?.tooltip && link.tooltip.length > 0, `${href} must keep its trimmed detail as a tooltip`);
   }
+});
+
+// Header active state (Dan, Dec 26): the current nav item — and its
+// group, when the page is nested — reads as active in the header and
+// the mobile menu. One resolver decides it for every surface, so the
+// surfaces can never disagree.
+
+test("resolveActiveNav maps every nav link to itself, exactly one group", () => {
+  for (const link of NAV_LINKS) {
+    const path = link.href.split("?", 1)[0];
+    const active = resolveActiveNav(path);
+    assert.ok(active, `${path} must resolve to a nav item`);
+    // "/support/tickets?bug=1" is the same page as "/support/tickets" —
+    // the plain link wins the dedupe, by design.
+    if (link.href.includes("?")) {
+      assert.equal(active.link.href, path, `${link.href} must resolve to its own page's link`);
+    } else {
+      assert.equal(active.link.href, link.href, `${path} resolved to the wrong link`);
+    }
+    assert.equal(active.group, link.group, `${path} resolved to the wrong group`);
+    assert.equal(active.exact, true, `${path} must be an exact match for its own link`);
+  }
+});
+
+test("resolveActiveNav maps nested account pages to the Account group", () => {
+  for (const path of ["/account/notifications", "/account/payouts", "/account/connected", "/account/subscriptions/abc"]) {
+    const active = resolveActiveNav(path);
+    assert.ok(active, `${path} must resolve`);
+    assert.equal(active.link.href, "/account", `${path} must resolve to the Account link`);
+    assert.equal(active.group, "Your account", `${path} must be in the Your account group`);
+    assert.equal(active.exact, false, `${path} is nested under Account, not the Account page itself`);
+  }
+});
+
+test("resolveActiveNav prefers the longest prefix — nested pages keep their own item", () => {
+  assert.equal(resolveActiveNav("/account/orders/123")?.link.href, "/account/orders");
+  assert.equal(resolveActiveNav("/account/orders/123")?.exact, false);
+  assert.equal(resolveActiveNav("/account/seller")?.link.href, "/account/seller");
+  assert.equal(resolveActiveNav("/account/seller")?.exact, true);
+  assert.equal(resolveActiveNav("/servers/digests/abc")?.link.href, "/servers/digests");
+  assert.equal(resolveActiveNav("/servers/abc")?.link.href, "/servers");
+  assert.equal(resolveActiveNav("/servers/abc/settings")?.link.href, "/servers");
+  assert.equal(resolveActiveNav("/listings/123")?.link.href, "/listings");
+  assert.equal(resolveActiveNav("/listings/new")?.link.href, "/listings");
+  assert.equal(resolveActiveNav("/messages/abc")?.link.href, "/messages");
+  assert.equal(resolveActiveNav("/sealed/abc")?.link.href, "/sealed");
+  assert.equal(resolveActiveNav("/fake-watch/add")?.link.href, "/fake-watch");
+});
+
+test("resolveActiveNav leaves pages with no nav ancestor unmarked", () => {
+  for (const path of ["/card/abc", "/sellers/abc", "/giveaways/abc", "/notifications", "/r/abc", "/desk"]) {
+    assert.equal(resolveActiveNav(path), null, `${path} has no nav item and must resolve to nothing`);
+  }
+});
+
+test("resolveActiveNav matches the Desk only at / itself, and tolerates trailing slashes", () => {
+  const desk = resolveActiveNav("/");
+  assert.ok(desk);
+  assert.equal(desk.link.href, "/");
+  assert.equal(desk.exact, true);
+  assert.equal(resolveActiveNav("/account/")?.link.href, "/account");
+  assert.equal(resolveActiveNav("/account/notifications/")?.link.href, "/account");
 });

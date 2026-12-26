@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SignInButton, SiteHeader } from "./account-menu";
 import { CurrencyProvider } from "./currency";
+import { Pressable } from "./ui/ripple";
 import { HEADER_PILL_LINKS, MENU_LINKS } from "../lib/nav";
 
 // Landing nav link (Dec 22): the Desk lives at `/` for everyone since
@@ -203,4 +204,82 @@ test("header wordmark carries the brand mark, the same file as the favicon", () 
   const rendered = html();
   assert.match(rendered, /<img[^>]*src="\/icon\.svg"[^>]*>/);
   assert.match(rendered, /href="\/"[^>]*>[\s\S]*?Charsi/);
+});
+
+// Header active state (Dan, Dec 26): the current nav item — and its
+// group, when the page is nested — reads as active in the desktop pill
+// row and in the mobile menu. The mapping lives in one resolver
+// (src/lib/nav.ts, resolveActiveNav) so every surface agrees; the
+// header reads the current route with usePathname.
+
+test("header resolves the active nav item from the current route", () => {
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(source.includes("usePathname"), "header must read the current route with usePathname");
+  assert.ok(source.includes("resolveActiveNav"), "header must resolve the active item through the shared nav resolver");
+  assert.ok(source.includes("usePathname()"), "header must call usePathname, not read the route another way");
+});
+
+test("desktop pills mark the active item with aria-current and the gold treatment", () => {
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const navAt = source.indexOf("headerPills.map");
+  assert.ok(navAt > 0, "pill nav render missing from account-menu source");
+  const block = source.slice(navAt, source.indexOf("</nav>", navAt));
+  assert.ok(block.includes('aria-current={isActive ? (active.exact ? "page" : true) : undefined}'), "active pill must take aria-current page when exact, true when it stands in for its group");
+  assert.ok(block.includes("border-[#d4a574] bg-[#d4a574]/15"), "active pill must use the site's gold active treatment");
+});
+
+test("mobile menu marks the active item and its group", () => {
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const panelAt = source.indexOf('id="site-menu"');
+  assert.ok(panelAt > 0, "menu panel missing from account-menu source");
+  const block = source.slice(panelAt);
+  assert.ok(block.includes("activeNav?.group === section.heading"), "menu must mark the section holding the active item");
+  assert.ok(block.includes('aria-current={isActive ? (active.exact ? "page" : true) : undefined}'), "active menu row must take aria-current page when exact, true when it stands in for its group");
+  assert.ok(block.includes("bg-[#d4a574]/15"), "active menu row must use the gold active treatment");
+});
+
+test("active treatment never changes a link's size — no layout jump on activation", () => {
+  // The active pill/row changes background + border colour only: same
+  // height, padding, border width, radius and font weight as idle, so
+  // navigating never reflows the header. The group dot in the menu
+  // heading is always rendered (transparent when idle), so the heading
+  // text never shifts either.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const navAt = source.indexOf("headerPills.map");
+  const pillBlock = source.slice(navAt, source.indexOf("</nav>", navAt));
+  const activePill = pillBlock.slice(pillBlock.indexOf('? "inline-flex'), pillBlock.indexOf('"', pillBlock.indexOf('? "inline-flex') + 3));
+  const idlePill = pillBlock.slice(pillBlock.indexOf(': "inline-flex'), pillBlock.indexOf('"', pillBlock.indexOf(': "inline-flex') + 3));
+  for (const sizing of ["h-8", "px-3", "rounded-full", "border"]) {
+    assert.ok(activePill.includes(sizing), `active pill must keep ${sizing}`);
+    assert.ok(idlePill.includes(sizing), `idle pill must keep ${sizing}`);
+  }
+  assert.ok(!activePill.includes("font-medium") && !activePill.includes("font-bold"), "active pill must not change font weight");
+  assert.ok(!pillBlock.includes("font-medium"), "pill row must not change font weight on activation");
+  const panelAt = source.indexOf('id="site-menu"');
+  const menuBlock = source.slice(panelAt);
+  assert.ok(menuBlock.includes('bg-transparent'), "menu heading dot must render transparent when idle, so the text never shifts");
+});
+
+test("server render carries no active state — it lights up on hydration", () => {
+  // usePathname is null without a router context, so the static render
+  // must not claim any item is current (and must not crash).
+  const rendered = html();
+  assert.ok(!rendered.includes("aria-current"), "server-rendered header must not mark anything active before hydration");
+  assert.ok(!rendered.includes("bg-[#d4a574]/15"), "server-rendered header must not show the active treatment before hydration");
+});
+
+test("Pressable forwards aria-current to its anchor", () => {
+  const rendered = renderToStaticMarkup(
+    <Pressable href="/account" sameTab aria-current="page" className="x">
+      Account
+    </Pressable>,
+  );
+  assert.match(rendered, /aria-current="page"/);
+  assert.match(rendered, /href="\/account"/);
+  const plain = renderToStaticMarkup(
+    <Pressable href="/about" sameTab className="x">
+      About
+    </Pressable>,
+  );
+  assert.ok(!plain.includes("aria-current"), "Pressable without aria-current must not render the attribute");
 });

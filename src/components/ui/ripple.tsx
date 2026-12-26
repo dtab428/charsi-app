@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useState, type AriaAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { cn } from "cn";
 
 type Ink = { id: number; x: number; y: number; size: number };
@@ -61,19 +61,24 @@ export function Pressable({
   children,
   onClick,
   sameTab,
+  // Header active state (Dec 26): nav links mark the current page (or
+  // its group) with aria-current — forwarded to the anchor, never the
+  // button variant, which has no current-page meaning.
+  "aria-current": ariaCurrent,
 }: {
   href?: string;
   sameTab?: boolean;
   className?: string;
   children: ReactNode;
   onClick?: () => void;
+  "aria-current"?: AriaAttributes["aria-current"];
 }) {
   const ripple = useRipple();
   const classNames = cn("relative isolate overflow-hidden", className);
   const layer = <RippleLayer inks={ripple.inks} onDone={ripple.clear} />;
   if (href) {
     return (
-      <a href={href} {...(sameTab ? {} : { target: "_blank", rel: "noreferrer" })} className={classNames} onPointerDown={ripple.onPointerDown} onKeyDown={ripple.onKeyDown}>
+      <a href={href} {...(sameTab ? {} : { target: "_blank", rel: "noreferrer" })} {...(ariaCurrent !== undefined ? { "aria-current": ariaCurrent } : {})} className={classNames} onPointerDown={ripple.onPointerDown} onKeyDown={ripple.onKeyDown}>
         {layer}
         {children}
       </a>
