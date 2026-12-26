@@ -10,6 +10,8 @@ import {
   normalizeFreeLaneRow,
   parseCardTrackTable,
   parseEbaySoldPage,
+  parseGempireJson,
+  parseGempirePage,
   parseGempireTable,
   parseGradeCell,
   parseHoshinoTable,
@@ -141,6 +143,100 @@ test("CardTrack table: graded row keeps cert + native eBay id, other grades are 
   assert.equal(raw.length, 1);
   assert.equal(raw[0]?.conditionRaw, "LP");
   assert.equal(raw[0]?.isGraded, false);
+});
+
+test("normalizeFreeLaneRow: an eBay row with a native item id links to the sale, not the aggregator page (Dan Dec 25 ~11:52pm)", () => {
+  const rows = parseCardTrackTable(CARDTRACK_HTML, "https://cardtrack.com/pokemon/card/pop-series-5/espeon-16");
+  const psa9 = rows.map((row) => normalizeFreeLaneRow(row, card(), { company: "PSA", grade: "9" })).filter((sale): sale is CanonicalSale => sale !== null);
+  assert.equal(psa9.length, 2);
+  // The eBay row carries its /itm/ id — the stored link is the sale
+  // itself; the funnel adds ?nordt=true at store time.
+  assert.equal(psa9[0]?.sourceUrl, "https://www.ebay.com/itm/123456789012");
+  assert.equal(psa9[0]?.source, "ebay");
+});
+
+test("normalizeFreeLaneRow: a row with no native id keeps the aggregator page as its citation", () => {
+  const rows = parseHoshinoTable(HOSHINO_HTML, "https://hoshino.com/card/pop5-16/");
+  const psa9 = rows.map((row) => normalizeFreeLaneRow(row, card(), { company: "PSA", grade: "9" })).filter((sale): sale is CanonicalSale => sale !== null);
+  assert.equal(psa9.length, 2);
+  // Hoshino publishes no item id — the eBay row keeps the Hoshino
+  // page as its citation; never invent a URL.
+  assert.equal(psa9[0]?.sourceUrl, "https://hoshino.com/card/pop5-16/");
+  assert.equal(psa9[0]?.source, "ebay");
+  // The Alt row keeps its page too.
+  assert.equal(psa9[1]?.sourceUrl, "https://hoshino.com/card/pop5-16/");
+});
+
+const CARDTRACK_THUMB_HTML = `<table>
+<tr><th>Item sold</th><th>Grade</th><th>Venue</th><th>Date</th><th>Certificate</th><th>Price</th></tr>
+<tr><td></td><td><a href="https://www.ebay.co.uk/itm/117566775528?nordt=true">2003 POKEMON SKYRIDGE #H30 UMBREON-HOLO PSA 9</a></td><td>PSA 9</td><td>eBay</td><td>2026-12-21</td><td>—</td><td>$ 7,881</td></tr>
+<tr><td></td><td><a href="https://www.fanaticscollect.com/weekly/7345b186/2003-pokemon-skyridge-umbreon">2003 Pokemon Skyridge Holo Umbreon #H30 PSA 9</a></td><td>PSA 9</td><td>Fanatics</td><td>2026-11-30</td><td>—</td><td>$ 9,300</td></tr>
+<tr><td></td><td><a href="https://www.psacard.com/cert/62989456">2003 Pokémon Skyridge Umbreon H30/H144 PSA 9</a></td><td>PSA 9</td><td>Alt Auction</td><td>2026-12-10</td><td>62989456</td><td>$ 8,040</td></tr>
+</table>`;
+
+test("CardTrack table: the Dec 26 thumbnail column shifts every field by one — eBay id, Fanatics lot, Alt cert all read right", () => {
+  const rows = parseCardTrackTable(CARDTRACK_THUMB_HTML, "https://cardtrack.com/pokemon/card/skyridge/umbreon-h30/psa-9");
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]?.itemId, "117566775528");
+  assert.equal(rows[0]?.venue, "eBay");
+  assert.equal(rows[0]?.priceCents, 788100);
+  assert.equal(rows[0]?.soldAt, "2026-12-21T00:00:00.000Z");
+  assert.equal(rows[0]?.certNumber, null);
+  // The Fanatics row links its native lot, not an eBay id.
+  assert.equal(rows[1]?.itemId, null);
+  assert.equal(rows[1]?.nativeHref, "https://www.fanaticscollect.com/weekly/7345b186/2003-pokemon-skyridge-umbreon");
+  assert.equal(rows[1]?.venue, "Fanatics");
+  assert.equal(rows[1]?.priceCents, 930000);
+  // The Alt row's link is a PSA cert page — a cert, not the sale.
+  assert.equal(rows[2]?.certNumber, "62989456");
+  assert.equal(rows[2]?.nativeHref, null);
+  assert.equal(rows[2]?.venue, "Alt Auction");
+  // Normalize: the eBay row links the sale, the Fanatics row links its lot, the Alt row keeps the page.
+  const sales = rows.map((row) => normalizeFreeLaneRow(row, card(), { company: "PSA", grade: "9" })).filter((sale): sale is CanonicalSale => sale !== null);
+  assert.equal(sales.length, 3);
+  assert.equal(sales[0]?.sourceUrl, "https://www.ebay.com/itm/117566775528");
+  assert.equal(sales[1]?.sourceUrl, "https://www.fanaticscollect.com/weekly/7345b186/2003-pokemon-skyridge-umbreon");
+  assert.equal(sales[2]?.sourceUrl, "https://cardtrack.com/pokemon/card/skyridge/umbreon-h30/psa-9");
+});
+
+const GEMPIRE_JSON = `<script>
+window.__data = {"asset_id":"2daeb49c","date":"2026-12-02","price":3000,"auction_house":"eBay","auction_type":"BEST_OFFER","url":"https://www.ebay.com/itm/307313043434","grading_company":"PSA","grade_num":"6","set_name":"Skyridge","card_name":"Umbreon"};
+window.__other = {"asset_id":"2daeb49c","date":"2026-12-07","price":3000,"auction_house":"eBay","auction_type":"BUY_IT_NOW","url":"https://www.ebay.com/itm/287783357122","grading_company":"PSA","grade_num":"6"};
+window.__bad = {"asset_id":"2daeb49c","date":"2026-12-07","price":oops,"auction_house":"eBay"};
+window.__fanatics = {"asset_id":"2daeb49c","date":"2026-11-30","price":9300,"auction_house":"Fanatics","auction_type":"AUCTION","url":"https://www.fanaticscollect.com/weekly/7345b186/2003-pokemon-skyridge-umbreon","grading_company":"PSA","grade_num":"9"};
+window.__dup = {"asset_id":"2daeb49c","date":"2026-11-29","price":4200,"auction_house":"eBay","auction_type":"AUCTION","url":"https://www.ebay.com/itm/999999999999","grading_company":"BGS","grade_num":"9.5"};
+</script>`;
+
+test("Gempire JSON history: flat records parse with their native links; malformed records are skipped", () => {
+  const rows = parseGempireJson(GEMPIRE_JSON, "https://www.gempirecards.com/sold?card=umbreon-skyridge-holo-h30-psa-6");
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0]?.itemId, "307313043434");
+  assert.equal(rows[0]?.priceCents, 300000);
+  assert.equal(rows[0]?.soldAt, "2026-12-02T00:00:00.000Z");
+  assert.equal(rows[0]?.saleType, "best_offer_accepted");
+  assert.equal(rows[1]?.itemId, "287783357122");
+  assert.equal(rows[1]?.saleType, null);
+  // The Fanatics record links its native lot, not an eBay id.
+  assert.equal(rows[2]?.itemId, null);
+  assert.equal(rows[2]?.nativeHref, "https://www.fanaticscollect.com/weekly/7345b186/2003-pokemon-skyridge-umbreon");
+  assert.equal(rows[2]?.venue, "Fanatics");
+  assert.equal(rows[3]?.itemId, "999999999999");
+});
+
+test("Gempire page: the JSON history is authoritative — the link-less static table adds nothing it lacks", () => {
+  const html = GEMPIRE_HTML + GEMPIRE_JSON;
+  const rows = parseGempirePage(html, "https://www.gempirecards.com/sold", { company: "BGS", grade: "9.5" });
+  // The table's Nov 29 $4,200 BGS 9.5 row is the JSON record with its
+  // native eBay id; the table itself contributes no extra rows.
+  assert.equal(rows.length, 4);
+  const nov29 = rows.filter((row) => row.priceCents === 420000);
+  assert.equal(nov29.length, 1);
+  assert.equal(nov29[0]?.itemId, "999999999999");
+});
+
+test("Gempire page: a ?card= page with no JSON yields nothing — the table mixes grades and cannot be stamped with one", () => {
+  const rows = parseGempirePage(GEMPIRE_HTML, "https://www.gempirecards.com/sold?card=umbreon-skyridge-holo-h30-psa-6", null);
+  assert.equal(rows.length, 0);
 });
 
 const POKEDEAL_HTML = `<table>

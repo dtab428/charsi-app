@@ -108,6 +108,23 @@ test("listing sales: hidden estimate shows the range and the reason — no estim
   assert.match(rendered, /Dec 20, 2026/);
 });
 
+test("listing sales: an eBay row links direct with ?nordt=true; an aggregator citation links as-is (Dan Dec 25 ~11:52pm)", () => {
+  const rendered = html({
+    scope: "PSA-8",
+    summary: summary(),
+    sales: [
+      row({ itemId: "native", url: "https://www.ebay.com/itm/123456789012" }),
+      row({ itemId: "cited", url: "https://hoshino.com/card/pop5-16/", priceCents: 90000, soldAt: "2026-12-05T00:00:00Z" }),
+    ],
+    priceCents: 80000,
+  });
+  // Without nordt eBay redirects a sold /itm/ link to an active
+  // listing — the row must carry the permalink.
+  assert.match(rendered, /href="https:\/\/www\.ebay\.com\/itm\/123456789012\?nordt=true"/);
+  // A row with no recoverable native link keeps its aggregator citation.
+  assert.match(rendered, /href="https:\/\/hoshino\.com\/card\/pop5-16\/"/);
+});
+
 test("listing sales: no % for a priceless listing, verified badge on one line, no per-row provenance", () => {
   const rendered = html({
     scope: "PSA-8",
