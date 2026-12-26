@@ -8,6 +8,7 @@ import { Check, Copy, Save, Trash2, X } from "lucide-react";
 import { AddToCollection } from "@/components/add-to-collection";
 import { HoldingToggles } from "@/components/holding-toggles";
 import { CardMarket, ConditionControls } from "@/components/market";
+import { GradedSalesPanel } from "@/components/graded-sales-panel";
 import { PrintingPicker, printingLabelFor } from "@/components/printing-picker";
 import { Pressable } from "@/components/ui/ripple";
 import { mergePrintings, printingFamily, resolveActive, shownPicture } from "@/lib/facts";
@@ -339,6 +340,27 @@ function CardDesk({
               change (live + sold listings) live below the control that
               changes them, so switching grade never moves the control
               under the user's finger or jumps the page. */}
+          {/* Graded view: the same recorded-sales panel the card page
+              renders (Dan Dec 25 ~5:15pm) — the Desk never had it, so
+              a graded card showed the comp number but no sales list.
+              Same component, same /api/sales path as the card page, so
+              the lookup fixes land here too. Raw/all views have no
+              graded panel anywhere, so nothing renders there. The
+              panel fetches its own data, so it is not gated on the
+              eBay lanes the market section below waits on. No
+              ebayHref: the Desk has no sold-eBay search URL handy;
+              the footer link stays card-page-only for now. */}
+          {shown && !hold && cardFilters.condition !== "raw" && cardFilters.condition !== "all" ? (
+            <div className="mt-4">
+              <GradedSalesPanel
+                key={`${shown.id}-${activeKey ?? ""}-${cardFilters.condition}-${cardFilters.grade}`}
+                cardId={shown.id}
+                printSlug={printing}
+                company={cardFilters.condition}
+                grade={cardFilters.grade}
+              />
+            </div>
+          ) : null}
           {shown && !hold && auctions && buyNow ? (
             <CardMarket
               card={shown}
