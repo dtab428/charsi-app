@@ -95,7 +95,7 @@ before(async () => {
   inject("@/lib/discord-import-run", {
     importDiscordPost: async () => {
       if (importBehavior === "no-match") {
-        return { outcome: "skipped", drafted: 0, skipped: 1, skippedNoPrice: 0, failed: 0, collectionMatched: 0, draftedListings: [] };
+        return { outcome: "skipped", drafted: 0, skipped: 1, skippedNoPrice: 0, failed: 0, reposted: 0, collectionMatched: 0, draftedListings: [] };
       }
       if (importBehavior === "failed") {
         return {
@@ -104,6 +104,7 @@ before(async () => {
           skipped: 0,
           skippedNoPrice: 0,
           failed: 1,
+          reposted: 0,
           collectionMatched: 0,
           draftedListings: [],
           error: 'null value in column "price_cents" of relation "listings" violates not-null constraint',
@@ -116,6 +117,7 @@ before(async () => {
         skipped: 0,
         skippedNoPrice: 0,
         failed: 0,
+        reposted: 0,
         collectionMatched: 0,
         draftedListings: [
           {

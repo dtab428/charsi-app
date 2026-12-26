@@ -2,7 +2,7 @@ import { asAuctionDurationDays } from "./auctions";
 import { finalizeExpiredAuctions, finalizeListingRow } from "./auction-notify";
 import { getCatalog, toPublic } from "./catalog";
 import { asCertNumber } from "./cert";
-import { dbOne, dbQuery, dbTx } from "./db";
+import { dbOne, dbQuery, dbTx, isDbNotSetupError } from "./db";
 import { printScan } from "./facts";
 import { releaseYear } from "./format";
 import { DEFAULT_PAGE_SIZE, GRADE_OPTIONS, GRADING_COMPANIES, PAGE_SIZES, pageMath, type GradingCompany, type ListingFilters } from "./listing-filters";
@@ -295,6 +295,69 @@ export async function listListings(filters: {
   await attachProductInfo(visible);
   // Lot items, best-effort (migration 034).
   return attachLotItems(visible);
+}
+
+/**
+ * Repost rule (Dec 22, ~10:26pm — "one listing per seller per card"):
+ * the seller's newest still-open listing for one exact card identity,
+ * or null when they have none. Identity is seller + card + print +
+ * kind + company + grade — a PSA 8 and a PSA 9 of the same card are
+ * different listings, and so are two prints. Only draft/active rows
+ * count: a sold, cancelled, or ended listing is gone, so a repost
+ * after it ends starts a fresh listing. Deliberately NOT scoped by
+ * source or guild: the rule is one listing per seller per card,
+ * wherever the first one came from. Cert numbers are NOT part of the
+ * match — the runner checks those (two different certs are two
+ * different slabs and must not merge). Returns null, never throws,
+ * when the database is not set up yet: the runner then falls through
+ * to creating a draft, which is the pre-rule behavior.
+ */
+export type ExistingSellerListing = {
+  id: string;
+  status: ListingStatus;
+  priceCents: number | null;
+  photos: string[];
+  certNumber: string | null;
+};
+
+export async function findExistingSellerListing(input: {
+  sellerId: string;
+  cardId: string;
+  printSlug: string;
+  kind: "raw" | "graded";
+  company: string | null;
+  grade: string | null;
+}): Promise<ExistingSellerListing | null> {
+  try {
+    const row = await dbOne<{
+      id: string;
+      status: ListingStatus;
+      priceCents: number | null;
+      photos: string[] | null;
+      certNumber: string | null;
+    }>(
+      `SELECT id, status, price_cents AS "priceCents", photos, cert_number AS "certNumber"
+         FROM listings
+        WHERE seller_id = $1 AND card_id = $2 AND print_slug = $3 AND kind = $4
+          AND company IS NOT DISTINCT FROM $5
+          AND grade IS NOT DISTINCT FROM $6
+          AND status IN ('draft', 'active')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [input.sellerId, input.cardId, input.printSlug, input.kind, input.company, input.grade],
+    );
+    if (!row) return null;
+    return {
+      id: row.id,
+      status: row.status,
+      priceCents: row.priceCents ?? null,
+      photos: Array.isArray(row.photos) ? row.photos.filter((url): url is string => typeof url === "string" && url.length > 0) : [],
+      certNumber: row.certNumber ?? null,
+    };
+  } catch (error) {
+    if (isDbNotSetupError(error)) return null;
+    throw error;
+  }
 }
 
 export async function getListing(id: string): Promise<PublicListing | null> {

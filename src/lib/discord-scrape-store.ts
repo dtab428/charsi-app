@@ -130,8 +130,12 @@ export async function isDiscordChannelEnabled(guildId: string, channelId: string
 /**
  * Record one pulled message. Returns false when the message was already
  * recorded (the unique index is the second dedupe layer, for races).
- * `status` is 'draft' when a draft listing was created, 'skipped' when
- * the post is not a sale post at all, 'failed' when drafting threw.
+ * `status` is 'draft' when a draft listing was created, 'reposted'
+ * when a repost refreshed an existing listing (Dec 22 repost rule —
+ * never 'draft': the Trades drafts list renders one row per 'draft'
+ * import row, so a 'draft' repost row would show the same listing
+ * twice), 'skipped' when the post is not a sale post at all, 'failed'
+ * when drafting threw.
  * One message can hold several drafts (Dec 24: a multi-card post
  * drafts one listing per card), so the dedupe key is
  * (message_id, listing_id) after migration 034 — on a pre-034 database
@@ -146,7 +150,7 @@ export async function recordImport(input: {
   /** Display name for the digest + content search (slice 24, migration 032). */
   authorName?: string | null;
   listingId: string | null;
-  status: "draft" | "published" | "skipped" | "failed";
+  status: "draft" | "published" | "skipped" | "failed" | "reposted";
   messageText: string;
   /** Slice 8: the matched collection entry, when the draft was pre-filled from the author's collection. */
   collectionEntryId?: string | null;

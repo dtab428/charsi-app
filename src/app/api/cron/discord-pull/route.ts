@@ -18,7 +18,10 @@ import { appOrigin } from "@/lib/session";
  * author reviews on its listing page, exactly like the Reddit import.
  * Dedupe is by Discord message id (discord_imports, unique) — a
  * message is pulled once; edits/deletes of the original never
- * retro-edit the draft. One bad channel never fails the whole pull.
+ * retro-edit the draft. Repost rule (Dec 22): a NEW message for a
+ * card the seller already has an open listing for refreshes/bumps
+ * that listing instead of drafting a second one. One bad channel
+ * never fails the whole pull.
  *
  * Dec 24: the pull is the BACKSTOP now, not the import path. The
  * gateway worker sees a post the instant it's posted (MESSAGE_CREATE)
@@ -82,6 +85,8 @@ type ChannelSummary = {
   skipped: number;
   skippedNoPrice: number;
   failed: number;
+  /** Repost rule (Dec 22): reposts that refreshed an existing listing instead of drafting a new one. */
+  reposted: number;
   collectionMatched: number;
   error?: string;
   /** The channel fetch threw (Discord did not answer in time) rather than replying with an error. */
@@ -132,6 +137,7 @@ export async function GET(request: Request) {
         skipped: 0,
         skippedNoPrice: 0,
         failed: 0,
+        reposted: 0,
         collectionMatched: 0,
       };
       summary.push(channelSummary);
@@ -204,6 +210,7 @@ export async function GET(request: Request) {
         channelSummary.skipped += result.skipped;
         channelSummary.skippedNoPrice += result.skippedNoPrice;
         channelSummary.failed += result.failed;
+        channelSummary.reposted += result.reposted;
         channelSummary.collectionMatched += result.collectionMatched;
         if (result.error && !channelSummary.failedError) channelSummary.failedError = result.error;
         failures += result.failed;
@@ -226,9 +233,10 @@ export async function GET(request: Request) {
         skipped: acc.skipped + channel.skipped,
         skippedNoPrice: acc.skippedNoPrice + channel.skippedNoPrice,
         failed: acc.failed + channel.failed,
+        reposted: acc.reposted + channel.reposted,
         collectionMatched: acc.collectionMatched + channel.collectionMatched,
       }),
-      { fetched: 0, drafted: 0, skipped: 0, skippedNoPrice: 0, failed: 0, collectionMatched: 0 },
+      { fetched: 0, drafted: 0, skipped: 0, skippedNoPrice: 0, failed: 0, reposted: 0, collectionMatched: 0 },
     );
     // Wishlist-match DMs (slice 8): one DM per user per run, at most,
     // for drafts matching their wishlist. Same dedupe tables as the

@@ -19,7 +19,7 @@ import {
   recordDiscordDmFailure,
   recordSentAlerts,
 } from "./favorites-store";
-import { createListing, getListingPhotoUrls } from "./marketplace-store";
+import { createListing, findExistingSellerListing, getListingPhotoUrls, updateListing, type ExistingSellerListing } from "./marketplace-store";
 import { printLabel } from "./prints";
 import type { ImportMatch } from "./reddit-import";
 
@@ -45,6 +45,23 @@ import type { ImportMatch } from "./reddit-import";
  * A draft whose import row itself fails to record is still counted
  * as drafted (the listing exists) and logged loudly — the next run
  * may re-draft it until the row lands.
+ *
+ * Repost rule (Dec 22, ~10:26pm — "one listing per seller per card;
+ * reposts refresh/bump the existing one"): a NEW message from the
+ * same seller for the same card identity (seller + card + print +
+ * kind + company + grade) does NOT create a second listing. It
+ * refreshes the seller's existing draft or live listing — new price
+ * when the repost states one, the repost's photos first with the old
+ * ones behind them, grade/cert/wear on drafts — and bumps its
+ * updated_at, so it reads as fresh. The repost's message gets a
+ * 'reposted' import row pointing at the same listing (never 'draft':
+ * the Trades drafts list renders one row per 'draft' import row, so
+ * a 'draft' repost row would show the same listing twice). No
+ * wishlist DM fires for a refresh — it is not a new listing. Two
+ * different cert numbers are two different slabs and never merge.
+ * Lots (several cards, one price) and unmatched drafts (no card)
+ * have no single-card identity, so they keep the old behavior: one
+ * new draft per post.
  */
 
 export type DiscordImportSource = "pull" | "gateway";
@@ -67,12 +84,14 @@ export type DiscordImportRunInput = {
 };
 
 export type DiscordImportRunResult = {
-  outcome: "drafted" | "skipped" | "ignored-bot" | "already-imported" | "failed";
+  outcome: "drafted" | "skipped" | "ignored-bot" | "already-imported" | "failed" | "reposted";
   drafted: number;
   skipped: number;
   /** Always 0 now — no-price posts draft as Best Offer, never skip. Kept so run stats keep their shape. */
   skippedNoPrice: number;
   failed: number;
+  /** Repost rule (Dec 22): reposts that refreshed an existing listing instead of drafting a new one. */
+  reposted: number;
   collectionMatched: number;
   /** Slice 3b (log every sale seen): NEW price_sales rows logged from sale URLs in this message. Optional so older callers keep compiling. */
   salesLogged?: number;
@@ -88,6 +107,10 @@ export type DiscordImportRunDeps = {
   listCollectionFn: typeof listCollection;
   createListingFn: typeof createListing;
   buildCompsSnapshotFn: typeof buildCompsSnapshot;
+  /** Repost rule (Dec 22): the seller's existing listing for this card identity, if any. */
+  findExistingFn: typeof findExistingSellerListing;
+  /** Repost rule (Dec 22): refreshes the existing listing in place (price, photos, bump). */
+  updateListingFn: typeof updateListing;
   /** Slice 3b: the sale-URL logger for the bot hook — defaults to the real funnel. */
   logSaleFn?: LogSaleSeenFn;
 };
@@ -100,6 +123,8 @@ export const defaultDiscordImportRunDeps: DiscordImportRunDeps = {
   listCollectionFn: listCollection,
   createListingFn: createListing,
   buildCompsSnapshotFn: buildCompsSnapshot,
+  findExistingFn: findExistingSellerListing,
+  updateListingFn: updateListing,
   logSaleFn: logSaleSeenFromUrl,
 };
 
@@ -130,6 +155,7 @@ export async function importDiscordPost(
     skipped: 0,
     skippedNoPrice: 0,
     failed: 0,
+    reposted: 0,
     collectionMatched: 0,
     salesLogged: 0,
     draftedListings: [],
@@ -244,6 +270,113 @@ export async function importDiscordPost(
       if (collectionEntryId) noteParts.push("Matched to your collection — grade, cert, and slab photos came from your collection entry.");
       if (attributes?.shippingNotes) noteParts.push(`Shipping: ${attributes.shippingNotes}`);
       if (attributes?.openToOffers) noteParts.push("Open to offers.");
+      // Repost rule (Dec 22): a new post for a card the seller already
+      // has an open listing for refreshes that listing instead of
+      // drafting a second one. The identity uses the post-prefill
+      // values above, so a collection match that settles the grade
+      // still reposts onto the same listing. Lots and unmatched drafts
+      // skip this: no single-card identity to match on.
+      if (candidate.kind === "card" && candidate.cardId) {
+        const existing = await deps
+          .findExistingFn({
+            sellerId: normalized.authorId,
+            cardId: candidate.cardId,
+            printSlug,
+            kind,
+            company,
+            grade,
+          })
+          .catch(() => null);
+        // Two different cert numbers are two different slabs — the
+        // repost is a second copy, not a refresh of the first. A
+        // missing cert on either side does not block the match: the
+        // repost may just not have named it.
+        const certConflict = existing !== null && existing.certNumber !== null && certNumber !== null && existing.certNumber !== certNumber;
+        if (existing !== null && !certConflict) {
+          const mergedPhotos = [...photos, ...existing.photos]
+            .filter((url, index, all) => url.length > 0 && all.indexOf(url) === index)
+            .slice(0, 6);
+          const patch: Parameters<typeof updateListing>[2] = { photos: mergedPhotos };
+          // A priceless repost keeps the existing price — it never
+          // wipes a price the first post stated.
+          if (candidate.priceCents !== null) patch.priceCents = candidate.priceCents;
+          // Grading edits are draft-only in updateListing (a live
+          // listing's grade is settled); price + photos + the bump
+          // still apply to a live one.
+          if (existing.status === "draft") {
+            patch.kind = kind;
+            patch.company = company;
+            patch.grade = grade;
+            if (kind === "raw") patch.wear = wear;
+            if (certNumber) patch.certNumber = certNumber;
+          }
+          // The photos patch is always present, so the UPDATE always
+          // runs and updated_at always moves — that is the bump, even
+          // when the repost states nothing new.
+          const refreshed = await deps.updateListingFn(existing.id, normalized.authorId, patch).catch((error) => {
+            console.error("[discord-import] repost refresh failed, falling back to a fresh draft", {
+              messageId: input.message.id,
+              guildId: input.guildId,
+              channelId: input.channelId,
+              listingId: existing.id,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return null;
+          });
+          if (refreshed === null) {
+            // The listing went away (sold/cancelled/ended) or the
+            // price is locked (auction with bids) between the lookup
+            // and the update. Gone → fall through and draft fresh;
+            // still there → record the repost against it, never a
+            // duplicate listing.
+            const stillThere = await deps
+              .findExistingFn({
+                sellerId: normalized.authorId,
+                cardId: candidate.cardId,
+                printSlug,
+                kind,
+                company,
+                grade,
+              })
+              .catch(() => null);
+            if (stillThere) {
+              await deps
+                .recordImportFn({
+                  messageId: input.message.id,
+                  guildId: input.guildId,
+                  channelId: input.channelId,
+                  authorId: normalized.authorId,
+                  authorName: normalized.authorName,
+                  listingId: existing.id,
+                  status: "reposted",
+                  messageText: rawText,
+                  collectionEntryId,
+                })
+                .catch(() => undefined);
+              if (input.seenIds) input.seenIds.add(input.message.id);
+              result.reposted += 1;
+              continue;
+            }
+          } else {
+            await deps
+              .recordImportFn({
+                messageId: input.message.id,
+                guildId: input.guildId,
+                channelId: input.channelId,
+                authorId: normalized.authorId,
+                authorName: normalized.authorName,
+                listingId: existing.id,
+                status: "reposted",
+                messageText: rawText,
+                collectionEntryId,
+              })
+              .catch(() => undefined);
+            if (input.seenIds) input.seenIds.add(input.message.id);
+            result.reposted += 1;
+            continue;
+          }
+        }
+      }
       // The create is its own step: a throw here is the draft
       // failing, and it must leave a trace — a 'failed' import row
       // (retryable, never in the seen set), a log line with the real
@@ -380,6 +513,7 @@ export async function importDiscordPost(
     }
   }
   if (result.drafted === 0 && failures > 0) result.outcome = "failed";
+  else if (result.drafted === 0 && result.reposted > 0) result.outcome = "reposted";
   return result;
 }
 

@@ -23,6 +23,7 @@ function message(text: string, pictures: string[] = [], bot = false): DiscordMes
 function harness(overrides: Partial<DiscordImportRunDeps> = {}) {
   const created: Parameters<NonNullable<DiscordImportRunDeps["createListingFn"]>>[0][] = [];
   const recorded: Parameters<NonNullable<DiscordImportRunDeps["recordImportFn"]>>[0][] = [];
+  const updates: { id: string; sellerId: string; patch: Parameters<NonNullable<DiscordImportRunDeps["updateListingFn"]>>[2] }[] = [];
   let counter = 0;
   const deps: DiscordImportRunDeps = {
     planFn: planDiscordImport,
@@ -39,9 +40,14 @@ function harness(overrides: Partial<DiscordImportRunDeps> = {}) {
       return { id: `listing-${counter}` } as Awaited<ReturnType<DiscordImportRunDeps["createListingFn"]>>;
     },
     buildCompsSnapshotFn: async () => null,
+    findExistingFn: async () => null,
+    updateListingFn: async (id, sellerId, patch) => {
+      updates.push({ id, sellerId, patch });
+      return { id } as Awaited<ReturnType<DiscordImportRunDeps["updateListingFn"]>>;
+    },
     ...overrides,
   };
-  return { deps, created, recorded };
+  return { deps, created, recorded, updates };
 }
 
 describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", () => {
@@ -313,5 +319,222 @@ describe("importDiscordPost — sale-URL hook logs every sale seen (slice 3b)", 
     assert.equal(result.salesLogged, 0);
     assert.equal(result.outcome, "drafted");
     assert.equal(created.length, 1);
+  });
+});
+
+describe("importDiscordPost — repost rule (Dec 22: one listing per seller per card)", () => {
+  const EXISTING_DRAFT = {
+    id: "listing-1",
+    status: "draft" as const,
+    priceCents: 4000,
+    photos: ["https://cdn.discordapp.com/attachments/1/old.jpg"],
+    certNumber: null,
+  };
+
+  test("a repost refreshes the existing draft — no second listing, no wishlist DM", async () => {
+    const { deps, created, recorded, updates } = harness({
+      findExistingFn: async () => ({ ...EXISTING_DRAFT }),
+    });
+    const result = await importDiscordPost(
+      {
+        catalog,
+        message: message("WTS Espeon Gold Star $50", ["https://cdn.discordapp.com/attachments/1/new.jpg"]),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "pull",
+      },
+      deps,
+    );
+    assert.equal(result.outcome, "reposted");
+    assert.equal(result.reposted, 1);
+    assert.equal(result.drafted, 0);
+    assert.equal(created.length, 0);
+    // Not a new listing, so no wishlist alert for it.
+    assert.equal(result.draftedListings.length, 0);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0]?.id, "listing-1");
+    assert.equal(updates[0]?.sellerId, "987654321098765432");
+    assert.equal(updates[0]?.patch.priceCents, 5000);
+    // The repost's photo leads; the old photo is kept behind it.
+    assert.equal(updates[0]?.patch.photos?.[0], "https://cdn.discordapp.com/attachments/1/new.jpg");
+    assert.ok(updates[0]?.patch.photos?.includes("https://cdn.discordapp.com/attachments/1/old.jpg"));
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0]?.status, "reposted");
+    assert.equal(recorded[0]?.listingId, "listing-1");
+  });
+
+  test("a priceless repost keeps the existing price", async () => {
+    const { deps, updates } = harness({
+      findExistingFn: async () => ({ ...EXISTING_DRAFT }),
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.equal(result.outcome, "reposted");
+    assert.equal(result.reposted, 1);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0]?.patch.priceCents, undefined);
+  });
+
+  test("a repost of a live listing bumps price and photos but never edits grade", async () => {
+    const { deps, updates } = harness({
+      findExistingFn: async () => ({ ...EXISTING_DRAFT, status: "active" as const, priceCents: 4000 }),
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star PSA 8 $60"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.outcome, "reposted");
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0]?.patch.priceCents, 6000);
+    assert.ok((updates[0]?.patch.photos?.length ?? 0) >= 1);
+    assert.equal(updates[0]?.patch.kind, undefined);
+    assert.equal(updates[0]?.patch.company, undefined);
+    assert.equal(updates[0]?.patch.grade, undefined);
+    assert.equal(updates[0]?.patch.certNumber, undefined);
+  });
+
+  test("a different cert number is a different slab — a new listing, not a repost", async () => {
+    const { deps, created, recorded } = harness({
+      findExistingFn: async () => ({ ...EXISTING_DRAFT, certNumber: "11111111" }),
+      planFn: (cat, post) => {
+        const plan = planDiscordImport(cat, post);
+        if (plan.candidates[0]) plan.candidates[0].certNumber = "22222222";
+        return plan;
+      },
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star PSA 8 $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.reposted, 0);
+    assert.equal(result.drafted, 1);
+    assert.equal(created.length, 1);
+    assert.equal(recorded[0]?.status, "draft");
+  });
+
+  test("lots and unmatched drafts never repost-match — the lookup is not even run", async () => {
+    const lookedUp: string[] = [];
+    const { deps, created } = harness({
+      findExistingFn: async (input) => {
+        lookedUp.push(input.cardId);
+        return { ...EXISTING_DRAFT };
+      },
+    });
+    const lot = await importDiscordPost(
+      {
+        catalog,
+        message: message("Karen's Umbreon, Espeon Gold Star, $170 for both"),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "pull",
+      },
+      deps,
+    );
+    assert.equal(lot.drafted, 1);
+    assert.equal(lot.reposted, 0);
+    assert.equal(created.length, 1);
+    assert.equal(lookedUp.length, 0);
+    const unmatched = await importDiscordPost(
+      {
+        catalog,
+        message: message("selling my zqxjkl card $50", ["https://cdn.discordapp.com/attachments/1/photo.jpg"]),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "gateway",
+      },
+      deps,
+    );
+    assert.equal(unmatched.drafted, 1);
+    assert.equal(unmatched.reposted, 0);
+    assert.equal(lookedUp.length, 0);
+  });
+
+  test("a mixed post reposts one card and drafts the other", async () => {
+    const { deps, created, recorded } = harness({
+      findExistingFn: async (input) => (input.cardId === "ja-VS1-091" ? { ...EXISTING_DRAFT, id: "listing-umbreon" } : null),
+    });
+    const result = await importDiscordPost(
+      {
+        catalog,
+        message: message("Karen's Umbreon $120\nEspeon Gold Star $50"),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "gateway",
+      },
+      deps,
+    );
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(result.reposted, 1);
+    assert.equal(created.length, 1);
+    assert.equal(created[0]?.cardId, "pop5-16");
+    assert.deepEqual(
+      recorded.map((entry) => entry.status).sort(),
+      ["draft", "reposted"],
+    );
+  });
+
+  test("a genuinely new post is unaffected — the lookup runs, finds nothing, drafts as before", async () => {
+    const lookedUp: Parameters<NonNullable<DiscordImportRunDeps["findExistingFn"]>>[0][] = [];
+    const { deps, created, recorded } = harness({
+      findExistingFn: async (input) => {
+        lookedUp.push(input);
+        return null;
+      },
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(created.length, 1);
+    assert.equal(lookedUp.length, 1);
+    assert.equal(lookedUp[0]?.sellerId, "987654321098765432");
+    assert.equal(lookedUp[0]?.cardId, "pop5-16");
+    assert.equal(recorded[0]?.status, "draft");
+  });
+
+  test("when the refresh can't land and the listing is gone, a fresh draft is created", async () => {
+    let calls = 0;
+    const { deps, created } = harness({
+      findExistingFn: async () => {
+        calls += 1;
+        return calls === 1 ? { ...EXISTING_DRAFT } : null;
+      },
+      updateListingFn: async () => null,
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.outcome, "drafted");
+    assert.equal(result.drafted, 1);
+    assert.equal(result.reposted, 0);
+    assert.equal(created.length, 1);
+  });
+
+  test("when the refresh can't land but the listing is still there, no duplicate is created", async () => {
+    const { deps, created, recorded } = harness({
+      findExistingFn: async () => ({ ...EXISTING_DRAFT }),
+      updateListingFn: async () => null,
+    });
+    const result = await importDiscordPost(
+      { catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.outcome, "reposted");
+    assert.equal(result.reposted, 1);
+    assert.equal(result.drafted, 0);
+    assert.equal(created.length, 0);
+    assert.equal(recorded[0]?.status, "reposted");
+    assert.equal(recorded[0]?.listingId, "listing-1");
   });
 });
