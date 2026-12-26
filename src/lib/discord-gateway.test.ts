@@ -36,6 +36,7 @@ function harness(overrides: Partial<DiscordGatewayDeps> = {}) {
         skipped: 0,
         skippedNoPrice: 0,
         failed: 0,
+        reposted: 0,
         collectionMatched: 0,
         draftedListings: [],
       } satisfies DiscordImportRunResult;
@@ -145,6 +146,7 @@ describe("handleGatewayMessageCreate — MESSAGE_CREATE → import, instantly (D
         skipped: 1,
         skippedNoPrice: 0,
         failed: 0,
+        reposted: 0,
         collectionMatched: 0,
         draftedListings: [],
       }),

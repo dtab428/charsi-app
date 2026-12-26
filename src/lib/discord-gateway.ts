@@ -59,6 +59,7 @@ const emptyResult = (): Omit<GatewayMessageResult, "outcome"> => ({
   skipped: 0,
   skippedNoPrice: 0,
   failed: 0,
+  reposted: 0,
   collectionMatched: 0,
   draftedListings: [],
 });

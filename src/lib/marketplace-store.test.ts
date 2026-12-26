@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import { dbConfigured, dbQuery } from "./db";
-import { createListing, getSampleListingIds, withoutSampleListings } from "./marketplace-store";
+import { createListing, findExistingSellerListing, getSampleListingIds, withoutSampleListings } from "./marketplace-store";
 
 describe("withoutSampleListings", () => {
   it("drops only the flagged ids", () => {
@@ -106,6 +106,66 @@ describe("createListing — ends_at computation (Discord pull $19 regression)", 
       assert.ok(ends <= Date.now() + sevenDays + 60_000, `ends_at ${listing.endsAt} is more than a minute late`);
     } finally {
       await cleanupListing(listing.id);
+    }
+  });
+});
+
+describe("findExistingSellerListing — repost rule identity (Dec 22: one listing per seller per card)", () => {
+  async function makeDraft(input: { sellerId: string; grade: string; printSlug?: string; sourceMessageId: string }) {
+    return createListing({
+      sellerId: input.sellerId,
+      sellerName: "Seller",
+      sellerAvatar: null,
+      cardId: "pop5-16",
+      printSlug: input.printSlug ?? "normal",
+      kind: "graded",
+      company: "PSA",
+      grade: input.grade,
+      wear: null,
+      quantity: 1,
+      priceCents: 5000,
+      notes: "Draft imported from Discord — review before publishing.",
+      photos: [],
+      certNumber: null,
+      status: "draft",
+      source: "discord",
+      originRef: `https://discord.com/channels/1169678288780804176/1584680973507891260/${input.sourceMessageId}`,
+      sourceGuildId: "1169678288780804176",
+      sourceMessageId: input.sourceMessageId,
+      origin: "auto",
+      compsSnapshot: null,
+    });
+  }
+
+  test("returns the seller's open listing for the exact card identity, and null otherwise", { skip: !HAS_DB }, async () => {
+    const psa8 = await makeDraft({ sellerId: "seller-1", grade: "8", sourceMessageId: "130000000000000101" });
+    const psa9 = await makeDraft({ sellerId: "seller-1", grade: "9", sourceMessageId: "130000000000000102" });
+    const otherSeller = await makeDraft({ sellerId: "seller-2", grade: "8", sourceMessageId: "130000000000000103" });
+    try {
+      const found8 = await findExistingSellerListing({ sellerId: "seller-1", cardId: "pop5-16", printSlug: "normal", kind: "graded", company: "PSA", grade: "8" });
+      assert.equal(found8?.id, psa8.id);
+      assert.equal(found8?.status, "draft");
+      // A different grade is a different listing.
+      const found9 = await findExistingSellerListing({ sellerId: "seller-1", cardId: "pop5-16", printSlug: "normal", kind: "graded", company: "PSA", grade: "9" });
+      assert.equal(found9?.id, psa9.id);
+      // Another seller's copy is not this seller's listing.
+      const foundOther = await findExistingSellerListing({ sellerId: "seller-2", cardId: "pop5-16", printSlug: "normal", kind: "graded", company: "PSA", grade: "8" });
+      assert.equal(foundOther?.id, otherSeller.id);
+      // A different print is a different listing.
+      assert.equal(
+        await findExistingSellerListing({ sellerId: "seller-1", cardId: "pop5-16", printSlug: "holo", kind: "graded", company: "PSA", grade: "8" }),
+        null,
+      );
+      // A sold listing is gone — a repost after it ends starts fresh.
+      await dbQuery("UPDATE listings SET status = 'sold' WHERE id = $1", [psa8.id]);
+      assert.equal(
+        await findExistingSellerListing({ sellerId: "seller-1", cardId: "pop5-16", printSlug: "normal", kind: "graded", company: "PSA", grade: "8" }),
+        null,
+      );
+    } finally {
+      await cleanupListing(psa8.id);
+      await cleanupListing(psa9.id);
+      await cleanupListing(otherSeller.id);
     }
   });
 });
