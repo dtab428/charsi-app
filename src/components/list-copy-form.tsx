@@ -11,6 +11,7 @@ import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFile, preparePhotoFileDetailed } from "@/lib/photo-compress";
+import { uploadListingPhotos } from "@/lib/listing-photo-upload";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, isWear, type Wear } from "@/lib/wear";
 import type { PublicCard } from "@/lib/types";
@@ -40,6 +41,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
+  const [photoUploadFailed, setPhotoUploadFailed] = useState(false);
   const [cert, setCert] = useState(entry.certNumber ?? "");
   const [wear, setWear] = useState<Wear | "">(isWear(entry.wear) ? (entry.wear as Wear) : "");
   const [ocrState, setOcrState] = useState<"idle" | "reading" | "found" | "missed">("idle");
@@ -107,6 +109,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     }
     if (next.length > 0) {
       setError(null);
+      setPhotoUploadFailed(false);
       if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
       setFiles((current) => [...current, ...next]);
       setPreviews((current) => [...current, ...nextPreviews]);
@@ -130,15 +133,18 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
 
   async function uploadPhotos(): Promise<string[] | null> {
     if (files.length === 0) return [];
-    const form = new FormData();
-    for (const file of files) form.append("photos", file);
-    const response = await fetch("/api/listings/photos", { method: "POST", body: form });
-    const payload = (await response.json()) as { error?: string; urls?: string[] };
-    if (!response.ok || !payload.urls) {
-      setError(payload.error ?? "Those photos didn’t upload.");
+    const results = await uploadListingPhotos(files);
+    const failed = results.find((result) => !result.ok);
+    if (failed) {
+      // The conversion line must not sit next to the failure for the
+      // same photos — the upload failed even though the conversion
+      // worked, and the reason is what the user needs to see.
+      setPhotoFeedback(null);
+      setPhotoUploadFailed(true);
+      setError(failed.message);
       return null;
     }
-    return payload.urls;
+    return results.filter((result) => result.ok).map((result) => result.url);
   }
 
   async function submit(event: React.FormEvent) {
@@ -164,6 +170,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
     }
     setBusy(true);
     setError(null);
+    setPhotoUploadFailed(false);
     const photoUrls = await uploadPhotos();
     if (photoUrls === null) {
       setBusy(false);
@@ -378,7 +385,9 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
         />
       </label>
 
-      {error ? <p className="text-sm text-[#e8a0a0]">{error}</p> : null}
+      {error ? (
+        <p className="text-sm text-[#e8a0a0]">{photoUploadFailed ? <span className="charsi-shimmer-attention">{error}</span> : error}</p>
+      ) : null}
       <div>
         <Button type="submit" disabled={busy}>
           <Tag className="size-4 shrink-0" aria-hidden />
