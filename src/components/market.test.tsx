@@ -402,19 +402,24 @@ test("the desk thumbnail strip sticks below the header at every width", () => {
   // the bar slid under it again on Dan's phone. The offset is no longer
   // a guess at all: SiteHeader measures its real height and publishes it
   // as --site-header-height, and the bar sticks at exactly that height
-  // below lg (9rem is only the pre-measure fallback). At lg+ the header
-  // is a single row, so top-16 stays and desktop behavior does not change.
-  // The bar is also no longer a flex item, and its horizontal scroll lives
-  // on an inner wrapper, so the sticky element itself has visible overflow.
+  // below lg (9rem is only the pre-measure fallback). Round 5 (Dec 25,
+  // Dan on desktop): the same failure on the other viewport — the
+  // "single-row header at lg+" the lg:top-16 override assumed is gone
+  // (the header cluster outgrew the 1200px container, so the desktop
+  // header wraps to two rows, ~101px), and top-16 slid the strip ~37px
+  // under it. The measured variable now governs at EVERY width; no
+  // lg: override is left. The bar is also no longer a flex item, and
+  // its horizontal scroll lives on an inner wrapper, so the sticky
+  // element itself has visible overflow.
   const rayquaza: PublicCard = { ...card, id: "dpp-DP47", name: "Rayquaza C LV.X", number: "DP47" };
   const html = renderToStaticMarkup(<DeskNav items={[{ key: "a", card }, { key: "b", card: rayquaza }]} />);
   const navAt = html.indexOf("<nav");
   assert.ok(navAt > -1, "nav renders");
   const navTag = html.slice(navAt, html.indexOf(">", navAt));
   assert.ok(navTag.includes("sticky"), "nav is sticky");
-  assert.ok(navTag.includes("top-[var(--site-header-height,9rem)]"), "nav sticks at the header's measured height below lg");
+  assert.ok(navTag.includes("top-[var(--site-header-height,9rem)]"), "nav sticks at the header's measured height");
   assert.ok(!navTag.includes("top-36"), "no hard-coded two-row guess left on the nav");
-  assert.ok(navTag.includes("lg:top-16"), "nav clears the single-row header at lg+");
+  assert.ok(!navTag.includes("lg:top-"), "no desktop override left — the measured height governs at every width");
   assert.ok(navTag.includes("z-20"), "nav sits above the cards");
   assert.ok(!navTag.includes("overflow-x-auto"), "the sticky element itself has visible overflow");
   assert.ok(html.includes("overflow-x-auto"), "the thumbnail row still scrolls horizontally, on an inner wrapper");
@@ -458,11 +463,14 @@ test("card jump targets clear the measured header plus the sticky strip", () => 
   // jumped-to card needs header (~180px at 390px) + strip (~66px) ≈
   // 246px of clearance, more than 224px. The margin now reads the same
   // measured variable and adds the strip's height, so the jumped-to card
-  // lands below the strip at every width.
+  // lands below the strip at every width. Dec 25: the lg:scroll-mt-36
+  // override is gone with the strip's lg:top-16 — it was tuned for the
+  // strip sitting at 64px, and with the strip at the measured height
+  // the same formula clears it on desktop too.
   const board = readFileSync(new URL("./board.tsx", import.meta.url), "utf8");
   assert.ok(board.includes("scroll-mt-[calc(var(--site-header-height,9rem)+4.5rem)]"), "card anchors use the measured header height plus the strip");
   assert.ok(!board.includes("scroll-mt-56"), "no hard-coded jump margin left");
-  assert.ok(board.includes("lg:scroll-mt-36"), "desktop jump margin unchanged");
+  assert.ok(!board.includes("lg:scroll-mt-"), "no desktop jump-margin override left — the measured formula governs at every width");
 });
 
 test("stat strip leaves no blank cell when a card has no 7-day sold average", () => {

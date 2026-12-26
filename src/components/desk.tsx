@@ -165,6 +165,22 @@ export function DeskThumb({ card }: { card: PublicCard }) {
  * first paint. The fallback is now width-aware (12rem at 480px and
  * under, in globals.css) and SiteHeader measures in useLayoutEffect,
  * before first paint. Verified live at 320–1280px, signed out and in.
+ *
+ * Round 5 (Dec 25, Dan on desktop): the strip got stuck under the
+ * header on desktop — the same failure, the other viewport. The
+ * "single-row header at lg+" the lg:top-16 override assumed is gone:
+ * the desktop header cluster (currency, bell, messages, seven pills,
+ * avatar + sign out) is ~1380px wide against a 1200px-capped
+ * container, so the header wraps to two rows (~101px: py-3 + two
+ * 32px rows + gap) at every desktop width, and top-16 (64px) slid
+ * the strip ~37px under it (header z-30 over nav z-20). The override
+ * is gone: the strip now sticks at the measured height at EVERY
+ * width, desktop included. The card jump anchors' lg:scroll-mt-36
+ * went with it — it was tuned for the strip sitting at 64px, and
+ * with the strip at the measured height the same measured formula
+ * clears it. No z-index change: with the correct offset the strip
+ * never overlaps the header, and z-20 already keeps it above the
+ * page content.
  */
 export function DeskNav({ items, activeKey = null }: { items: { key: string; card: PublicCard | null }[]; activeKey?: string | null }) {
   const stripRef = useRef<HTMLDivElement>(null);
@@ -183,7 +199,7 @@ export function DeskNav({ items, activeKey = null }: { items: { key: string; car
     }
   }, [activeKey]);
   return (
-    <nav aria-label="Cards on the desk" className="sticky top-[var(--site-header-height,9rem)] z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur lg:top-16">
+    <nav aria-label="Cards on the desk" className="sticky top-[var(--site-header-height,9rem)] z-20 -mx-1 rounded-2xl border border-white/10 bg-[#1c1814]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur">
       <div ref={stripRef} className="overflow-x-auto">
         <ul className="flex items-center gap-2">
           {items.map((item) => {
