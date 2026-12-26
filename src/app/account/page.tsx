@@ -1,20 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ChannelName } from "@/components/channel-name";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CurrencySelect } from "@/components/currency";
 import { PayoutsSection } from "@/components/payouts-section";
 import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
-import { BadgeCheck, LogOut, Plus, Save, Trash2, Unlink } from "lucide-react";
+import { BadgeCheck, Plus, Save, Unlink } from "lucide-react";
 import { fetchGuildChannels } from "@/lib/discord-guild";
-import { billingLabel, getGuildConfig, listMonitoredChannels, listServersOwnedBy, resolveStorefrontIconUrl, unenlistServer, GuildNotFoundError, NotManagerError, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
+import { billingLabel, enlistDateLabel, getGuildConfig, listMonitoredChannels, resolveStorefrontIconUrl, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
 import { getBankLast4, getConnectAccount, refreshConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings, parseAlertChannel, setAlertChannel, setAlertsEnabled, upsertAlertSettings, validateAlertEmail, type AlertChannel } from "@/lib/favorites-store";
 import { getAnnounceSellerName, setAnnounceSellerName } from "@/lib/user-preferences";
-import { listSharedServers, removeSharedServer } from "@/lib/seller-loop";
+import { listSharedServers } from "@/lib/seller-loop";
+import { getSellerUsername } from "@/lib/seller-username";
 import { discordAccountAgeDays } from "@/lib/reputation";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
 import { feeFramingLine } from "@/lib/server-billing";
@@ -76,9 +78,14 @@ const SOCIAL_NOTICES: Record<string, string> = {
 };
 
 const SERVERS_NOTICES: Record<string, string> = {
-  left: "Left that server on Charsi — its listings and other members are untouched.",
+  // Member-leave, verified in code (removeSharedServer): it deletes
+  // ONLY the caller's own user_guilds row. The server stays enlisted,
+  // its subscription keeps billing, the bot stays in the server and
+  // keeps reading, its listings stay live, and other members are
+  // untouched. The banner says exactly that — never more.
+  left: "Left that server on Charsi — your membership is gone; the server, its subscription, the bot, and its listings are untouched.",
   removed: "Server removed — it is no longer scraped, its storefront is dark, and billing is cancelled.",
-  "not-owner": "Only the server owner can remove it. You can leave it instead.",
+  "not-owner": "Only the stakeholder who enlisted a server can remove it. You can leave it instead.",
   error: "That didn’t work right now.",
 };
 
@@ -246,33 +253,11 @@ async function saveAnnouncementConsent(formData: FormData) {
   }
 }
 
-/** Leave a shared server on Charsi (§38.2): removes only the caller's own membership row. */
-async function leaveServer(formData: FormData) {
-  "use server";
-  const user = await currentUser();
-  if (!user) redirect("/account?servers=error");
-  const guildId = String(formData.get("guild_id") ?? "");
-  if (!guildId) redirect("/account?servers=error");
-  const removed = await removeSharedServer(user.id, guildId);
-  redirect(`/account?servers=${removed ? "left" : "error"}`);
-}
-
-/** Remove a server the caller owns (§38.2, §35): scraping stops, storefront goes dark, billing cancels immediately. This is the immediate path — cancelling the plan instead (settings → Plan & billing) keeps paid access until the end of the period. */
-async function removeServer(formData: FormData) {
-  "use server";
-  const user = await currentUser();
-  if (!user) redirect("/account?servers=error");
-  const guildId = String(formData.get("guild_id") ?? "");
-  if (!guildId) redirect("/account?servers=error");
-  try {
-    const removed = await unenlistServer(guildId, user.id, null);
-    redirect(`/account?servers=${removed ? "removed" : "error"}`);
-  } catch (error) {
-    if (error instanceof NotManagerError) redirect("/account?servers=not-owner");
-    if (error instanceof GuildNotFoundError) redirect("/account?servers=error");
-    throw error;
-  }
-}
+/** The member-leave action used to live here as a one-tap submit —
+// it fired on the first tap with no confirmation (live repro, Dan
+// Dec 25 ~4:44pm). It now lives on My servers (/servers/my?leave=)
+// behind a confirm screen that states exactly what it does, so this
+// page carries no destructive submit at all. */
 
 async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payoutsParam, announceNotice, notificationsNotice, socialsNotice }: { userId: string; userName: string; alertsNotice: string | null; payoutsNotice: string | null; payoutsParam: string | null; announceNotice: string | null; notificationsNotice: string | null; socialsNotice: string | null }) {
   const stripe = stripeStatus();
@@ -380,30 +365,27 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
     }
     serverDetails.push({ guildId: server.guildId, name: server.name, config, channels });
   }
-  // Slice §35 (spec §35): the servers this user OWNS and enlisted —
-  // channel names for the "Your server" section come from the bot's
-  // guild read; when the bot cannot be reached the ids still show, so
-  // the section never hides what Charsi reads. Ownership is the
-  // owner_id Discord verified at enlistment. Empty before migration 019.
-  let ownedServers: Awaited<ReturnType<typeof listServersOwnedBy>> = [];
-  const ownedChannels = new Map<string, { id: string; name: string }[]>();
-  try {
-    ownedServers = await listServersOwnedBy(userId);
-    for (const server of ownedServers) {
-      const monitored = await listMonitoredChannels(server.guildId).catch(() => []);
-      const enabled = monitored.filter((channel) => channel.enabled);
-      if (enabled.length === 0) {
-        ownedChannels.set(server.guildId, []);
-        continue;
-      }
-      const names = new Map((await fetchGuildChannels(server.guildId)).map((channel) => [channel.id, channel.name]));
-      ownedChannels.set(
-        server.guildId,
-        enabled.map((channel) => ({ id: channel.channelId, name: names.get(channel.channelId) ?? channel.channelId })),
-      );
+  // Channel names for EVERY row, not just owned servers (§35 fix,
+  // My servers flow): a member's row used to show bare channel ids
+  // (#1584680973507891260 (both)) while owners saw names. Same
+  // best-effort read — when the bot cannot be reached the ids still
+  // show, so the section never hides what Charsi reads.
+  const channelNamesByGuild = new Map<string, Map<string, string>>();
+  for (const server of serverDetails) {
+    const names = new Map((await fetchGuildChannels(server.guildId).catch(() => [])).map((channel) => [channel.id, channel.name]));
+    channelNamesByGuild.set(server.guildId, names);
+  }
+
+  // Who the stakeholder is, per row (My servers flow): the member
+  // rows must name the person who enlisted the server, not just say
+  // "Member". "you" never appears here — the viewer is not the
+  // stakeholder on these rows by construction (isOwner is false).
+  const stakeholderHandles = new Map<string, string>();
+  for (const server of serverDetails) {
+    const ownerId = server.config?.ownerId ?? null;
+    if (ownerId && ownerId !== userId) {
+      stakeholderHandles.set(server.guildId, (await getSellerUsername(ownerId).catch(() => null)) ?? "another member");
     }
-  } catch (error) {
-    if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
 
   // The server's real Discord avatar next to each row (same fallback as
@@ -459,30 +441,66 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Your Discord servers</h3>
+        <p className="mb-3 text-sm text-[#b3a694]">
+          <Link href="/servers/my" className="text-[#ecd0ab] hover:underline">
+            Manage all your servers →
+          </Link>{" "}
+          — subscription, channels the bot reads, and unsubscribe.
+        </p>
         {serverDetails.length > 0 ? (
           <ul className="flex flex-col gap-4">
             {serverDetails.map((server) => {
               const isOwner = server.config?.ownerId != null && server.config.ownerId === userId;
               const enabledChannels = server.channels.filter((channel) => channel.enabled);
-              // §35: for servers this user owns, show the bot-read channel
-              // names instead of bare ids; otherwise fall back to ids + kind.
-              const ownedNames = ownedChannels.get(server.guildId);
+              // Channel names for every row (owned or member) — the
+              // name map is read for all shared servers above; an
+              // unreadable channel still shows its id, never nothing.
+              // The id itself lives in a tooltip on the name (Dec 25,
+              // Dan), never as visible text — and the raw kind suffix
+              // ("(both)") is gone: the kind's meaning is in the
+              // tooltip too.
+              const names = channelNamesByGuild.get(server.guildId);
               return (
                 <li key={server.guildId} className="rounded-xl border border-white/10 p-3">
                   <div className="flex items-center gap-2">
                     <ServerIcon name={server.name} iconUrl={serverIcons.get(server.guildId) ?? null} className="h-10 w-10 rounded-xl text-xl" />
                     <p className="text-sm text-[#f3ecdf]">
-                      <span className="font-medium">Your server: {server.name}</span>{" "}
-                      <span className="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">{isOwner ? "Owner" : "Member"}</span>
+                      <span className="font-medium">{isOwner ? `Your server: ${server.name}` : server.name}</span>{" "}
+                      <span className="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-[#ecd0ab]">{isOwner ? "Stakeholder" : "Member"}</span>
                     </p>
                   </div>
+                  {isOwner ? (
+                    <p className="mt-1 text-sm text-[#b3a694]">
+                      You&apos;re the stakeholder — you enlisted this server and pay for it. You manage its billing and settings, and
+                      only you can remove it.
+                    </p>
+                  ) : server.config?.ownerId ? (
+                    <p className="mt-1 text-sm text-[#b3a694]">
+                      Enlisted by {stakeholderHandles.get(server.guildId) ?? "another member"} on{" "}
+                      {enlistDateLabel(server.config.addedAt)}. You&apos;re a member — only the stakeholder can manage billing or
+                      remove this server.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm text-[#b3a694]">
+                      No stakeholder is recorded for this server (enlisted before stakeholder tracking). You&apos;re a member — manage
+                      it from My servers.
+                    </p>
+                  )}
                   <p className="mt-1 text-sm text-[#b3a694]">{server.config ? billingLabel(server.config) : "Not enlisted yet — sign-up did not finish."}</p>
                   <p className="mt-1 text-sm text-[#b3a694]">
-                    {ownedNames && ownedNames.length > 0
-                      ? `Charsi is reading: ${ownedNames.map((channel) => `#${channel.name}`).join(", ")}`
-                      : enabledChannels.length > 0
-                        ? `Charsi reads ${enabledChannels.length === 1 ? "this channel" : "these channels"}: ${enabledChannels.map((channel) => `#${channel.channelId} (${channel.kind})`).join(", ")}`
-                        : "Charsi is not reading any channels here yet."}
+                    {enabledChannels.length > 0 ? (
+                      <>
+                        Charsi is reading:{" "}
+                        {enabledChannels.map((channel, index) => (
+                          <span key={channel.channelId}>
+                            {index > 0 ? ", " : null}
+                            <ChannelName name={names?.get(channel.channelId) ?? channel.channelId} channelId={channel.channelId} kind={channel.kind} />
+                          </span>
+                        ))}
+                      </>
+                    ) : (
+                      "Charsi is not reading any channels here yet."
+                    )}
                   </p>
                   <p className="mt-2 flex flex-wrap gap-3 text-sm">
                     <Link href={`/servers/${server.guildId}`} className="text-[#ecd0ab] hover:underline">
@@ -501,26 +519,21 @@ async function AccountBody({ userId, userName, alertsNotice, payoutsNotice, payo
                   </p>
                   {isOwner ? (
                     <div className="mt-2">
-                      <form action={removeServer}>
-                        <input type="hidden" name="guild_id" value={server.guildId} />
-                        <Button type="submit" size="sm" variant="destructive" className="gap-1.5">
-                          <Trash2 className="size-4 shrink-0" aria-hidden />
-                          Remove server
-                        </Button>
-                      </form>
+                      <Link href={`/servers/my?unsubscribe=${server.guildId}`} className="text-sm text-[#ecd0ab] hover:underline">
+                        Remove server / unsubscribe →
+                      </Link>
                       <p className="mt-1 text-xs text-[#b3a694]">
-                        Removing the server ends its plan immediately and the storefront goes dark. To keep access until the end of the paid
-                        period, cancel the plan instead.
+                        Removing unsubscribes the server: the storefront goes dark, billing ends, the bot leaves the server, and all of
+                        the server&apos;s content is removed. The confirm screen states exactly what happens first. To keep access until
+                        the end of the paid period, cancel the plan instead.
                       </p>
                     </div>
                   ) : (
-                    <form action={leaveServer} className="mt-2">
-                      <input type="hidden" name="guild_id" value={server.guildId} />
-                      <Button type="submit" size="sm" variant="destructive" className="gap-1.5">
-                        <LogOut className="size-4 shrink-0" aria-hidden />
-                        Leave this server on Charsi
-                      </Button>
-                    </form>
+                    <p className="mt-2 text-sm">
+                      <Link href={`/servers/my?leave=${server.guildId}`} className="text-[#ecd0ab] hover:underline">
+                        Leave this server on Charsi →
+                      </Link>
+                    </p>
                   )}
                 </li>
               );

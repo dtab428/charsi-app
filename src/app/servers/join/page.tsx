@@ -10,17 +10,21 @@ import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/disco
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { guildRoleLabel, listUserGuilds, manageableGuilds, userGuildIconUrl, type UserGuild } from "@/lib/discord-user-guilds";
 import {
+  alreadyEnlistedLine,
   billingLabel,
   botInstallUrl,
   getGuildConfig,
+  listEnlistedByIds,
   listMonitoredChannels,
   pilotDaysRemaining,
   SERVER_CATEGORIES,
   SERVER_SUBSCRIPTION_MONTHLY_CENTS,
   SERVER_PER_SALE_BPS,
+  TEST_SERVER_GUILD_ID,
   type GuildConfig,
 } from "@/lib/guild-config";
 import { getServerBilling } from "@/lib/server-billing";
+import { getSellerUsername } from "@/lib/seller-username";
 import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
 import { firstChargeDateLabel, saleBreakdownLine } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
@@ -94,16 +98,37 @@ export default async function JoinServerPage({
   const step = !user ? 1 : stepParam === "3" && guildParam ? 3 : stepParam === "4" && guildParam ? 4 : stepParam === "done" && guildParam ? 5 : 2;
 
   // Step 2 data: the user's manageable guilds + which are enlisted.
+  // One query finds the enlisted ones (listEnlistedByIds); the full
+  // config is read only for those, for the billing label. The
+  // stakeholder's handle resolves best-effort for the grayed-out
+  // line — "you" when the viewer enlisted it themselves.
   let manageable: UserGuild[] = [];
   let snapshotCount = 0;
   const enlistedById = new Map<string, GuildConfig>();
+  const enlistedLineById = new Map<string, string>();
   if (user && step === 2) {
     const snapshot = await listUserGuilds(user.id).catch(() => []);
     snapshotCount = snapshot.length;
     manageable = manageableGuilds(snapshot);
-    for (const guild of manageable) {
-      const config = await getGuildConfig(guild.id).catch(() => null);
-      if (config?.enabled) enlistedById.set(guild.id, config);
+    const enlistedRows = await listEnlistedByIds(manageable.map((guild) => guild.id)).catch(() => []);
+    for (const row of enlistedRows) {
+      const config = await getGuildConfig(row.guildId).catch(() => null);
+      if (config?.enabled) {
+        enlistedById.set(row.guildId, config);
+        const stakeholder =
+          row.ownerId === null ? null : row.ownerId === user.id ? "you" : ((await getSellerUsername(row.ownerId).catch(() => null)) ?? "another member");
+        enlistedLineById.set(row.guildId, alreadyEnlistedLine(stakeholder, row.addedAt));
+      }
+    }
+    // The grandfathered test server has no DB row until it is
+    // enlisted for real — listEnlistedByIds cannot see it, so check
+    // it directly instead of offering it as enlistable.
+    if (!enlistedById.has(TEST_SERVER_GUILD_ID) && manageable.some((guild) => guild.id === TEST_SERVER_GUILD_ID)) {
+      const config = await getGuildConfig(TEST_SERVER_GUILD_ID).catch(() => null);
+      if (config?.enabled) {
+        enlistedById.set(TEST_SERVER_GUILD_ID, config);
+        enlistedLineById.set(TEST_SERVER_GUILD_ID, alreadyEnlistedLine(null, config.addedAt));
+      }
     }
   }
 
@@ -112,6 +137,7 @@ export default async function JoinServerPage({
   let picked: UserGuild | null = null;
   let pickedName = "";
   let pickedEnlisted: GuildConfig | null = null;
+  let pickedEnlistedLine = "";
   let guildChannels: { id: string; name: string }[] = [];
   let optedIn = new Set<string>();
   let decided = new Set<string>();
@@ -120,6 +146,12 @@ export default async function JoinServerPage({
     picked = snapshot.find((guild) => guild.id === guildParam) ?? null;
     pickedEnlisted = await getGuildConfig(guildParam).catch(() => null);
     pickedName = picked?.name ?? pickedEnlisted?.name ?? "";
+    if (pickedEnlisted?.enabled) {
+      const ownerId = pickedEnlisted.ownerId;
+      const stakeholder =
+        ownerId === null ? null : ownerId === user.id ? "you" : ((await getSellerUsername(ownerId).catch(() => null)) ?? "another member");
+      pickedEnlistedLine = alreadyEnlistedLine(stakeholder, pickedEnlisted.addedAt);
+    }
     if (step === 3) {
       guildChannels = await fetchGuildChannels(guildParam);
       const monitored = await listMonitoredChannels(guildParam).catch(() => []);
@@ -200,8 +232,8 @@ export default async function JoinServerPage({
           <section className={CARD}>
             <h2 className="text-base font-medium">Step 1 — Sign in with Discord</h2>
             <p className="mt-2 text-sm text-[#b3a694]">
-              Sign in with the Discord account that owns the server — Charsi checks ownership with Discord before the storefront goes
-              live, and the server picker in the next step lists that account&apos;s servers.
+              Sign in with Discord — anyone in the server can enlist it. Whoever enlists and pays becomes the stakeholder: only they
+              can manage or remove the server afterwards. The server picker in the next step lists that account&apos;s servers.
             </p>
             <Link href={nextFor(2)} className="mt-4 inline-flex rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
               Sign in with Discord →
@@ -213,8 +245,13 @@ export default async function JoinServerPage({
               <h2 className="text-base font-medium">Step 2 — Pick your server</h2>
               <p className="mt-2 text-sm text-[#b3a694]">
                 Signing in as <span className="text-[#f3ecdf]">{user?.name}</span>. These are the servers you own or manage with this
-                account — pick the one Charsi will operate with. Only the server owner can enlist a server; managers can see the flow
-                but enlistment checks ownership with Discord.
+                account — pick the one Charsi will operate with. Anyone in the server can enlist it; whoever enlists and pays becomes
+                the stakeholder, and only the stakeholder can manage or remove it. A server that is already enlisted shows grayed out
+                below and cannot be added again — see{" "}
+                <Link href="/servers/my" className="text-[#ecd0ab] hover:underline">
+                  My servers
+                </Link>{" "}
+                for the ones you enlisted.
               </p>
             </div>
             {snapshotCount === 0 ? (
@@ -239,8 +276,12 @@ export default async function JoinServerPage({
                 {manageable.map((guild) => {
                   const iconUrl = userGuildIconUrl(guild);
                   const enlisted = enlistedById.get(guild.id);
+                  const enlistedLine = enlistedLineById.get(guild.id);
                   return (
-                    <li key={guild.id} className={`${CARD} flex items-center gap-3`}>
+                    <li
+                      key={guild.id}
+                      className={`${CARD} flex items-center gap-3 ${enlisted ? "opacity-60" : ""}`}
+                    >
                       {iconUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={iconUrl} alt="" width={40} height={40} className="size-10 rounded-full" />
@@ -255,16 +296,24 @@ export default async function JoinServerPage({
                           <span className={guild.owner ? BADGE_OWNER : BADGE_MANAGER}>{guildRoleLabel(guild)}</span>
                         </p>
                         <p className="mt-0.5 text-xs text-[#b3a694]">
-                          {guild.owner
-                            ? "Your server — you can enlist it."
-                            : "You manage this server — anyone in the server can enlist it. Whoever enlists and pays becomes the stakeholder: only they can manage or remove it."}
-                          {enlisted ? ` Enlisted — ${billingLabel(enlisted)}.` : ""}
+                          {enlisted ? (
+                            <>
+                              {enlistedLine ?? "Already enlisted"} — {billingLabel(enlisted)}
+                            </>
+                          ) : guild.owner ? (
+                            "Your server — you can enlist it."
+                          ) : (
+                            "You manage this server — anyone in the server can enlist it. Whoever enlists and pays becomes the stakeholder: only they can manage or remove it."
+                          )}
                         </p>
                       </div>
                       {enlisted ? (
-                        <Link href={`/servers/${guild.id}`} className="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
-                          View storefront
-                        </Link>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#b3a694]">Already enlisted</span>
+                          <Link href={`/servers/${guild.id}`} className="text-xs text-[#ecd0ab] hover:underline">
+                            View storefront →
+                          </Link>
+                        </div>
                       ) : (
                         <Link
                           href={`/servers/join?step=3&guild=${guild.id}`}
@@ -318,17 +367,36 @@ export default async function JoinServerPage({
                     with Discord at enlistment.
                   </>
                 )}
-                {pickedEnlisted ? (
-                  <>
-                    {" "}
-                    Already enlisted — {billingLabel(pickedEnlisted)}. You can change categories and channels here, or{" "}
-                    <Link href={`/servers/join?step=4&guild=${guildParam}`} className="text-[#ecd0ab] hover:underline">
-                      skip to the subscription step →
-                    </Link>
-                  </>
-                ) : null}
               </p>
             </div>
+            {pickedEnlisted?.enabled ? (
+              <div className={CARD}>
+                <h3 className="text-sm font-medium text-[#ecd0ab]">Already enlisted — this server can&apos;t be added again</h3>
+                <p className="mt-2 text-sm text-[#b3a694]">
+                  {pickedEnlistedLine ? `${pickedEnlistedLine}. ` : "This server is already enlisted on Charsi. "}
+                  {billingLabel(pickedEnlisted)}
+                </p>
+                <p className="mt-2 text-sm text-[#b3a694]">
+                  Only the stakeholder can change its settings or remove it — see{" "}
+                  <Link href="/servers/my" className="text-[#ecd0ab] hover:underline">
+                    My servers
+                  </Link>{" "}
+                  for the servers you enlisted, and the channels the bot reads.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link href={`/servers/${guildParam}`} className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                    View storefront
+                  </Link>
+                  <Link href="/servers/my" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                    My servers
+                  </Link>
+                  <Link href="/servers/join" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+                    Pick a different server
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <>
             <div className={CARD}>
               <h3 className="text-sm font-medium text-[#ecd0ab]">Authorize the Charsi bot</h3>
               <p className="mt-1 text-sm text-[#b3a694]">
@@ -398,6 +466,8 @@ export default async function JoinServerPage({
                 Enlist my server — start the free 30-day pilot
               </button>
             </form>
+              </>
+            )}
           </section>
         ) : step === 4 ? (
           <section className="flex flex-col gap-4">

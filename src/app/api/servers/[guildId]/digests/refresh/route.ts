@@ -17,8 +17,8 @@ function asPeriod(value: unknown): DigestPeriod {
  *
  * Re-runs digest generation for that server's current period (the
  * last complete window, same as the page and the cron). The caller
- * must be the server's owner, a staff role, or the Charsi admin —
- * one server's owner can never regenerate another server's digest.
+ * must be the server's stakeholder or the Charsi admin — one
+ * server's stakeholder can never regenerate another server's digest.
  *
  * Body: { period?: "daily" | "weekly" | "monthly" } (default weekly,
  * matching the digest page). Response: { ok, status, period,
