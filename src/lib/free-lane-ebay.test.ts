@@ -21,6 +21,7 @@ import {
   pokeDealFinderUrl,
   rowMatchesGrade,
   tcgPartyUrl,
+  venueToSource,
   type FreeLaneRawSale,
 } from "./free-lane-ebay";
 import { ingestFreeLaneSalesForCard } from "./sales-ingest";
@@ -170,12 +171,15 @@ const HOSHINO_HTML = `<table>
 <tr><td>2026-11-12</td><td>Alt</td><td>North America</td><td>PSA 9</td><td>$1,680</td></tr>
 </table>`;
 
-test("Hoshino table: $ figure wins over yen, Alt rows drop (no funnel source)", () => {
+test("Hoshino table: $ figure wins over yen, Alt rows store as source alt (slice 3c wires the mapping)", () => {
   const rows = parseHoshinoTable(HOSHINO_HTML, "https://hoshino.com/card/pop5-16/");
   assert.equal(rows.length, 3);
   const psa9 = rows.map((row) => normalizeFreeLaneRow(row, card(), { company: "PSA", grade: "9" })).filter((sale): sale is CanonicalSale => sale !== null);
-  assert.equal(psa9.length, 1); // the eBay ¥+$ row; the Alt row drops (no funnel source)
+  assert.equal(psa9.length, 2); // the eBay ¥+$ row and the Alt row (slice 3b added "alt" to SaleSource; slice 3c maps the venue)
   assert.equal(psa9[0]?.allInPriceCents, 297600);
+  assert.equal(psa9[0]?.source, "ebay");
+  assert.equal(psa9[1]?.source, "alt");
+  assert.equal(psa9[1]?.allInPriceCents, 168000);
 });
 
 test("Hoshino table: Fanatics venue maps to the fanatics source", () => {
@@ -339,4 +343,26 @@ test("ingestFreeLaneSalesForCard funnels through the store with provenance colle
   assert.equal(counts.configured, true);
   assert.equal(counts.walled, false);
   assert.ok(stored.every((sale) => sale.provenance === "collector"));
+});
+
+test("venueToSource maps Alt to the alt SaleSource (slice 3b added it; slice 3c wires the mapping)", () => {
+  assert.equal(venueToSource("Alt"), "alt");
+  assert.equal(venueToSource("alt.xyz"), "alt");
+  assert.equal(venueToSource("ALT"), "alt");
+  assert.equal(venueToSource("eBay"), "ebay");
+  assert.equal(venueToSource("Fanatics Collect"), "fanatics");
+  assert.equal(venueToSource("Goldin"), "goldin");
+  assert.equal(venueToSource("Heritage"), "heritage");
+  // TCGplayer has no funnel source — its rows still drop, never guessed into another venue.
+  assert.equal(venueToSource("TCGplayer"), null);
+  assert.equal(venueToSource("Somewhere Else"), null);
+  assert.equal(venueToSource(null), null);
+});
+
+test("Alt-venue rows store as source alt, not dropped (Hoshino Alt row)", () => {
+  const altRow = rawSale({ venue: "Alt", title: "Espeon Gold Star PSA 9" });
+  const sale = normalizeFreeLaneRow(altRow, card(), { company: "PSA", grade: "9" });
+  assert.ok(sale);
+  assert.equal(sale?.source, "alt");
+  assert.equal(sale?.allInPriceCents, 100_000);
 });
