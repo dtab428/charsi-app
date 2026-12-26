@@ -196,3 +196,11 @@ test("mobile menu panel is a distinct surface with a viewport-capped height", ()
   assert.ok(panelTag.includes("max-h-[calc(100dvh-var(--site-header-height,9rem))]"), "menu height must be capped at the viewport minus the measured header");
   assert.ok(panelTag.includes("overflow-y-auto"), "menu must scroll within the viewport when its content is taller");
 });
+
+test("header wordmark carries the brand mark, the same file as the favicon", () => {
+  // Brand slice (Dec 25): the header logo and the tab icon are
+  // literally the same mark — the ball-on-anvil SVG from src/app/icon.svg.
+  const rendered = html();
+  assert.match(rendered, /<img[^>]*src="\/icon\.svg"[^>]*>/);
+  assert.match(rendered, /href="\/"[^>]*>[\s\S]*?Charsi/);
+});
