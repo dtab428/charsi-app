@@ -11,12 +11,13 @@ import { Tooltip } from "./tooltip";
  * the fetching. Quiet by design: with no cached row (or no database) it
  * shows the empty state instead of a setup notice.
  *
- * Attribution is required wherever sold prices appear: "Sold data by
- * SoldComps.io" with a followed link, plus the note that sold prices are
- * not a guaranteed price — so it only renders when a row exists. With
- * no rows yet, the empty state is just "No sales recorded yet." — the
- * gradual-collection explanation lives one tap/hover away in a tooltip
- * (Dan Dec 25 ~3:11pm), not a paragraph on every card.
+ * Attribution is honest: "Sold data by SoldComps.io" renders only
+ * when the stored row actually came from SoldComps (row.source).
+ * The old "not a guaranteed price" note is gone — readers know what
+ * a past sale is. With no rows yet, the empty state is just "No
+ * sales recorded yet." — the gradual-collection explanation lives
+ * one tap/hover away in a tooltip (Dan Dec 25 ~3:11pm), not a
+ * paragraph on every card.
  *
  * RecentSoldsView is the pure presentational half — data in, markup
  * out — so tests render every state without a database. RecentSolds
@@ -49,15 +50,12 @@ export function RecentSoldsView({ printKey, row }: { printKey: string; row: Pric
           {NO_RECORDED_SALES_HEADING} <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
         </p>
       )}
-      {row ? (
-        <>
-          <p className="mt-3 text-xs text-[#b3a694]">
-            <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
-              Sold data by SoldComps.io
-            </a>
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-[#b3a694]">Sold prices are what past listings ended at — not a guaranteed price.</p>
-        </>
+      {row && row.source === "soldcomps" ? (
+        <p className="mt-3 text-xs text-[#b3a694]">
+          <a href="https://www.soldcomps.io" className="text-[#ecd0ab] hover:underline">
+            Sold data by SoldComps.io
+          </a>
+        </p>
       ) : null}
     </section>
   );

@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Instrument_Serif } from "next/font/google";
 import { CurrencyProvider } from "@/components/currency";
 import { SiteFooter } from "@/components/site-footer";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
@@ -28,11 +27,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${geist.variable} ${serif.variable} dark h-full antialiased`}>
       <body className="min-h-full bg-background font-sans text-foreground">
         <CurrencyProvider>
-          <TooltipProvider>
-            {children}
-            <SiteFooter />
-            <Toaster />
-          </TooltipProvider>
+          {children}
+          <SiteFooter />
+          <Toaster />
         </CurrencyProvider>
       </body>
     </html>
