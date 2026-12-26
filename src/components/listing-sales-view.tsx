@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
+import { ebaySoldItemUrl } from "@/lib/ebay-links";
 import { money } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
 import { dealForPrice, provenanceLabel, saleRowLabel } from "@/lib/market-value";
@@ -139,7 +140,7 @@ export function ListingSalesView({
               return (
                 <li key={sale.itemId} className="flex flex-wrap items-baseline gap-x-2">
                   {sale.url ? (
-                    <a href={sale.url} target="_blank" rel="noreferrer" className="hover:underline">
+                    <a href={ebaySoldItemUrl(sale.url) ?? sale.url} target="_blank" rel="noreferrer" className="hover:underline">
                       {line}
                     </a>
                   ) : (

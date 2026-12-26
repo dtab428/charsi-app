@@ -2,6 +2,7 @@ import { getCatalog, toPublic } from "./catalog";
 import { listAllInBucket } from "./collection-store";
 import { buildNotificationDMComponents, CHARSI_GOLD, discordConfigured, sendDiscordDM, type DiscordEmbed } from "./discord";
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
+import { ebaySoldItemUrl } from "./ebay-links";
 import { emailConfigured, sendEmail, type AlertEmail } from "./email";
 import {
   favoritesFromEntries,
@@ -1310,7 +1311,7 @@ export async function notifyWatchersForSaleRecord(
             type: "favorite_sale",
             title: `A card on your wishlist just sold: ${enrichedSale.cardName}`,
             body,
-            link: sale.url ?? "/notifications",
+            link: ebaySoldItemUrl(sale.url) ?? "/notifications",
             thumbnailUrl: enrichedSale.thumbnailUrl ?? null,
             refType: "favorite_sale",
             refId: `${entry.userId}::${sale.itemId}`,

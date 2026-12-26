@@ -1,4 +1,5 @@
 import { CHARSI_GOLD, type DiscordEmbed } from "./discord";
+import { ebaySoldItemUrl } from "./ebay-links";
 import type {
   BotAskResult,
   BotCardDetail,
@@ -925,7 +926,7 @@ export function buildLastsoldEmbeds(result: Extract<BotLastsoldResult, { ok: tru
   const fields = result.sales.map((sale) => {
     const date = sale.soldAt ? quoteDate(sale.soldAt) : null;
     const name = truncate(`${money(sale.priceCents / 100, "USD")}${date ? ` · ${date}` : ""} · ${sale.source}`, 256);
-    const value = sale.url ? `[${truncate(sale.title, 200)}](${sale.url})` : truncate(sale.title, 200) || "Sale";
+    const value = sale.url ? `[${truncate(sale.title, 200)}](${ebaySoldItemUrl(sale.url) ?? sale.url})` : truncate(sale.title, 200) || "Sale";
     return { name, value };
   });
   fields.push({ name: "View on Charsi", value: `[Open card page](${origin}${card.url})` });
