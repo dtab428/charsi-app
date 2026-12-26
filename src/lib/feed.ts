@@ -694,7 +694,10 @@ export function buildFeed(input: {
   reference.sort((a, b) => b.at - a.at || a.order - b.order);
   more.sort((a, b) => a.order - b.order);
 
-  const empty = ended.length + live.length + reference.length === 0 ? "Nothing from this source for this view. Try All sources." : null;
+  // No source picker anymore (Dan Dec 25 ~11:38pm) — the Desk and
+  // the card page always read all sources, so the empty line must
+  // not tell the user to "Try All sources"; they are already there.
+  const empty = ended.length + live.length + reference.length === 0 ? "Nothing for this view yet." : null;
   // The market answer, as labelled parts for the stat strip: the active
   // view, the live range over the priced listings (majority currency when
   // a lane mixes them), the market price, and the 7-day sold average. Any

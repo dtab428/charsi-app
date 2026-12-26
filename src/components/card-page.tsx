@@ -277,7 +277,7 @@ export function CardPage({
             ) : null}
 
             <div className={`${hold ? "hidden" : "flex"} flex-col gap-5`}>
-            <MarketFilters filters={filters} onChange={setFilters} conditionLabel="Condition" showSource={false} />
+            <MarketFilters filters={filters} onChange={setFilters} conditionLabel="Condition" />
 
             {filters.condition === "raw" || filters.condition === "all" ? (
               loading || !historyLoaded ? (

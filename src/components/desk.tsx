@@ -42,7 +42,13 @@ type Saved = {
 
 function validFilters(value: Filters | undefined): Filters {
   if (!value) return DEFAULT_FILTERS;
-  const source = ["all", "tcgplayer", "cardmarket", "ebay"].includes(value.source) ? value.source : "all";
+  // No top source selector anymore (Dan Dec 25 ~11:38pm): the Desk
+  // always prices from all sources, so a restored or shared filter
+  // is normalized to "all" here — a stale save carrying tcgplayer /
+  // cardmarket / ebay must not leave the Desk filtered with no
+  // visible control to undo it. The per-card market sections still
+  // carry the venue on every row.
+  const source = "all" as Filters["source"];
   const condition = value.condition === "all" || value.condition === "raw" || COMPANIES.includes(value.condition) ? value.condition : "all";
   const grade = typeof value.grade === "string" && value.grade.length <= 4 ? value.grade : "10";
   const wear = value.wear === "any" || isWear(value.wear) ? value.wear : "any";
@@ -54,6 +60,10 @@ function filtersFromShare(shared: FilterShare, lines: LineShare[] = []): Filters
   const gradedDesk = lines.some((line) => !line.removed && line.card) && lines.filter((line) => !line.removed && line.card).every((line) => line.condition && line.condition.toLowerCase() !== "raw" && line.condition.toLowerCase() !== "all");
   const condition = company ? company : !gradedDesk && (shared.condition?.toLowerCase() === "raw" || shared.wear) ? "raw" : "all";
   const wear = condition === "raw" && !gradedDesk && shared.wear && isWear(shared.wear) ? asWear(shared.wear) : "any";
+  // A shared link may still carry src=tcgplayer (or cardmarket /
+  // ebay) from before the top selector was removed; validFilters
+  // drops it to "all" — the Desk no longer has a source picker, so
+  // a shared source must not silently filter the market sections.
   return validFilters({
     source: (shared.source ?? "all") as Filters["source"],
     condition,
@@ -584,7 +594,10 @@ export function Desk() {
   }
 
   function changeFilters(next: Filters) {
-    setFilters(next);
+    // The top bar no longer offers a source picker, so nothing here
+    // may move the Desk off all sources — belt and braces next to
+    // validFilters, which normalizes restores and shared links.
+    setFilters({ ...next, source: "all" });
     setItems((current) => current.map((item) => (item.view ? { ...item, view: null } : item)));
   }
 
