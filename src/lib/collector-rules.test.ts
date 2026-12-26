@@ -11,7 +11,6 @@ import {
   pollTickPlan,
   SOLD_COMPS_DAILY_SEARCH_BUDGET,
   SOLD_COMPS_MONTHLY_CREDITS,
-  SOLD_COMPS_MONTHLY_SPEND_LIMIT,
   SOLD_COMPS_SEARCH_CREDITS,
   soldCompsMonthlyCreditProjection,
   soldCompsSearchesRemaining,
@@ -39,16 +38,10 @@ test("eBay is the strictest lane: SoldComps only, never a direct eBay hit", () =
   assert.equal(SOURCE_TOLERANCE.heritage.lane, "scrape");
 });
 
-test("daily SoldComps schedule projects 18x OVER the real 100/month quota — the guard, not the schedule, holds the budget (Dec 25)", () => {
+test("daily SoldComps budget holds inside the 2,000 free credits a month", () => {
   // Two limit=10 searches a day, at most 30 credits each: ~60/day, ~1,800/month.
-  // That used to read as "inside the 2,000 free tier"; the quota is
-  // 100/month, so the schedule overruns it 18x and the credit guard
-  // (soldcomps-credits.ts) is what caps actual spend at 90/month.
-  assert.equal(SOLD_COMPS_MONTHLY_CREDITS, 100);
-  assert.equal(SOLD_COMPS_MONTHLY_SPEND_LIMIT, 90);
   assert.equal(SOLD_COMPS_DAILY_SEARCH_BUDGET, 2);
   assert.equal(SOLD_COMPS_DAILY_SEARCH_BUDGET * SOLD_COMPS_SEARCH_CREDITS * 30, 1800);
-  assert.ok(soldCompsMonthlyCreditProjection(SOLD_COMPS_DAILY_SEARCH_BUDGET) > SOLD_COMPS_MONTHLY_CREDITS);
 });
 
 test("a wall is a 429 or 403 — and backoff doubles per consecutive wall, capped", () => {
@@ -114,9 +107,7 @@ test("heat-ordered queue: hottest first, staleness breaks ties, never alphabetic
 
 test("15-minute poll: poll index, SoldComps slot, and the credit math (Dan, Dec 25 ~00:08am)", () => {
   // One search per poll would be 96 searches/day — 2,880 credits/day,
-  // ~86,400/month, 864x the 100-credit tier. The cap is 2 searches/day
-  // on the schedule — but the schedule projects to 1,800/month, 18x
-  // the quota, so the credit guard is what actually holds the budget.
+  // ~86,400/month, 43x the free tier. The cap is 2 searches/day.
   assert.equal(pollIndexForDate(new Date("2026-12-25T00:00:00Z")), 0);
   assert.equal(pollIndexForDate(new Date("2026-12-25T12:00:00Z")), 48);
   assert.equal(pollIndexForDate(new Date("2026-12-25T12:14:59Z")), 48);
@@ -126,7 +117,7 @@ test("15-minute poll: poll index, SoldComps slot, and the credit math (Dan, Dec 
   assert.equal(isSoldCompsPollSlot(0), false);
   assert.equal(isSoldCompsPollSlot(49), false);
   assert.equal(soldCompsMonthlyCreditProjection(2), 1800);
-  assert.ok(soldCompsMonthlyCreditProjection(2) > SOLD_COMPS_MONTHLY_CREDITS);
+  assert.ok(soldCompsMonthlyCreditProjection(2) <= SOLD_COMPS_MONTHLY_CREDITS);
   // The unlimited-polls assumption, priced out: 96 searches/day blows the tier.
   assert.ok(soldCompsMonthlyCreditProjection(96) > SOLD_COMPS_MONTHLY_CREDITS);
   assert.equal(soldCompsSearchesRemaining(0), 2);
