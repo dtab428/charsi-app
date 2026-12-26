@@ -1,11 +1,26 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
+import { CardPicture } from "@/components/card-picture";
 import { CouponForm } from "@/components/coupon-form";
 import { GiveawayForm } from "@/components/giveaway-form";
+import {
+  GIVEAWAY_STATUS_TONES,
+  ListRow,
+  ListRowAside,
+  ListRowBody,
+  ListRowMeta,
+  ListRowMetaText,
+  ListRowPrice,
+  ListRowTitle,
+  ListRows,
+  ORDER_STATUS_TONES,
+  StatusPill,
+} from "@/components/list-row";
 import { GiveawayDrawButton, ReferralLinkBox } from "@/components/seller-growth-buttons";
 import { DatabaseUnavailableError } from "@/lib/db";
-import { listingPrice, money } from "@/lib/format";
+import { listingPrice, money, relativeDateLabel } from "@/lib/format";
+import { orderImageUrl } from "@/lib/order-images";
 import { listCouponsForSeller } from "@/lib/coupons";
 import { listListings } from "@/lib/marketplace-store";
 import { listOrdersForUser } from "@/lib/order-store";
@@ -154,9 +169,10 @@ async function SellerBody({ userId }: { userId: string }) {
                 <Link href={`/giveaways/${giveaway.id}`} className="font-medium text-[#f3ecdf] hover:underline">
                   {giveaway.title}
                 </Link>
-                <span className="text-[#b3a694]">
+                <StatusPill label={giveaway.status} tone={GIVEAWAY_STATUS_TONES[giveaway.status]} />
+                <span className="text-xs text-[#b3a694]">
                   {giveaway.entryCount} {giveaway.entryCount === 1 ? "entry" : "entries"}
-                  {giveaway.status === "drawn" && giveaway.winnerId ? ` · winner: ${giveaway.winnerId}` : " · open"}
+                  {giveaway.status === "drawn" && giveaway.winnerId ? ` · winner: ${giveaway.winnerId}` : ""}
                 </span>
                 <span className="ml-auto">
                   <GiveawayDrawButton giveawayId={giveaway.id} disabled={giveaway.status !== "open" || giveaway.entryCount === 0} />
@@ -174,18 +190,29 @@ async function SellerBody({ userId }: { userId: string }) {
         {recent.length === 0 ? (
           <p className="text-sm text-[#b3a694]">No sales yet — your payment-confirmed sales show up here.</p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ListRows>
             {recent.map((order) => (
-              <li key={order.id} className="flex flex-wrap items-baseline gap-x-3 text-sm">
-                <Link href={`/account/orders/${order.id}`} className="text-[#f3ecdf] hover:underline">
-                  {order.cardName} — {order.printLabel}
-                </Link>
-                <span className="text-[#b3a694]">
-                  {money(order.priceCents / 100, "USD")} · {order.status} · {order.date}
+              <ListRow key={order.id}>
+                <span className="w-11 shrink-0">
+                  <CardPicture src={orderImageUrl(order) ?? ""} alt={order.cardName} finish={null} width={63} height={88} />
                 </span>
-              </li>
+                <ListRowBody>
+                  <ListRowTitle>
+                    <Link href={`/account/orders/${order.id}`} className="hover:underline">
+                      {order.cardName} — {order.printLabel}
+                    </Link>
+                  </ListRowTitle>
+                  <ListRowMeta>
+                    <StatusPill label={order.status} tone={ORDER_STATUS_TONES[order.status]} />
+                    <ListRowMetaText>{relativeDateLabel(order.date)}</ListRowMetaText>
+                  </ListRowMeta>
+                </ListRowBody>
+                <ListRowAside>
+                  <ListRowPrice>{money(order.priceCents / 100, "USD")}</ListRowPrice>
+                </ListRowAside>
+              </ListRow>
             ))}
-          </ul>
+          </ListRows>
         )}
       </section>
     </div>

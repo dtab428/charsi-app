@@ -13,6 +13,7 @@ import { ListingPhotos } from "@/components/listing-photos";
 import { certLookupUrl } from "@/lib/cert";
 import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
+import { OFFER_STATUS_TONES, StatusPill } from "@/components/list-row";
 import { sellerHref } from "@/lib/seller-profile";
 import { finishOf, releaseYear } from "@/lib/format";
 import { printKey, printLabel } from "@/lib/prints";
@@ -1596,9 +1597,8 @@ export function ListingDetail({
                       >
                         <span>
                           <span className="font-serif text-lg text-[#f3ecdf]">{dual(offer.amountCents / 100, "USD")}</span>{" "}
-                          <span className="text-[#b3a694]">
-                            from {offer.buyerName} · {offer.status}
-                          </span>
+                          <span className="text-[#b3a694]">from {offer.buyerName} </span>
+                          <StatusPill label={offer.status} tone={OFFER_STATUS_TONES[offer.status]} />
                           {offer.message ? <span className="block text-xs text-[#b3a694]">“{offer.message}”</span> : null}
                         </span>
                         {offer.status === "open" && forSale ? (
