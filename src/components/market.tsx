@@ -14,7 +14,7 @@ import { FreshFirstList } from "@/components/listing-freshness";
 import { useCurrency } from "@/components/currency";
 import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
-import { money } from "@/lib/format";
+import { money, SALE_PRICE_CLASS } from "@/lib/format";
 import { dealBandLabel } from "@/lib/market-value";
 import { cardHref, printingSlug } from "@/lib/printing";
 import { printKey } from "@/lib/prints";
@@ -95,8 +95,13 @@ export function ConditionControls({
     const allowed = GRADES[next];
     onChange(next, allowed.includes(grade) ? grade : "10");
   }
+  // Chips and wheel sit side by side at sm+ and stack below it (Dan
+  // Dec 25 ~8:09pm): the stacked picker made the Desk panel tall and
+  // empty-looking on desktop, while on a phone the stack is exactly
+  // what works — so the stack stays below sm and only the wide layout
+  // changes. Nothing is removed or reordered, only the wide layout.
   return (
-    <>
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
       {/* The grader row is one row, always: the label sits above the
           pills on a phone, and the seven pills share the row equally
           (flex-1, no wrap), so SGC never lands alone on a second line
@@ -138,7 +143,7 @@ export function ConditionControls({
           <GradeWheel options={grades} value={grade} onChange={(next) => onChange(condition, next)} />
         </Group>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -311,7 +316,12 @@ export function RowView({ row }: { row: FeedRow }) {
             {row.value} <ExternalLink className="size-3.5 shrink-0" aria-hidden />
           </span>
         ) : (
-          <span className="block font-serif text-xl leading-none whitespace-nowrap text-[#f3ecdf]">{row.value}</span>
+          // A live eBay listing's price is green (Dan Dec 25 ~8:09pm) —
+          // the eye lands on what the copy actually costs. Market
+          // values never take this: a market-price or range row keeps
+          // its cream price, and the % of market line below stays
+          // muted too. Link rows ("Open eBay") are not prices at all.
+          <span className={`block font-serif text-xl leading-none whitespace-nowrap ${isLiveEbayRow ? SALE_PRICE_CLASS : "text-[#f3ecdf]"}`}>{row.value}</span>
         )}
         {row.when ? <span className="mt-1 block text-[11px] leading-tight whitespace-nowrap text-[#b3a694]">{row.when}</span> : null}
         {row.pctOfMarket ? (

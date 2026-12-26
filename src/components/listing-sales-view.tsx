@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
 import { ebaySoldItemUrl } from "@/lib/ebay-links";
-import { money } from "@/lib/format";
+import { money, SALE_PRICE_CLASS } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
-import { dealForPrice, provenanceLabel, saleRowLabel } from "@/lib/market-value";
+import { dealForPrice, provenanceLabel, saleRowParts } from "@/lib/market-value";
 import type { PriceSaleRow } from "@/lib/price-history";
 import { Tooltip } from "./tooltip";
 
@@ -130,9 +130,15 @@ export function ListingSalesView({
           <ul className="mt-3 flex flex-col gap-1.5">
             {shown.map((sale) => {
               const provenance = provenanceLabel(sale.provenance);
+              // The price alone is green (Dan Dec 25 ~8:09pm): the eye
+              // lands on what the card sold for, the rest of the row
+              // stays cream. Same words as saleRowLabel, same order.
+              const parts = saleRowParts(sale);
               const line = (
                 <>
-                  <span className="text-sm text-[#f3ecdf]">{saleRowLabel(sale)}</span>
+                  <span className="text-sm text-[#f3ecdf]">
+                    {parts.lead} — <span className={`font-medium ${SALE_PRICE_CLASS}`}>{parts.price}</span> — {parts.date}
+                  </span>
                   {sale.verified ? <span className="ml-2 rounded-full border border-[#9dc89a]/40 bg-[#22301f] px-2 py-0.5 text-[11px] text-[#bfe3b8]">✓ Verified</span> : null}
                   {provenance ? <span className="ml-2 text-xs text-[#b3a694]">{provenance}</span> : null}
                 </>

@@ -693,3 +693,59 @@ test("condition row keeps grade 10 as 10 for BGS, never Pristine by default", ()
   const selected = html.match(/aria-selected="true"[^>]*>([^<]*)</)?.[1];
   assert.equal(selected, "10");
 });
+
+test("a live eBay listing's price is green, a market-price row's is not (Dan, Dec 25)", () => {
+  // The eye lands on what a copy actually costs. A market value is
+  // not a sale price: the TCGplayer market-price row keeps its cream
+  // price, and the % of market line stays muted too.
+  const live = {
+    id: "bin-1",
+    source: "ebay" as const,
+    label: "Pokémon Umbreon/Noval ex 112/115 – Unseen Forces 2005 – Holo PSA 8",
+    sub: "Free shipping · Graded",
+    value: "$3,093",
+    when: "Listed 46h ago",
+    image: null,
+    href: "https://www.ebay.com/itm/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const liveHtml = renderToStaticMarkup(<RowView row={live} />);
+  assert.match(
+    liveHtml,
+    /<span class="block font-serif text-xl leading-none whitespace-nowrap text-\[#166534\] dark:text-\[#bfe3b8\]">\$3,093<\/span>/,
+    "live eBay price is the sale-price green",
+  );
+  const marketRow = {
+    id: "market",
+    source: "tcgplayer" as const,
+    label: "TCGplayer market price",
+    sub: "Espeon Gold Star · raw, Near Mint, from TCGplayer sales.",
+    value: "$1,900",
+    when: "Stale since May 18, 2026",
+    href: "https://www.tcgplayer.com/product/1",
+    link: false,
+    at: 0,
+    order: 0,
+  };
+  const marketHtml = renderToStaticMarkup(<RowView row={marketRow} />);
+  assert.match(
+    marketHtml,
+    /<span class="block font-serif text-xl leading-none whitespace-nowrap text-\[#f3ecdf\]">\$1,900<\/span>/,
+    "market price stays cream",
+  );
+  assert.ok(!marketHtml.includes("dark:text-[#bfe3b8]"), "no green anywhere on a market-price row");
+});
+
+test("condition controls put chips and wheel side by side on desktop, stacked on a phone (Dan, Dec 25)", () => {
+  // The stacked picker made the Desk panel tall and empty-looking on
+  // desktop. At sm+ the grader row and the wheel share one row; below
+  // sm the stack is exactly what worked before, so it stays.
+  const html = renderToStaticMarkup(<ConditionControls condition="PSA" grade="8" onChange={() => undefined} />);
+  assert.ok(html.includes("sm:gap-x-6"), "chips and wheel share a row at sm+");
+  assert.ok(html.includes("flex flex-col gap-2"), "stacked below sm, as before");
+  assert.ok(html.includes("h-[90px]"), "the compact wheel renders");
+  assert.match(html, /aria-selected="true"[^>]*>8</, "grade 8 is still the selected grade");
+  assert.equal((html.match(/aria-pressed/g) ?? []).length, 7, "all seven pills still render");
+});

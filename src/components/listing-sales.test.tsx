@@ -60,8 +60,8 @@ test("listing sales: comp estimate, this listing's % of market, and the sales li
   assert.match(rendered, /Comp estimate \$1,000/);
   assert.match(rendered, /median · 5 sales/);
   assert.match(rendered, /This listing: Under value · 80% of market value · market \$1,000/);
-  assert.match(rendered, /eBay auction — \$1,200 — Dec 20, 2026/);
-  assert.match(rendered, /eBay auction — \$800 — Dec 1, 2026/);
+  assert.match(rendered, /eBay auction — <span[^>]*>\$1,200<\/span> — Dec 20, 2026/);
+  assert.match(rendered, /eBay auction — <span[^>]*>\$800<\/span> — Dec 1, 2026/);
   // Newest first: the Dec 20 row comes before the Dec 1 row.
   assert.ok(rendered.indexOf("Dec 20, 2026") < rendered.indexOf("Dec 1, 2026"));
   // Rows exist, so the SoldComps attribution and the disclaimer show.
@@ -84,7 +84,26 @@ test("listing sales: hidden estimate shows the range and the reason — no estim
   assert.doesNotMatch(rendered, /% of market value/);
   assert.doesNotMatch(rendered, /This listing/);
   // The sales themselves still list — the absence is explainable, not silent.
-  assert.match(rendered, /eBay auction — \$1,200 — Dec 20, 2026/);
+  assert.match(rendered, /eBay auction — <span[^>]*>\$1,200<\/span> — Dec 20, 2026/);
+});
+
+test("listing sales: the sale price is green, the comp estimate is not (Dan, Dec 25)", () => {
+  // The eye lands on what the card sold for. The comp estimate is a
+  // market value, not a sale price, so it stays cream.
+  const rendered = html({
+    scope: "PSA-8",
+    summary: summary(),
+    sales: [row({ itemId: "a", priceCents: 295000, soldAt: "2026-12-06T00:00:00Z" })],
+    priceCents: null,
+  });
+  assert.match(rendered, /<span class="font-medium text-\[#166534\] dark:text-\[#bfe3b8\]">\$2,950<\/span>/);
+  // The comp estimate is a market value, not a sale price: its span
+  // keeps the cream color and carries no green class.
+  assert.match(rendered, /<span class="font-serif text-2xl text-\[#f3ecdf\]">Comp estimate \$1,000<\/span>/);
+  assert.equal((rendered.match(/dark:text-\[#bfe3b8\]/g) ?? []).length, 1, "only the sale price is green");
+  // The row still reads as one line of words: source + price + date.
+  assert.ok(rendered.includes("eBay auction — "), "lead still reads");
+  assert.ok(rendered.includes(" — Dec 6, 2026"), "date still reads");
 });
 
 test("listing sales: no % for a priceless listing, and a verified badge + provenance tag on rows that carry them", () => {
@@ -124,7 +143,7 @@ test("listing sales: every recorded sale renders — no silent 10-row cap", () =
   );
   const rendered = html({ scope: "PSA-8", summary: summary({ saleCount: 12 }), sales, priceCents: null });
   assert.equal((rendered.match(/eBay auction —/g) ?? []).length, 12, "all twelve rows render");
-  assert.match(rendered, /eBay auction — \$2,100 — Dec 12, 2026/, "the 12th row is visible");
+  assert.match(rendered, /eBay auction — <span[^>]*>\$2,100<\/span> — Dec 12, 2026/, "the 12th row is visible");
   assert.match(rendered, /median · 12 sales/, "the count matches the rows shown");
 });
 

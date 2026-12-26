@@ -108,10 +108,23 @@ export function saleTypeLabel(saleType: string | null | undefined): string {
  * PriceCharting digestibility benchmark (§34.7): one row per sale,
  * consumable at a glance, charts alongside the list, never instead
  * of it. A dateless sale says so instead of inventing a date.
+ *
+ * The parts form exists so the view can color the price alone (Dan
+ * Dec 25 ~8:09pm — sale prices in light green, the rest of the row
+ * untouched). saleRowLabel is the same three parts joined; the two
+ * can never disagree about what a row says.
  */
+export function saleRowParts(row: PriceSaleRow): { lead: string; price: string; date: string } {
+  return {
+    lead: `${sourceLabel(row.source)} ${saleTypeLabel(row.saleType)}`,
+    price: money(row.priceCents / 100, "USD"),
+    date: quoteDate(row.soldAt) ?? "date unknown",
+  };
+}
+
 export function saleRowLabel(row: PriceSaleRow): string {
-  const date = quoteDate(row.soldAt) ?? "date unknown";
-  return `${sourceLabel(row.source)} ${saleTypeLabel(row.saleType)} — ${money(row.priceCents / 100, "USD")} — ${date}`;
+  const parts = saleRowParts(row);
+  return `${parts.lead} — ${parts.price} — ${parts.date}`;
 }
 
 /**
