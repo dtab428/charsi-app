@@ -38,7 +38,7 @@ import type { PublicCard } from "./types";
  * `authenticity.cert_number` as null on every Goldin row).
  */
 
-export type SaleSource = "ebay" | "soldcomps" | "goldin" | "fanatics" | "heritage" | "charsi_internal" | "reddit" | "instagram" | "x" | "facebook";
+export type SaleSource = "ebay" | "soldcomps" | "goldin" | "fanatics" | "heritage" | "alt" | "charsi_internal" | "reddit" | "instagram" | "x" | "facebook";
 
 /** Auction tier, Goldin-style. Fanatics uses the same words in upper case. */
 export type AuctionTier = "Weekly" | "Elite" | "Thematic" | "Fixed_Price" | "Monthly" | "Premier" | null;
