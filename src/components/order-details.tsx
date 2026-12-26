@@ -30,23 +30,15 @@ function PriceRow({ label, cents, strong }: { label: string; cents: number | nul
 /**
  * The full details for one order: item, status timeline, price breakdown,
  * buyer/seller, shipping and payment. Anything with no real data shows
- * "Not recorded" — demo orders have no shipping, fee, tax or payment data,
- * and this page never invents it.
+ * "Not recorded" — this page never invents it.
  */
 export function OrderDetails({ order }: { order: Order }) {
   const timeline = orderTimeline(order);
-  const demo = order.isDemo;
-  const notRecorded = demo ? "Not recorded — sample order." : "Not recorded.";
+  const notRecorded = "Not recorded.";
   const isNonCard = order.productType !== undefined && order.productType !== "card";
   const isPaid = order.status === "paid" || order.status === "shipped" || order.status === "delivered";
   return (
     <div className="flex flex-col gap-6">
-      {demo ? (
-        <p className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#ecd0ab]">
-          Sample order — test data, not a real purchase.
-        </p>
-      ) : null}
-
       <section className={SECTION}>
         <h3 className={HEADING}>Order {order.id}</h3>
         <div className="flex items-start gap-3">
@@ -99,7 +91,6 @@ export function OrderDetails({ order }: { order: Order }) {
         <PriceRow label="Fees" cents={order.breakdown.feesCents} />
         <PriceRow label="Tax" cents={order.breakdown.taxCents} />
         <PriceRow label="Total" cents={order.breakdown.totalCents} strong />
-        {demo ? <p className="mt-2 text-xs text-[#b3a694]">“—” means not recorded. Sample orders have no shipping, fee, tax or payment data.</p> : null}
       </section>
 
       <section className={SECTION}>
@@ -165,7 +156,7 @@ export function OrderDetails({ order }: { order: Order }) {
         <DetailRow label="Method">{order.paymentMethod ?? notRecorded}</DetailRow>
       </section>
 
-      {!demo ? <OrderActions order={order} /> : null}
+      <OrderActions order={order} />
     </div>
   );
 }

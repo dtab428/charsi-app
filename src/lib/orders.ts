@@ -1,20 +1,21 @@
 /**
- * The one home for the order shape. The demo seed (seed-orders.ts) is one
- * source of Orders; real checkout orders in the database (migration 009,
- * via order-store.ts) are the other — getOrderById checks the database
- * first for a signed-in participant, then the seed. The details page
- * never learns which source an order came from.
+ * The one home for the order shape. Real checkout orders live in the
+ * database (migration 009, via order-store.ts) — getOrderById checks
+ * there for a signed-in participant. There is no demo seed anymore:
+ * sample orders on an account are ordinary database rows (migration
+ * 045 flags them is_sample, which only drives the clear-demo cleanup —
+ * the UI never reads it), so every order renders through the same code
+ * with no sample treatment anywhere.
  *
- * Nothing here is invented payment or shipping data: demo orders carry
- * nulls for shipping, fees, tax, carrier, tracking, address and payment
- * method, and the details page renders those as "not recorded" instead
- * of inventing values. Real orders fill them from the Stripe webhook
- * (payment method, shipping address) and from the seller (tracking).
+ * Nothing here is invented payment or shipping data: an order with no
+ * recorded shipping, fee, tax or payment method renders those as
+ * "not recorded" instead of inventing values. Real orders fill them
+ * from the Stripe webhook (payment method, shipping address) and from
+ * the seller (tracking).
  */
 import { getDbOrder } from "./order-store";
 import type { ProductDelivery } from "./product-delivery";
 import type { ProductType } from "./product-types";
-import { SEED_ORDERS } from "./seed-orders";
 
 /** unpaid → paid → shipped → delivered; refunded; cancelled; disputed. */
 export type OrderStatus = "unpaid" | "paid" | "shipped" | "delivered" | "refunded" | "cancelled" | "disputed";
@@ -23,7 +24,7 @@ export type OrderRole = "bought" | "sold";
 export type OrderPriceBreakdown = {
   /** The card's price. Always present. */
   itemCents: number;
-  /** Null when not recorded (every demo order). */
+  /** Null when not recorded. */
   shippingCents: number | null;
   feesCents: number | null;
   taxCents: number | null;
@@ -52,12 +53,10 @@ export type Order = {
   breakdown: OrderPriceBreakdown;
   shipping: OrderShipping;
   paymentMethod: string | null;
-  /** True for the slice-1 demo rows and for real sample rows flagged is_sample in the database (migration 045); real checkout orders are false. Sample rows render with a SAMPLE badge and no order actions. */
-  isDemo: boolean;
   /**
    * Catalog card art for the row (the `small` image). Real orders get
-   * it from order-store via the listing's card id; demo and legacy
-   * orders resolve it by name in order-images.ts instead. Null when
+   * it from order-store via the listing's card id; orders without
+   * stored art resolve it by name in order-images.ts instead. Null when
    * there is no art — the row renders the name tile.
    */
   imageUrl?: string | null;
@@ -77,17 +76,13 @@ export type Order = {
 };
 
 /**
- * One order by id. With a viewer id, the database is checked first and
- * only returns the order when the viewer is its buyer or seller; without
- * one (or when the database isn't set up) the demo seed is the only
- * source, so demo orders stay viewable without signing in.
+ * One order by id, for a signed-in participant only — a buyer or seller
+ * who is not a party to the order gets null. Without a viewer id there
+ * is nothing to check against, so this returns null.
  */
 export async function getOrderById(id: string, viewerId?: string): Promise<Order | null> {
-  if (viewerId) {
-    const real = await getDbOrder(id, viewerId).catch(() => null);
-    if (real) return real;
-  }
-  return SEED_ORDERS.find((order) => order.id === id) ?? null;
+  if (!viewerId) return null;
+  return (await getDbOrder(id, viewerId).catch(() => null)) ?? null;
 }
 
 export type OrderTimelineStep = {
