@@ -1,3 +1,6 @@
+/** Sale prices read in light green, on light and dark (Dec 25 — Dan: green attracts the eye to the pertinent info). */
+export const SALE_PRICE_CLASS = "text-[#166534] dark:text-[#bfe3b8]";
+
 const VARIANT_LABELS: Record<string, string> = {
   normal: "Non-holo",
   holofoil: "Holo",

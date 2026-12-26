@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lineMatchStates, lineTextClass, pickStillApplies, type LinePick } from "./desk-line-gutter";
+import { lineMatchStates, lineRowClass, lineShowsMatchMark, lineTextClass, pickStillApplies, type LinePick } from "./desk-line-gutter";
 import type { DeskItem } from "./board";
 import type { PriceQuote, PublicCard, VariantQuote } from "@/lib/types";
 
@@ -214,4 +214,17 @@ test("lineTextClass: matched reads resolved, the rest stay visibly distinct", ()
   assert.equal(lineTextClass("matched"), "desk-line-matched");
   assert.equal(lineTextClass("needs-variant"), "desk-line-needs-variant");
   assert.equal(lineTextClass("unmatched"), "desk-line-unmatched");
+});
+
+test("lineRowClass + lineShowsMatchMark: matched earns the wash and the check, nothing else does", () => {
+  // The row wash and the checkmark are claims the line is resolved —
+  // only an exact card + exact finish earns them. needs-variant stays
+  // plain (its card is known but the printing isn't), unmatched stays
+  // plain and faded.
+  assert.equal(lineRowClass("matched"), "desk-line-row-matched");
+  assert.equal(lineRowClass("needs-variant"), "");
+  assert.equal(lineRowClass("unmatched"), "");
+  assert.equal(lineShowsMatchMark("matched"), true);
+  assert.equal(lineShowsMatchMark("needs-variant"), false);
+  assert.equal(lineShowsMatchMark("unmatched"), false);
 });

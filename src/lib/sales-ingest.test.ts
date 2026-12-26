@@ -265,6 +265,32 @@ test("recordCharsiInternalSale never throws: a failing store answers false", asy
   assert.equal(ok, false);
 });
 
+test("recordCharsiInternalSale twice for one order stores once — a re-delivered webhook is a no-op", async () => {
+  // The fake store mimics ON CONFLICT DO NOTHING on item_id: the
+  // second store of the same charsi:<orderId> inserts 0 rows.
+  const seen = new Set<string>();
+  const store = (async (_key: string, _scope: string, _cardId: string, sales: CanonicalSale[]) => {
+    const itemId = sales[0]?.itemId ?? "";
+    if (seen.has(itemId)) return { stored: 0, dropped: 0, perSource: {} };
+    seen.add(itemId);
+    return { stored: 1, dropped: 0, perSource: { charsi_internal: 1 } };
+  }) as never;
+  const input = {
+    orderId: "ord_11",
+    finalCents: 120_000,
+    cardId: "fossil-4",
+    printSlug: "normal",
+    kind: "graded" as const,
+    company: "PSA",
+    grade: "8",
+    certNumber: "12345678",
+    listingType: "fixed" as const,
+  };
+  assert.equal(await recordCharsiInternalSale(input, { store }), true);
+  assert.equal(await recordCharsiInternalSale(input, { store }), false);
+  assert.equal(seen.size, 1);
+});
+
 test("removeCharsiInternalSale with no database is a no-op false", async () => {
   delete process.env.DATABASE_URL;
   assert.equal(await removeCharsiInternalSale("ord_1"), false);

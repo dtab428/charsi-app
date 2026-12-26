@@ -24,6 +24,10 @@ import { asPrintSlug } from "./marketplace";
  *   sort     newest | ending — newest first (default), or ending soonest
  *   page     1-based page number, default 1
  *   pageSize 10 | 20 | 50, default 20
+ *   sold     1 — show Charsi's completed sales instead of active
+ *            listings. The other filters still apply (set, year, card,
+ *            print, kind, grader, grade, price); type, sort and guild
+ *            are about active listings and are ignored in sold mode.
  */
 
 export const PAGE_SIZES = [10, 20, 50] as const;
@@ -82,6 +86,13 @@ export type ListingFilters = {
   sort?: ListingSort;
   /** Discord server id — only listings pulled from that server (slice 7). */
   guildId?: string;
+  /**
+   * Sold-only view: when true the /listings page shows Charsi's
+   * completed sales (price_sales source 'charsi_internal') instead
+   * of active listings. Public, no auth gate. The other filters
+   * still narrow it; type, sort and guild are ignored in sold mode.
+   */
+  sold?: boolean;
 };
 
 export type ParsedListingParams = {
@@ -161,6 +172,11 @@ function parseSort(value: string | undefined): ListingSort | undefined {
   return trimmed === "ending" ? "endingSoonest" : trimmed === "newest" ? "newest" : undefined;
 }
 
+/** `sold=1` is the sold-only view; anything else (0, banana, empty) is dropped, never an error. */
+function parseSold(value: string | undefined): boolean | undefined {
+  return value?.trim() === "1" ? true : undefined;
+}
+
 /** A Discord server id is a 17–20 digit snowflake; anything else is not a server. */
 export function parseGuildId(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -208,6 +224,8 @@ export function parseListingParams(input: SearchParamsInput): ParsedListingParam
   if (sort) filters.sort = sort;
   const guildId = parseGuildId(firstValue(input.guild));
   if (guildId) filters.guildId = guildId;
+  const sold = parseSold(firstValue(input.sold));
+  if (sold) filters.sold = sold;
   return {
     filters,
     page: parsePage(firstValue(input.page)),
@@ -243,6 +261,7 @@ export function filterParams(filters: ListingFilters): Record<string, string> {
   if (filters.listingType) params.type = filters.listingType;
   if (filters.sort) params.sort = filters.sort === "endingSoonest" ? "ending" : "newest";
   if (filters.guildId) params.guild = filters.guildId;
+  if (filters.sold) params.sold = "1";
   return params;
 }
 
