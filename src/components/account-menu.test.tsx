@@ -8,7 +8,7 @@ import { HEADER_PILL_LINKS, MENU_LINKS } from "../lib/nav";
 
 // Landing nav link (Dec 22): the Desk lives at `/` for everyone since
 // Dec 25, so the header needs a way to reach the landing at /about. The
-// About pill is part of the always-rendered nav row — not inside the
+// About link is part of the always-rendered nav — not inside the
 // signed-in / signed-out conditional — so it is visible in both states.
 // The logo still goes to `/`, and `/` routing itself is pinned by
 // src/app/page.test.tsx.
@@ -27,13 +27,13 @@ test("header has an About nav item pointing at the landing route", () => {
 });
 
 test("header About link sits outside the sign-in conditional", () => {
-  // The pills render from HEADER_PILL_LINKS, which is module data — never
-  // inside the auth conditional — and in the JSX the <nav> renders before
-  // the auth block is placed.
+  // The desktop dropdowns render from MENU_SECTIONS, which is module
+  // data — never inside the auth conditional — and in the JSX the
+  // dropdown nav renders before the auth block is placed.
   const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
-  const navAt = source.indexOf("headerPills.map");
+  const navAt = source.indexOf("<DesktopNavDropdowns />");
   const authAt = source.indexOf("authBlock(false)");
-  assert.ok(navAt > 0, "pill nav render missing from account-menu source");
+  assert.ok(navAt > 0, "dropdown nav render missing from account-menu source");
   assert.ok(authAt > 0, "auth block placement missing from account-menu source");
   assert.ok(navAt < authAt, "nav must render before (outside) the sign-in conditional");
   assert.ok(HEADER_PILL_LINKS.some((link) => link.href === "/about"), "About must be a header pill");
@@ -45,16 +45,18 @@ test("header logo still links to the homepage", () => {
   assert.match(rendered, /Charsi/);
 });
 
-test("header keeps the existing nav pills", () => {
+test("desktop dropdowns keep every header link", () => {
+  // The panels render in the DOM while closed (hidden), so the server
+  // render holds every link the old pill row held.
   const rendered = html();
   for (const href of ["/trades", "/collection", "/wishlist", "/listings", "/account"]) {
-    assert.ok(rendered.includes(`href="${href}"`), `missing nav pill: ${href}`);
+    assert.ok(rendered.includes(`href="${href}"`), `missing nav link: ${href}`);
   }
 });
 
-test("header has a Seller Dashboard pill, visible to everyone", () => {
+test("desktop dropdowns keep Seller Dashboard, visible to everyone", () => {
   const rendered = html();
-  assert.ok(rendered.includes('href="/account/seller"'), "missing Seller Dashboard pill");
+  assert.ok(rendered.includes('href="/account/seller"'), "missing Seller Dashboard link");
   assert.match(rendered, /Seller Dashboard/);
 });
 
@@ -117,7 +119,7 @@ test("header avatar truncates a long username with an ellipsis", () => {
   assert.ok(block.includes("max-w-24 truncate"), "header username must be capped and truncated with an ellipsis");
 });
 
-test("hamburger menu holds every link — desktop pills are the short list", () => {
+test("hamburger menu holds every link", () => {
   assert.ok(MENU_LINKS.length > HEADER_PILL_LINKS.length, "menu must hold more than the pill row");
   for (const href of ["/servers", "/servers/digests", "/account/listings", "/account/orders", "/support/tickets"]) {
     assert.ok(MENU_LINKS.some((link) => link.href === href), `menu missing: ${href}`);
