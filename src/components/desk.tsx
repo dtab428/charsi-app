@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { toast } from "sonner";
 import { Board, typedView, type DeskItem, type View, type ZoomShot } from "@/components/board";
 import { CardPicture } from "@/components/card-picture";
-import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, lineTextClass, pickStillApplies, type LinePick } from "@/components/desk-line-gutter";
+import { DeskLineGutter, GUTTER_LINE_HEIGHT_PX, lineMatchStates, lineRowClass, lineShowsMatchMark, lineTextClass, pickStillApplies, type LinePick } from "@/components/desk-line-gutter";
 import { HoldingsProvider } from "@/components/holding-toggles";
 import { SearchSuggest, caretLineTopPx, dropdownAboveTopPx, dropdownAnchorTopPx, type SearchPick } from "@/components/search-suggest";
 import { Button } from "@/components/ui/button";
-import { Copy, Download, ImagePlus } from "lucide-react";
+import { Check, Copy, Download, ImagePlus } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DeskRowSkeleton } from "@/components/skeletons";
@@ -837,7 +837,7 @@ export function Desk() {
                 }}
                 aria-label="Card list"
                 placeholder="Dragonite TRR stamp, Rayquaza ex 039, charzard base set 4"
-                className="min-h-52 resize-y border-0 bg-transparent p-0 text-base leading-relaxed whitespace-pre-wrap break-words text-transparent caret-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
+                className="min-h-52 resize-y border-0 bg-transparent py-0 pl-6 pr-0 text-base leading-relaxed whitespace-pre-wrap break-words text-transparent caret-[#241c14] shadow-none placeholder:text-[#241c14]/35 focus-visible:ring-0 md:text-base"
               />
               {/* Hidden mirror of the textarea: same width, same text
                   classes, one div per logical line — measured so the
@@ -849,7 +849,7 @@ export function Desk() {
                   mirror's top is the textarea's top. */}
               <div ref={mirrorRef} aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0">
                 {text.split("\n").map((line, index) => (
-                  <div key={index} className="min-h-[26px] text-base leading-relaxed whitespace-pre-wrap break-words">
+                  <div key={index} className="min-h-[26px] pl-6 text-base leading-relaxed whitespace-pre-wrap break-words">
                     {line || "\u00a0"}
                   </div>
                 ))}
@@ -858,22 +858,41 @@ export function Desk() {
                   Dan on his phone: a matched line has to LOOK resolved
                   at a glance). The textarea's own text is transparent —
                   the caret and selection still show through — and this
-                  layer renders each line in its match treatment (green
-                  + slightly bolder when matched, faded while unmatched),
-                  so at a glance it is obvious what got matched and what
-                  didn't. Same text classes and widths as the textarea
-                  and the mirror, one div per logical line, so the text
-                  wraps on exactly the same rows; the inner column
+                  layer renders each line in its match treatment (checkmark
+                  + deep green + row wash when matched, faded while
+                  unmatched), so at a glance it is obvious what got
+                  matched and what didn't. Same text classes and
+                  widths as the textarea and the mirror, one div per
+                  logical line, so the text wraps on exactly the same
                   translates with the textarea's scroll, like the
                   gutter. aria-hidden, pointer-events-none, never
                   focusable — the textarea stays the real control. */}
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
                 <div ref={overlayInnerRef} className="will-change-transform">
-                  {deskLines.map((line, index) => (
-                    <div key={index} className="min-h-[26px] text-base leading-relaxed whitespace-pre-wrap break-words">
-                      <span className={lineTextClass(deskMatches[index]?.state ?? "unmatched")}>{line || "\u00a0"}</span>
-                    </div>
-                  ))}
+                  {deskLines.map((line, index) => {
+                    // Matched reads as resolved three ways at once:
+                    // a checkmark at the line start, a much deeper
+                    // green, and a light wash across the row (the
+                    // row class). The 24px left column is reserved
+                    // on the textarea, the mirror, and here alike,
+                    // so text wraps on exactly the same rows in all
+                    // three layers; the check sits on the line's
+                    // first visual row. Unmatched lines leave the
+                    // slot empty and stay faded, so the two states
+                    // are a real contrast, not a shade difference.
+                    const state = deskMatches[index]?.state ?? "unmatched";
+                    return (
+                      <div
+                        key={index}
+                        className={`relative min-h-[26px] pl-6 text-base leading-relaxed whitespace-pre-wrap break-words ${lineRowClass(state)}`}
+                      >
+                        {lineShowsMatchMark(state) ? (
+                          <Check aria-hidden className="absolute top-[5px] left-1 size-4 text-[#14532d]" strokeWidth={3} />
+                        ) : null}
+                        <span className={lineTextClass(state)}>{line || "\u00a0"}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </SearchSuggest>
