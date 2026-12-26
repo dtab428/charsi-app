@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { asciiWords, searchCardName } from "./links";
 import type { PublicCard } from "./types";
 
@@ -185,7 +186,9 @@ async function fetchCompsApi(path: string, params: Record<string, string>): Prom
       redirect: "error",
     });
     if (!response.ok) return null;
-    return (await response.json()) as unknown;
+    const data = (await response.json()) as unknown;
+    await recordApiUsage("compsapi", 1);
+    return data;
   } catch {
     return null;
   }

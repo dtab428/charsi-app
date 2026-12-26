@@ -91,3 +91,14 @@ test("account hub no longer duplicates the moved sections", () => {
   assert.ok(connectedSource.includes("connectSocialAccount"), "connected page must carry the connect action");
   assert.ok(sellerSource.includes("verifySellerBadge"), "seller dashboard must carry the badge grant action");
 });
+
+test("account hub shows an Admin row only for the platform admin", () => {
+  // Spec §37: the hub is the admin's way in from his own account — but
+  // the row must not exist for anyone else. The gate is server-side
+  // (isAdminUserId on the signed-in id); the /admin page itself 404s
+  // for non-admins, so this row is discoverability, not the gate.
+  assert.ok(source.includes("isAdminUserId(userId)"), "hub must gate the Admin row on the signed-in id");
+  assert.ok(source.includes('href="/admin"'), "hub Admin row must link to /admin");
+  assert.ok(source.includes("Platform operator view"), "hub Admin row must say what lives behind it");
+  assert.ok(source.includes("{isAdminUserId(userId) ? ("), "hub Admin row must be conditional, never always rendered");
+});

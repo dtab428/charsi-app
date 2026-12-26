@@ -204,3 +204,20 @@ test("header wordmark carries the brand mark, the same file as the favicon", () 
   assert.match(rendered, /<img[^>]*src="\/icon\.svg"[^>]*>/);
   assert.match(rendered, /href="\/"[^>]*>[\s\S]*?Charsi/);
 });
+
+test("header Admin link renders only for the platform admin", () => {
+  // Spec §37 discoverability: the Admin link lives in authBlock, which
+  // renders in the desktop row AND the mobile menu panel, so one link
+  // covers both. It must be gated on /api/me's server-side isAdmin —
+  // the Me type carries it, the link never renders without it, and the
+  // link is never in NAV_LINKS (which would put it in the public footer).
+  const menuSource = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  assert.ok(menuSource.includes("isAdmin?: boolean"), "Me must carry the server-decided isAdmin flag");
+  assert.ok(menuSource.includes("me.isAdmin ? ("), "Admin link must be conditional on isAdmin");
+  assert.ok(menuSource.includes('href="/admin"'), "Admin link must point at /admin");
+  assert.match(menuSource, /href="\/admin"[^>]*>\s*Admin\s*</, "Admin link must read Admin");
+  // Never in NAV_LINKS: that list feeds the public footer, so an
+  // entry there would advertise the panel to everyone.
+  const navSource = readFileSync(new URL("../lib/nav.ts", import.meta.url), "utf8");
+  assert.ok(!navSource.includes('"/admin"'), "Admin must never be a public nav link");
+});

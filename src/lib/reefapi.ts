@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { asciiWords, searchCardName } from "./links";
 import { normalizeCardNumber } from "./compsapi";
 import type { PublicCard } from "./types";
@@ -192,7 +193,9 @@ async function fetchReefApi(action: "search" | "card", payload: Record<string, u
       redirect: "error",
     });
     if (!response.ok) return null;
-    return (await response.json()) as unknown;
+    const data = (await response.json()) as unknown;
+    await recordApiUsage("reefapi", 1);
+    return data;
   } catch {
     return null;
   }

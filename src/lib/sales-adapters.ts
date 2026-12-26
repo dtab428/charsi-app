@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { buildSoldQuery, type SoldGrade } from "./soldcomps";
 import type { PublicCard } from "./types";
 
@@ -399,7 +400,9 @@ async function fetchCompsApiSold(source: "goldin" | "fanatics", query: string, l
       redirect: "error",
     });
     if (!response.ok) return null;
-    return (await response.json()) as unknown;
+    const data = (await response.json()) as unknown;
+    await recordApiUsage("compsapi", 1);
+    return data;
   } catch {
     return null;
   }
@@ -418,7 +421,9 @@ async function fetchReefApi(action: string, payload: Record<string, unknown>): P
       redirect: "error",
     });
     if (!response.ok) return null;
-    return (await response.json()) as unknown;
+    const data = (await response.json()) as unknown;
+    await recordApiUsage("reefapi", 1);
+    return data;
   } catch {
     return null;
   }

@@ -535,6 +535,22 @@ export async function listStorefronts(): Promise<GuildConfig[]> {
 }
 
 /**
+ * Every server row, live or not — the admin panel's server list. A
+ * removed/cancelled server must stay visible there (its listings are
+ * kept, its storefront is dark), or Dan silently loses eyes on it.
+ */
+export async function listAllServers(): Promise<GuildConfig[]> {
+  try {
+    const rows = await dbQuery<GuildRow>(`SELECT ${GUILD_COLS} FROM discord_servers ORDER BY name`);
+    const configs = rows.map(toGuildConfig);
+    return withBotRemovedAt(configs, await readBotRemovedAtMap(configs.map((config) => config.guildId)));
+  } catch (error) {
+    if (isDbNotSetupError(error)) return [];
+    throw error;
+  }
+}
+
+/**
  * The servers this user OWNS and has enlisted (slice §35, spec §35) —
  * the account page's "Your server" section. Ownership is the
  * owner_id Discord verified at enlistment, not a name match. Empty

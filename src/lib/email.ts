@@ -11,6 +11,8 @@
  * emails to other addresses need a verified sending domain in Resend.
  */
 
+import { recordApiUsage } from "./api-usage";
+
 export type AlertListing = {
   cardName: string;
   printLabel: string;
@@ -474,6 +476,7 @@ export async function sendEmail(input: { to: string; subject: string; text: stri
     });
     if (!response.ok) return { configured: true, ok: false, error: "Email failed to send." };
     const payload = (await response.json()) as { id?: unknown };
+    await recordApiUsage("resend", 1);
     return { configured: true, ok: true, id: typeof payload.id === "string" ? payload.id : undefined };
   } catch {
     return { configured: true, ok: false, error: "Email failed to send." };

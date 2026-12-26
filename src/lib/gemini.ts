@@ -14,6 +14,8 @@
  * retrying would only burn more quota.
  */
 
+import { recordApiUsage } from "./api-usage";
+
 const GEMINI_MODEL = "gemini-3-flash-preview";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
@@ -258,6 +260,7 @@ export async function generateAnswer(prompt: string, deps: GeminiDeps = {}): Pro
       .join("")
       .trim();
     if (!text) return { ok: false, reason: "failed" };
+    await recordApiUsage("gemini", 1);
     return { ok: true, text };
   } catch {
     return { ok: false, reason: "failed" };

@@ -18,6 +18,8 @@ import { sellerHref } from "@/lib/seller-profile";
 export type Me = {
   configured: boolean;
   user: { id: string; name: string; avatar: string | null; provider: "discord" } | null;
+  /** True only for the platform admin (ADMIN_DISCORD_USER_ID, decided server-side in /api/me). */
+  isAdmin?: boolean;
 };
 
 const UNKNOWN = Symbol("unknown");
@@ -150,6 +152,15 @@ export function AccountMenu() {
             ) : null}
             <span className="max-w-32 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
           </Link>
+          {/* Admin entry (spec §37): visible ONLY when /api/me says the
+              signed-in user is the platform admin — authBlock renders in
+              the desktop row AND the mobile menu panel, so one link
+              covers both. Anyone else sees no link and no trace. */}
+          {me.isAdmin ? (
+            <Pressable href="/admin" sameTab className="inline-flex h-8 items-center rounded-lg border border-white/15 px-3 text-sm hover:bg-white/10">
+              Admin
+            </Pressable>
+          ) : null}
           <SignOutButton />
         </div>
       );
