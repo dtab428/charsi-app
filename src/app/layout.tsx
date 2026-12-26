@@ -20,6 +20,14 @@ const serif = Instrument_Serif({
 export const metadata: Metadata = {
   title: "Charsi",
   description: "Lay down a Pokémon card list. Pull the pictures, then open the market around each card.",
+  // PWA slice (Dec 25): the missing piece for iOS Add to Home Screen.
+  // The manifest + icons already exist; this is what makes Safari offer
+  // the standalone, full-screen app launch (no service worker needed).
+  appleWebApp: {
+    capable: true,
+    title: "Charsi",
+    statusBarStyle: "black-translucent",
+  },
 };
 
 // Brand slice (Dec 25): mobile browser chrome matches the forge-dark
