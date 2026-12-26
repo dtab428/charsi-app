@@ -11,6 +11,7 @@ import { releaseYear } from "@/lib/format";
 import { GRADE_OPTIONS, GRADING_COMPANIES, PRINT_SLUG_OPTIONS, hasActiveFilters, listingsHref, parseListingParams, type SearchParamsInput } from "@/lib/listing-filters";
 import { listListingsPage } from "@/lib/marketplace-store";
 import { printingName } from "@/lib/printing";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Marketplace · Charsi" };
 
@@ -211,7 +212,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
                   Apply filters
                 </button>
                 {activeFilters ? (
-                  <Link href={clearHref} className="text-center text-sm text-[#ecd0ab] hover:underline">
+                  <Link href={clearHref} className={CTA_LINK_CLASS}>
                     Clear filters
                   </Link>
                 ) : null}

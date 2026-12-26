@@ -18,6 +18,7 @@ import { getSellerBadge, sellerBadgeLine } from "@/lib/seller-badge";
 import { listConnectedAccounts, SOCIAL_PROVIDERS } from "@/lib/social-accounts";
 import { listSharedServers } from "@/lib/seller-loop";
 import { currentUser } from "@/lib/session";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Account · Charsi" };
 
@@ -239,7 +240,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/account/payouts" className="text-[#ecd0ab] hover:underline">
+              <Link href="/account/payouts" className={CTA_LINK_CLASS}>
                 Manage →
               </Link>
             </ListRowAside>
@@ -260,7 +261,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/servers/my" className="text-[#ecd0ab] hover:underline">
+              <Link href="/servers/my" className={CTA_LINK_CLASS}>
                 Manage →
               </Link>
             </ListRowAside>
@@ -274,7 +275,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/account/notifications" className="text-[#ecd0ab] hover:underline">
+              <Link href="/account/notifications" className={CTA_LINK_CLASS}>
                 Manage →
               </Link>
             </ListRowAside>
@@ -288,7 +289,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/account/connected" className="text-[#ecd0ab] hover:underline">
+              <Link href="/account/connected" className={CTA_LINK_CLASS}>
                 Manage →
               </Link>
             </ListRowAside>
@@ -302,7 +303,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/account/seller#seller-badge" className="text-[#ecd0ab] hover:underline">
+              <Link href="/account/seller#seller-badge" className={CTA_LINK_CLASS}>
                 View →
               </Link>
             </ListRowAside>
@@ -336,7 +337,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </ListRowMeta>
             </ListRowBody>
             <ListRowAside>
-              <Link href="/support/tickets" className="text-[#ecd0ab] hover:underline">
+              <Link href="/support/tickets" className={CTA_LINK_CLASS}>
                 View →
               </Link>
             </ListRowAside>

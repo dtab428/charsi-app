@@ -11,6 +11,7 @@ import {
   formatPriceCents,
 } from "@/lib/fake-watch";
 import { listFakeWatchEntries } from "@/lib/fake-watch-store";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: `${FAKE_WATCH_NAME} · Charsi` };
 
@@ -112,7 +113,7 @@ export default async function FakeWatchPage({
                         href={ebayPermalink(entry.ebayItemId)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                        className={CTA_LINK_CLASS}
                       >
                         View on eBay <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>
@@ -121,7 +122,7 @@ export default async function FakeWatchPage({
                         href={entry.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                        className={CTA_LINK_CLASS}
                       >
                         Original link <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>
@@ -132,7 +133,7 @@ export default async function FakeWatchPage({
                         href={url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#ecd0ab] hover:underline"
+                        className={CTA_LINK_CLASS}
                       >
                         Screenshot {entry.imageUrls.length > 1 ? index + 1 : ""} <ExternalLink className="size-3.5 shrink-0" aria-hidden />
                       </a>

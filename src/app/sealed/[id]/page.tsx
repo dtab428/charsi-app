@@ -8,6 +8,7 @@ import { PriceHistoryChart } from "@/components/price-history-chart";
 import { SealedWatchButton } from "@/components/sealed-watch-button";
 import { ChartSkeleton, SoldsSkeleton } from "@/components/skeletons";
 import { getPriceSales } from "@/lib/price-history";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { compSummaryForPrint } from "@/lib/sales-ingest";
 import { findSealedProduct, sealedDisplayName, sealedEbaySearchUrl, sealedPrintKey, sealedSet, sealedTypeLabel, SEALED_GRADE_SCOPE } from "@/lib/sealed";
 
@@ -61,7 +62,7 @@ export default async function Page({ params }: { params: Params }) {
           >
             Search eBay <ExternalLink className="size-4 shrink-0" aria-hidden />
           </a>
-          <Link href="/sealed" className="text-sm text-[#d4a574] underline underline-offset-4">
+          <Link href="/sealed" className={CTA_LINK_CLASS}>
             All sealed products
           </Link>
         </div>

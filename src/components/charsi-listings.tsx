@@ -6,6 +6,7 @@ import { MarketValueNote, useMarketValues } from "@/components/market-value-note
 import { CharsiListingsSkeleton } from "@/components/skeletons";
 import { FreshFirstList } from "@/components/listing-freshness";
 import { listingPrice } from "@/lib/format";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { rankDeals } from "@/lib/market-value";
 import { sellerHref } from "@/lib/seller-profile";
 import { marketValueKeyForListing } from "@/components/listings";
@@ -91,11 +92,11 @@ export function CharsiListings({ cardId, printSlug }: { cardId: string; printSlu
           )}
         />
       </ul>
-      <p className="mt-3 text-xs text-[#b3a694]">
-        <Link href={`/listings?card=${encodeURIComponent(cardId)}`} className="text-[#ecd0ab] hover:underline">
+      <div className="mt-3">
+        <Link href={`/listings?card=${encodeURIComponent(cardId)}`} className={CTA_LINK_CLASS}>
           See all listings for this card
         </Link>
-      </p>
+      </div>
     </section>
   );
 }

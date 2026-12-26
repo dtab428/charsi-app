@@ -15,6 +15,7 @@ import { useCurrency } from "@/components/currency";
 import { buildFeed, COMPANIES, GRADES, type Company, type FeedRow, type FeedSource, type FeedSummary, type Filters, type SourceFilter, type WearFilter } from "@/lib/feed";
 import { WEAR_LABEL, WEARS } from "@/lib/wear";
 import { money } from "@/lib/format";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { dealBandLabel } from "@/lib/market-value";
 import { cardHref, printingSlug } from "@/lib/printing";
 import { printKey } from "@/lib/prints";
@@ -349,7 +350,7 @@ export function RowView({ row }: { row: FeedRow }) {
             </DialogHeader>
             <Image src={photo} alt={row.label} width={800} height={800} unoptimized className="mx-auto max-h-[70vh] w-full rounded-lg bg-[#2a241e] object-contain" />
             {row.href ? (
-              <a href={row.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-[#d4a574] hover:underline">
+              <a href={row.href} target="_blank" rel="noreferrer" className={CTA_LINK_CLASS}>
                 Open this listing on eBay <ExternalLink className="size-3.5 shrink-0" aria-hidden />
               </a>
             ) : null}

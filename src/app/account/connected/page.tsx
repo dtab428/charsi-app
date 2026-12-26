@@ -9,6 +9,7 @@ import { BadgeCheck, Plus, Unlink } from "lucide-react";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { connectAccount, getConnectedAccount, listConnectedAccounts, SOCIAL_PROVIDERS, unlinkAccount, verifyAccount, type SocialProvider } from "@/lib/social-accounts";
 import { currentUser } from "@/lib/session";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Connected accounts · Charsi" };
 
@@ -220,7 +221,7 @@ async function ConnectedAccountsBody({ userId, socialsNotice }: { userId: string
           account above is connected and verified.
         </p>
         <p className="mt-3 text-sm">
-          <Link href="/claims" className="text-[#ecd0ab] hover:underline">
+          <Link href="/claims" className={CTA_LINK_CLASS}>
             Open the claim queue →
           </Link>
         </p>

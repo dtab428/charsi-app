@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/account-menu";
 import { OrderDetails, OrderNotFound } from "@/components/order-details";
 import { TicketStatusIcon } from "@/components/ticket-status-icon";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 import { getOrderById } from "@/lib/orders";
 import { currentUser } from "@/lib/session";
 import { defaultTicketStore } from "@/lib/tickets";
@@ -31,7 +32,7 @@ export default async function OrderPage({ params }: { params: Params }) {
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6">
         <div>
-          <Link href="/account/orders" className="text-sm text-[#d4a574] hover:underline">
+          <Link href="/account/orders" className={CTA_LINK_CLASS}>
             ← Order history
           </Link>
           <h1 className="mt-2 font-serif text-4xl leading-none tracking-tight sm:text-5xl">Order details</h1>
@@ -58,12 +59,12 @@ export default async function OrderPage({ params }: { params: Params }) {
               </Link>
             </p>
           ) : (
-            <p className="text-sm text-[#b3a694]">
-              Something wrong with this order?{" "}
-              <Link href={`/support/tickets?order=${order.id}`} className="text-[#ecd0ab] hover:underline">
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-sm text-[#b3a694]">Something wrong with this order?</p>
+              <Link href={`/support/tickets?order=${order.id}`} className={CTA_LINK_CLASS}>
                 Get help with this order →
               </Link>
-            </p>
+            </div>
           )
         ) : null}
       </main>

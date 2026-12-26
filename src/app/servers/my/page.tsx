@@ -26,6 +26,7 @@ import {
 import { listSharedServers, removeSharedServer } from "@/lib/seller-loop";
 import { getSellerUsername } from "@/lib/seller-username";
 import { currentUser } from "@/lib/session";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "My servers · Charsi" };
 
@@ -113,12 +114,12 @@ export default async function MyServersPage({
         <SiteHeader />
         <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 py-6">
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">My servers</h1>
-          <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm text-[#b3a694]">
-            Sign in with Discord to see the servers you enlisted.{" "}
-            <Link href="/api/auth/discord?next=%2Fservers%2Fmy" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-start gap-3 rounded-2xl border border-white/10 bg-[#1c1814] p-4">
+            <p className="text-sm text-[#b3a694]">Sign in with Discord to see the servers you enlisted.</p>
+            <Link href="/api/auth/discord?next=%2Fservers%2Fmy" className={CTA_LINK_PRIMARY_CLASS}>
               Sign in with Discord →
             </Link>
-          </p>
+          </div>
         </main>
       </div>
     );
@@ -214,11 +215,13 @@ export default async function MyServersPage({
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">My servers</h1>
           <p className="mt-2 text-sm text-[#b3a694]">
             The servers you enlisted on Charsi — who the stakeholder is, when each was enlisted, what the subscription is doing, and
-            the channels the bot reads.{" "}
-            <Link href="/servers/join" className="text-[#ecd0ab] hover:underline">
+            the channels the bot reads.
+          </p>
+          <div className="mt-3">
+            <Link href="/servers/join" className={CTA_LINK_CLASS}>
               Enlist another server →
             </Link>
-          </p>
+          </div>
         </div>
 
         {unsubscribed ? (
@@ -278,11 +281,11 @@ export default async function MyServersPage({
             <div className="mt-3 flex flex-wrap gap-2">
               <form action={unsubscribeServer}>
                 <input type="hidden" name="guild_id" value={unsubscribeTarget.guildId} />
-                <button type="submit" className="rounded-lg bg-red-400 px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-red-300">
+                <button type="submit" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-red-400 px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-red-300">
                   Unsubscribe {unsubscribeTarget.name} — remove everything
                 </button>
               </form>
-              <Link href="/servers/my" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+              <Link href="/servers/my" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                 Keep it
               </Link>
             </div>
@@ -305,11 +308,11 @@ export default async function MyServersPage({
             <div className="mt-3 flex flex-wrap gap-2">
               <form action={leaveServer}>
                 <input type="hidden" name="guild_id" value={leaveTarget.guildId} />
-                <button type="submit" className="rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                <button type="submit" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                   Leave {leaveTarget.name}
                 </button>
               </form>
-              <Link href="/servers/my" className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
+              <Link href="/servers/my" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
                 Stay
               </Link>
             </div>
@@ -319,12 +322,12 @@ export default async function MyServersPage({
         {unconfigured ? (
           <DatabaseSetupNotice />
         ) : ownedViews.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
-            You haven&apos;t enlisted a server yet.{" "}
-            <Link href="/servers/join" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b3a694]">
+            <p>You haven&apos;t enlisted a server yet.</p>
+            <Link href="/servers/join" className={CTA_LINK_PRIMARY_CLASS}>
               Enlist your first server →
             </Link>
-          </p>
+          </div>
         ) : (
           <section className="flex flex-col gap-4" aria-label="Servers you enlisted">
             <h2 className="text-base font-medium">Servers you enlisted</h2>

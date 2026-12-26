@@ -40,7 +40,7 @@ function profileHref(id: string, page: number): string {
 /** Prev / numbered pages / next for one seller's listings. Plain links, so the view stays a shareable URL. */
 function SellerPagination({ sellerId, page, totalPages }: { sellerId: string; page: number; totalPages: number }) {
   if (totalPages <= 1) return null;
-  const link = "rounded-lg border border-white/10 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30";
+  const link = "inline-flex min-h-11 items-center justify-center rounded-lg border border-white/10 px-4 py-2 text-sm text-[#f3ecdf] hover:border-white/30";
   const window: number[] = [...new Set([1, totalPages, page - 1, page, page + 1])]
     .filter((entry) => entry >= 1 && entry <= totalPages)
     .sort((a, b) => a - b);
@@ -66,7 +66,7 @@ function SellerPagination({ sellerId, page, totalPages }: { sellerId: string; pa
               </span>
             ) : null}
             {entry === page ? (
-              <span aria-current="page" className="rounded-lg border border-[#d4a574] bg-[#d4a574]/15 px-3 py-1.5 text-sm font-medium text-[#f3ecdf]">
+              <span aria-current="page" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[#d4a574] bg-[#d4a574]/15 px-4 py-2 text-sm font-medium text-[#f3ecdf]">
                 {entry}
               </span>
             ) : (

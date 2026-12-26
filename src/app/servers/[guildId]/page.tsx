@@ -10,6 +10,7 @@ import { fetchGuildChannels } from "@/lib/discord-guild";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { botInstallUrl, categoryLabel, getGuildConfig, listMonitoredChannels, resolveCategories, resolveStorefrontIconUrl, storefrontStyle } from "@/lib/guild-config";
 import { listListingsPage, type ListingPage } from "@/lib/marketplace-store";
+import { CTA_LINK_CLASS } from "@/lib/cta-link";
 
 type Params = Promise<{ guildId: string }>;
 
@@ -106,10 +107,10 @@ export default async function StorefrontPage({
             <span className="rounded-full border border-white/15 px-2.5 py-1 text-xs text-[#b3a694]">{config.vertical}</span>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Link href={`/listings?guild=${config.guildId}`} className="w-full justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] hover:underline sm:w-auto">
+            <Link href={`/listings?guild=${config.guildId}`} className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] sm:w-auto">
               All listings in the marketplace →
             </Link>
-            <Link href={`/servers/digests/${config.guildId}`} className="w-full justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] hover:underline sm:w-auto">
+            <Link href={`/servers/digests/${config.guildId}`} className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-center text-sm text-[#ecd0ab] sm:w-auto">
               This server’s digest →
             </Link>
           </div>
@@ -154,12 +155,12 @@ export default async function StorefrontPage({
             {page.totalPages > 1 ? (
               <nav aria-label="Storefront pages" className="flex items-center gap-3 text-sm">
                 {page.page > 1 ? (
-                  <Link href={`${baseHref}?page=${page.page - 1}`} className="text-[#ecd0ab] hover:underline">
+                  <Link href={`${baseHref}?page=${page.page - 1}`} className={CTA_LINK_CLASS}>
                     ← Prev
                   </Link>
                 ) : null}
                 {page.page < page.totalPages ? (
-                  <Link href={`${baseHref}?page=${page.page + 1}`} className="text-[#ecd0ab] hover:underline">
+                  <Link href={`${baseHref}?page=${page.page + 1}`} className={CTA_LINK_CLASS}>
                     Next →
                   </Link>
                 ) : null}

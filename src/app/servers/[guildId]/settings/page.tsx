@@ -15,6 +15,7 @@ import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-pa
 import { firstChargeDateLabel } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
 import { stripePublishableKey, stripeStatus } from "@/lib/stripe";
+import { CTA_LINK_CLASS, CTA_LINK_PRIMARY_CLASS } from "@/lib/cta-link";
 
 export const metadata: Metadata = { title: "Storefront settings · Charsi" };
 
@@ -107,12 +108,12 @@ export default async function StorefrontSettingsPage({
         ) : null}
         {error ? <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#e8a0a0]">{error}</p> : null}
         {!user ? (
-          <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
-            Sign in with Discord to manage this storefront.{" "}
-            <Link href="/api/auth/discord" className="text-[#ecd0ab] hover:underline">
+          <div className="flex flex-col items-start gap-3 rounded-2xl border border-white/10 bg-[#1c1814] p-4">
+            <p className="text-sm">Sign in with Discord to manage this storefront.</p>
+            <Link href="/api/auth/discord" className={CTA_LINK_PRIMARY_CLASS}>
               Sign in with Discord →
             </Link>
-          </p>
+          </div>
         ) : !canManage ? (
           <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
             Only the stakeholder who enlisted this server can manage it. If you enlisted it, make sure you signed in with the Discord
@@ -166,12 +167,12 @@ export default async function StorefrontSettingsPage({
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <form method="post" action={`/api/servers/${config.guildId}/subscription/cancel`}>
-                        <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
+                        <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[#d4a574] px-3 py-2 text-sm font-medium text-[#1c1814] hover:bg-[#e2bd8d]">
                           <X className="size-4 shrink-0" aria-hidden />
                           Yes, cancel my plan
                         </button>
                       </form>
-                      <Link href={`/servers/${config.guildId}/settings`} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-sm text-[#f3ecdf] hover:underline">
+                      <Link href={`/servers/${config.guildId}/settings`} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-sm text-[#f3ecdf]">
                         <Check className="size-4 shrink-0" aria-hidden />
                         Keep my plan
                       </Link>
@@ -222,7 +223,7 @@ export default async function StorefrontSettingsPage({
               ) : null}
               {config.billingStatus !== "pilot" ? (
                 <p className="text-sm">
-                  <Link href="/account/orders" className="text-[#ecd0ab] hover:underline">
+                  <Link href="/account/orders" className={CTA_LINK_CLASS}>
                     View plan payments →
                   </Link>
                 </p>
