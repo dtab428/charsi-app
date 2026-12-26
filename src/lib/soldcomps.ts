@@ -1,14 +1,31 @@
 import { editionOf, finishOf } from "./format";
 import { searchCardName } from "./links";
+import {
+  neonSoldCompsCreditStore,
+  soldCompsMonthKey,
+  soldCompsSearchActualCost,
+  soldCompsSearchCostEstimate,
+  type SoldCompsCreditStore,
+} from "./soldcomps-credits";
 import type { PublicCard } from "./types";
 
 /**
  * SoldComps.io — the eBay sold-listings API behind recent solds and price
  * history. One endpoint, GET /v1/sold, Bearer SOLDCOMPS_API_KEY. Free tier:
- * 2,000 credits/month, 20 credits per search + 1 per sale returned. The
+ * 100 credits/month (verified Dec 25 — the 2,000 figure this used to say
+ * was never real), 20 credits per search + 1 per sale returned. The
  * stats (median, p25, p75) are computed over every matching sale no matter
  * how small `limit` is, so the cron asks for few items — it only stores the
  * stats.
+ *
+ * Every search passes the monthly credit guard (soldcomps-credits.ts)
+ * BEFORE it spends: the guard reserves the search's maximum cost
+ * against a persisted monthly counter in Neon and refuses the search
+ * once the month's spend would pass 90 (100 quota − 10 reserve). A
+ * walled (429/403) or failed call is never billed, so its reserve is
+ * refunded in full; a completed search settles to 20 + sales
+ * returned. When the counter is unreadable the guard fails closed
+ * and no search runs — see soldcomps-credits.ts.
  *
  * All network lives in this one module so tests can stub the global fetch.
  * The key is read from the environment only and is never logged. Without
@@ -115,6 +132,14 @@ export type SoldCompsResult =
        * run; a walled call is never billed and never fails the run.
        */
       walled?: boolean;
+      /**
+       * Slice 1 (credit guard, Dec 25): true when the monthly credit
+       * guard refused the search — the month's spend would pass 90
+       * (100 quota − 10 reserve), or the spend counter was
+       * unreadable. No network call was made and nothing was spent.
+       * Callers fall back to stored sales and say so.
+       */
+      blocked?: boolean;
     };
 
 type ParsedStats = Omit<Extract<SoldCompsResult, { configured: true }>, "configured">;
@@ -166,21 +191,53 @@ export function parseSoldCompsResponse(payload: unknown): ParsedStats {
   };
 }
 
+export type FetchSoldCompsDeps = {
+  /**
+   * Override for tests — defaults to the Neon-backed monthly counter.
+   * Production must never pass a permissive store here: the default
+   * is the guard, and the guard fails closed when unreadable.
+   */
+  creditStore?: SoldCompsCreditStore;
+};
+
 /**
  * One search against SoldComps. Returns { configured: false } when the key
  * is unset — never throws for a missing key. A failed call (bad key, quota,
  * eBay upstream, network) also never throws: it answers with empty stats
  * so one bad print cannot fail a whole cron run. Failed calls are not
  * billed by SoldComps.
+ *
+ * The monthly credit guard runs first (see the module header): the
+ * search's maximum cost is reserved against the persisted monthly
+ * counter before any network call, and the reserve settles to the
+ * actual cost (20 + sales returned) afterwards — a walled or failed
+ * call refunds in full. When the guard refuses, the answer is
+ * { configured: true, blocked: true } with empty stats and NO network
+ * call; the refusal is logged so a blocked cron slot is visible in
+ * the runtime logs instead of looking like "no sales found".
  */
-export async function fetchSoldComps(query: string, limit = 50): Promise<SoldCompsResult> {
+export async function fetchSoldComps(query: string, limit = 50, deps: FetchSoldCompsDeps = {}): Promise<SoldCompsResult> {
   const key = process.env.SOLDCOMPS_API_KEY?.trim();
   if (!key) return { configured: false };
   const empty: Extract<SoldCompsResult, { configured: true }> = { configured: true, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], walled: false };
-  const url = new URL(SOLD_ENDPOINT);
-  url.searchParams.set("q", query);
-  url.searchParams.set("limit", String(Math.max(1, Math.min(200, Math.floor(limit) || 50))));
+  const estimatedCost = soldCompsSearchCostEstimate(limit);
+  const month = soldCompsMonthKey();
+  const store = deps.creditStore ?? neonSoldCompsCreditStore;
+  const reservation = await store.reserve(month, estimatedCost);
+  if (!reservation.ok) {
+    console.error(
+      `[soldcomps] credit guard BLOCKED a search (${reservation.reason}; month ${month}, spent ${reservation.spent ?? "unknown"} of 90 allowed): no SoldComps credits were spent. ` +
+        (reservation.reason === "over-limit"
+          ? "The monthly budget is used up — the next search runs after the month rolls over, or the counter is corrected in Neon (see soldcomps-credits.ts)."
+          : "The spend counter is unreadable — apply db/migrations/052_soldcomps_credit_guard.sql in Neon, or check DATABASE_URL."),
+    );
+    return { ...empty, blocked: true };
+  }
+  let actualCost = 0;
   try {
+    const url = new URL(SOLD_ENDPOINT);
+    url.searchParams.set("q", query);
+    url.searchParams.set("limit", String(Math.max(1, Math.min(200, Math.floor(limit) || 50))));
     const response = await fetch(url, {
       headers: { authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(15000),
@@ -189,8 +246,15 @@ export async function fetchSoldComps(query: string, limit = 50): Promise<SoldCom
     // backs off and resumes next run. Failed calls are not billed.
     if (!response.ok) return { ...empty, walled: response.status === 429 || response.status === 403 };
     const payload = (await response.json()) as unknown;
-    return { configured: true, ...parseSoldCompsResponse(payload), walled: false };
+    const parsed = parseSoldCompsResponse(payload);
+    actualCost = soldCompsSearchActualCost(parsed.items.length);
+    return { configured: true, ...parsed, walled: false };
   } catch {
     return empty;
+  } finally {
+    // Settle the reserve down to the actual cost; a walled/failed call
+    // (actualCost 0) refunds the whole reserve — it was never billed.
+    const refund = estimatedCost - actualCost;
+    if (refund > 0) await store.release(month, refund);
   }
 }

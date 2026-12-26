@@ -8,11 +8,16 @@ import { refreshEbaySalesForFavorites, refreshFreeLaneSalesForFavorites } from "
  * honest cadence for eBay sale detection is this poll: one heat-top
  * series per tick, small batches, graceful backoff on walls.
  *
- * SoldComps budget (enforced in src/lib/collector-rules.ts): a
- * search costs up to ~30 credits against a 2,000/month free tier,
- * so one search per poll would be ~86,400 credits/month. Only ONE
- * tick a day spends a SoldComps search — the 12:00 UTC slot (poll
- * 48); the other daily search belongs to the 09:00 chart refresh.
+ * SoldComps budget (enforced in src/lib/soldcomps-credits.ts, inside
+ * fetchSoldComps): a search costs up to ~30 credits against a
+ * 100/month quota (verified Dec 25 — the 2,000 figure this used to
+ * say was never real), so one search per poll would be ~86,400
+ * credits/month. Only ONE tick a day spends a SoldComps search —
+ * the 12:00 UTC slot (poll 48); the other daily search belongs to
+ * the 09:00 chart refresh. The guard reserves each search's max
+ * cost and refuses once the month's spend would pass 90 (100 − 10
+ * reserve), so a slot whose search is refused answers blocked:true
+ * and spends nothing.
  *
  * The other 95 ticks are the FREE lane's ticks (slice 2,
  * src/lib/free-lane-ebay.ts): they fetch real eBay solds from

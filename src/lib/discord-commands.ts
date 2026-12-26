@@ -425,6 +425,14 @@ export type BotLastsoldResult =
        * rows, not the SoldComps population.
        */
       storedOnly: boolean;
+      /**
+       * Slice 1 (credit guard, Dec 25): true when the monthly
+       * SoldComps credit guard refused the live lookup — the
+       * month's spend would pass 90 (100 quota − 10 reserve), or
+       * the counter was unreadable. The answer is stored rows only
+       * (storedOnly is true too) and nothing was spent.
+       */
+      creditBlocked?: boolean;
       /** Slice 18: house/Charsi sources among the shown sales, in display order. */
       houseSources: string[];
     }
@@ -572,6 +580,8 @@ export async function runLastsoldForCard(
   const houseRows: BotSoldRow[] = storedRows
     .map((row) => houseRowFromPriceSale(row, rowGrade))
     .filter((row): row is BotSoldRow => row !== null);
+  // Narrowed once: the unconfigured variant carries no `blocked`.
+  const creditBlocked = result.configured && result.blocked === true;
   const base = {
     ok: true as const,
     card: cardSummary(card),
@@ -583,12 +593,17 @@ export async function runLastsoldForCard(
     saleCount: 0,
     configured: true,
     storedOnly: false,
+    creditBlocked,
     houseSources: [] as string[],
   };
-  if (!result.configured) {
-    // SoldComps is down or unconfigured: answer from the stored rows
-    // alone when there are any, with the median over those rows.
-    if (houseRows.length === 0) return { ...base, configured: false };
+  if (!result.configured || creditBlocked) {
+    // SoldComps is down or unconfigured — or the monthly credit
+    // guard refused the lookup (blocked: the month's spend would
+    // pass 90, or the counter was unreadable). Either way, answer
+    // from the stored rows alone when there are any, with the median
+    // over those rows; a blocked lookup keeps configured:true (the
+    // key is set — the budget is spent, not the connection down).
+    if (houseRows.length === 0) return { ...base, configured: result.configured };
     const sales = [...houseRows]
       .sort((a, b) => timeOr(b.soldAt, Number.NEGATIVE_INFINITY) - timeOr(a.soldAt, Number.NEGATIVE_INFINITY))
       .slice(0, LASTSOLD_LIMIT);

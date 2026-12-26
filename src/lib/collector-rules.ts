@@ -8,13 +8,26 @@ import type { FavoritePrint } from "./price-history";
  * - eBay is the strictest lane. It bot-walls aggressively: the PSA
  *   scanner earned a ~23h eBay cooldown on Dec 24 from hourly search
  *   hits, so the SoldComps API stays the sanctioned eBay route for
- *   metered searches. The FREE lane (slice 2, free-lane-ebay.ts)
- *   reads eBay's public sold-search page only as its LAST resort,
- *   once per series fetch at most, after the aggregators, with the
- *   longest delay and backoff — and the aggregators (CardTrack,
- *   PokeDealFinder, Hoshino, TCGParty, Gempire) first, because they
- *   publish the same eBay solds in structured tables. A wall still
- *   means back off, never hammer.
+ *   metered searches: 100 free credits/month (verified Dec 25 — the
+ *   2,000 figure was never real), 20 credits per search + 1 per sale
+ *   returned, a limit=10 search costs at most 30 credits. The daily
+ *   schedule is TWO searches — one for the 09:00 chart refresh, one
+ *   for the sales-poll's daily SoldComps slot — projecting to
+ *   ~1,800/month, 18x the quota, so the SCHEDULE does not hold the
+ *   budget; the credit guard in soldcomps-credits.ts does. It
+ *   reserves the max cost of each search and refuses once the
+ *   month's spend would pass 90 (100 quota − 10 reserve), so in
+ *   practice ~3 max-cost searches a month get through and the rest
+ *   are blocked and logged. The FREE lane (slice 2,
+ *   free-lane-ebay.ts) reads eBay's public sold-search page only as
+ *   its LAST resort, once per series fetch at most, after the
+ *   aggregators, with the longest delay and backoff — and the
+ *   aggregators (CardTrack, PokeDealFinder, Hoshino, TCGParty,
+ *   Gempire) first, because they publish the same eBay solds in
+ *   structured tables. A wall still means back off, never hammer.
+ *   There is no public eBay push feed — the fastest honest cadence
+ *   is the 15-minute poll (see the poll section below); nothing here
+ *   promises or assumes instant eBay sale detection.
  * - Goldin / Fanatics Collect / Heritage publish results pages and
  *   tolerate scheduled fetches; they run in small batches with a delay
  *   between calls, and a wall still means back off, never hammer.
@@ -32,11 +45,18 @@ import type { FavoritePrint } from "./price-history";
  * for that house.
  */
 
-/** SoldComps free tier: 2,000 credits/month, 20/search + 1/sale. */
-export const SOLD_COMPS_MONTHLY_CREDITS = 2000;
+/**
+ * SoldComps free tier: 100 credits/month (verified Dec 25 — the
+ * 2,000 figure this used to say was never real), 20/search + 1/sale.
+ */
+export const SOLD_COMPS_MONTHLY_CREDITS = 100;
+/** Credits held back every month as a reserve — the guard stops spending at 90, never at 100. */
+export const SOLD_COMPS_CREDIT_RESERVE = 10;
+/** The guard's hard ceiling: quota minus reserve. No search's reserve may push the month's spend past this. */
+export const SOLD_COMPS_MONTHLY_SPEND_LIMIT = SOLD_COMPS_MONTHLY_CREDITS - SOLD_COMPS_CREDIT_RESERVE;
 /** One limit=10 search costs at most 20 + 10 = 30 credits. */
 export const SOLD_COMPS_SEARCH_CREDITS = 30;
-/** The whole day's SoldComps spend, across every cron that uses it. */
+/** The day's SoldComps SCHEDULE — two slots, across every cron that uses it. This is a slot count, not a budget: the monthly budget is enforced by the credit guard (soldcomps-credits.ts), which blocks a slot's search once the month's spend would pass 90. */
 export const SOLD_COMPS_DAILY_SEARCH_BUDGET = 2;
 /** Of the daily budget, the 09:00 chart refresh takes one search … */
 export const SOLD_COMPS_REFRESH_PRICES_SHARE = 1;
@@ -63,20 +83,29 @@ export const MAX_CERT_CHECKS_PER_RUN = 5;
  * The math that caps the poll (do it, don't assume it):
  * - 15 minutes × 96 polls/day. One SoldComps search per poll would
  *   be 96 searches/day × 30 credits = 2,880 credits/day,
- *   ~86,400 a month — 43× the 2,000 free tier. Unlimited polls are
+ *   ~86,400 a month — 864× the 100-credit tier. Unlimited polls are
  *   not an option.
- * - 2,000 credits/month ÷ 30 credits/search = 66 searches/month
- *   ≈ 2 searches/day, and 2 × 30 days × 30 credits = 1,800
- *   credits/month, inside the free tier with 200 to spare.
+ * - 100 credits/month ÷ 30 credits/search ≈ 3 searches/month.
+ *   The two-searches-a-day schedule projects to 2 × 30 days × 30
+ *   credits = 1,800 credits/month — 18× the quota — so the schedule
+ *   alone would burn the month in ~2 days. The credit guard
+ *   (soldcomps-credits.ts) is what actually holds the budget: it
+ *   reserves each search's max cost and refuses once the month's
+ *   spend would pass 90 (100 − 10 reserve). In practice ~3
+ *   max-cost searches a month get through; the rest are blocked
+ *   and logged. The free lane (slice 2) now gives the other 95
+ *   ticks a $0 lane, so the poll keeps collecting without SoldComps.
  * - So of the 96 daily polls, exactly ONE spends a SoldComps
  *   search: the 12:00 UTC slot (poll 48). The other daily search
  *   belongs to the 09:00 chart refresh. The other 95 polls spend
- *   nothing on eBay — they are the free lane's ticks, and until a
- *   free-lane eBay sold adapter exists they fetch no eBay solds at
- *   all (never hammer a walled source; eBay is in a cooldown until
- *   Dec 25, 3:43pm EST from the scanner's hourly browser hits).
+ *   nothing on SoldComps — they are the free lane's ticks (slice 2,
+ *   free-lane-ebay.ts), fetching eBay solds from public sold pages
+ *   + aggregators at $0 (never hammer a walled source; eBay is in a
+ *   cooldown until Dec 25, 3:43pm EST from the scanner's hourly
+ *   browser hits).
  * Each poll rotates one heat-top series; the SoldComps slot spends
- * its search on the next heat-top series not refreshed today.
+ * its search on the next heat-top series not refreshed today —
+ * when the guard still has headroom for it.
  */
 
 /** The honest eBay sale-detection cadence: one poll every 15 minutes. */
@@ -112,7 +141,7 @@ export function minutesUntilNextSoldCompsSlot(date: Date): number {
   return slots[0] + 24 * 60 - now;
 }
 
-/** Pure: the month's SoldComps credit projection for a daily search rate — 2/day projects to 1,800, inside the 2,000 free tier. */
+/** Pure: the month's SoldComps credit projection for a daily search rate — 2/day projects to 1,800, which is 18x the 100-credit tier. The projection deliberately EXCEEDS the quota: the schedule alone cannot hold the budget, and the credit guard (soldcomps-credits.ts) is what caps actual spend at 90/month. */
 export function soldCompsMonthlyCreditProjection(searchesPerDay: number): number {
   return Math.max(0, Math.floor(searchesPerDay)) * 30 * SOLD_COMPS_SEARCH_CREDITS;
 }

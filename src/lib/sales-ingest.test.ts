@@ -455,6 +455,14 @@ test("storeCanonicalSales writes provenance in the 037 column set", async () => 
     fetchSold: (async () => ({ configured: false as const })) as never,
   });
   assert.deepEqual(unconfigured, { stored: 0, dropped: 0, walled: false, configured: false });
+
+  // The credit guard refused the search: nothing spent, nothing
+  // stored — and the store must not even be called.
+  const blocked = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
+    fetchSold: (async () => ({ configured: true as const, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], walled: false, blocked: true })) as never,
+    store: (async () => { throw new Error("must not store on a block"); }) as never,
+  });
+  assert.deepEqual(blocked, { stored: 0, dropped: 0, walled: false, configured: true, blocked: true });
 });
 
 test("ingestHouseSalesForCard throws out a cert mismatch and keeps the rest", async () => {
