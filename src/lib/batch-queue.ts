@@ -29,9 +29,7 @@ import type { SoldGrade } from "./soldcomps";
  * Heat inputs (free, in-hand first — the audit's list):
  *   (a) Charsi's own 30-day sale velocity + median value per
  *       series, computed from price_sales in one aggregate query.
- *   (b) Wishlist counts per card (the live watch signal — saved
- *       searches were deprecated Dec 25 ~02:53am, but their rows
- *       stay readable, so they still count as demand) .
+ *   (b) Wishlist counts per card (the live watch signal).
  *   (c) wiis.com "Card Trend Spotter" daily risers as a seed
  *       input (fetched, never hand-entered; a riser the catalog
  *       cannot resolve unambiguously is skipped, never guessed).
@@ -334,7 +332,7 @@ export type BatchQueueInput = {
   favorites: FavoritePrint[];
   /** Series with recorded sales in the last 90 days, with 30-day velocity + median. */
   velocity: SeriesVelocity[];
-  /** Demand per card: wishlist entries + readable saved-search rows, by card id. */
+  /** Demand per card: wishlist entries, by card id. */
   watchCounts: Map<string, number>;
   /** wiis daily risers that resolved to a catalog card. */
   risers: WiisRiser[];
@@ -615,31 +613,12 @@ export async function loadSeriesVelocity(
 }
 
 /**
- * Demand per card: wishlist entries (the live watch signal) plus
- * readable saved-search rows (deprecated Dec 25 ~02:53am for
- * alerts, but the rows stay readable and still say someone cares
- * about the card). A missing table reads as no demand.
+ * Demand per card: wishlist entries (the live watch signal), by card
+ * id. Pure over the entries — no database read.
  */
-export async function loadWatchCounts(
-  entries: CollectionEntry[],
-  query: typeof dbQuery = dbQuery,
-): Promise<Map<string, number>> {
+export function loadWatchCounts(entries: CollectionEntry[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const entry of entries) counts.set(entry.cardId, (counts.get(entry.cardId) ?? 0) + 1);
-  try {
-    const rows = await query<{ card_id: string | null; n: string | number | null }>(
-      `SELECT card_id, COUNT(*) AS n FROM saved_searches WHERE card_id IS NOT NULL GROUP BY card_id`,
-    );
-    for (const row of rows) {
-      if (!row.card_id) continue;
-      const n = typeof row.n === "number" ? row.n : Number.parseInt(String(row.n ?? "0"), 10) || 0;
-      counts.set(row.card_id, (counts.get(row.card_id) ?? 0) + n);
-    }
-  } catch (error) {
-    if (error instanceof DatabaseUnavailableError) return counts;
-    if (isDbNotSetupError(error)) return counts;
-    throw error;
-  }
   return counts;
 }
 
@@ -670,7 +649,7 @@ export async function loadBatchQueueInputs(deps: BatchQueueDeps = {}): Promise<B
   const favorites = favoritePrintKeys(entries);
   const [velocity, watchCounts, states, riserResult] = await Promise.all([
     loadSeriesVelocity(query),
-    loadWatchCounts(entries, query),
+    loadWatchCounts(entries),
     getSeriesRefreshStates(query),
     (async (): Promise<WiisRiser[]> => {
       try {

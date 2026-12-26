@@ -23,7 +23,7 @@ export default function Page() {
         <h1 className="font-serif text-3xl text-[#f3ecdf]">Sealed products</h1>
         <p className="max-w-2xl text-sm leading-relaxed text-[#b3a694]">
           Booster packs, booster boxes and Elite Trainer Boxes, cataloged like cards — each with its own page, recorded sales and a comp
-          estimate. Watch one from its page and you&apos;ll be alerted on new listings and new sales, no saved search needed.
+          estimate. Watch one from its page and you&apos;ll be alerted on new listings and new sales.
         </p>
       </header>
       {sets.map((group) => (

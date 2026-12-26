@@ -105,13 +105,13 @@ export function selectEbayChecks(candidates: EbayFavoriteCheck[], maxTotal: numb
 
 /**
  * Pure: collapse the candidate pool to one entry per eBay check key
- * (user :: card :: print). A favorite and a saved search on the same
- * card + print + grade are the same Browse query, and two grades of
- * one card share the check-time record anyway — without this, Dan's
- * 19 favorites + 19 searches would fill the per-user cap with
- * duplicates and half his watches would never be selected. First
- * occurrence wins; same-key candidates carry the same lastCheckedAt,
- * so the choice is arbitrary.
+ * (user :: card :: print). Two favorites on the same card + print +
+ * grade are the same Browse query, and two grades of one card share
+ * the check-time record anyway — without this, Dan's 19 favorites
+ * would fill the per-user cap with duplicates and half his watches
+ * would never be selected. First occurrence wins; same-key
+ * candidates carry the same lastCheckedAt, so the choice is
+ * arbitrary.
  */
 export function dedupeEbayChecks(candidates: EbayFavoriteCheck[]): EbayFavoriteCheck[] {
   const seen = new Set<string>();

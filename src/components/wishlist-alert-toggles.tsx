@@ -7,7 +7,7 @@ import { WEAR_LABEL, isWear } from "@/lib/wear";
 
 /**
  * Wishlist alerts on the card page (Dec 25, ~02:46am — the wishlist is
- * the only watch now that saved searches are gone). When this card is
+ * the only watch). When this card is
  * wishlisted, each wishlisted copy gets its two plain toggles —
  * "notify me on new listings" / "notify me when one sells" — right
  * under the save button, so the watch is configured where the card

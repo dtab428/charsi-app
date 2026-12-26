@@ -69,10 +69,8 @@ import { sweepStaleReservations } from "@/lib/order-store";
  *
  * Slice 22: the Charsi pass is FORWARD-ONLY — a listing created before
  * the favorite was added never alerts (the instant hook at publish
- * covers new listings; this cron is its backstop). Saved searches are
- * gone (Dec 25, ~02:53am — the wishlist is the only watch), so the
- * eBay pass checks favorites only, and only favorites with "notify me
- * on new listings" on. Condition is NOT enforced on eBay in v1 (a
+ * covers new listings; this cron is its backstop). The eBay pass
+ * checks favorites with "notify me on new listings" on. Condition is NOT enforced on eBay in v1 (a
  * favorite carries no condition). Every successful summary also lands
  * one row in the notification feed (the bell), so the feed stays the
  * source of truth.

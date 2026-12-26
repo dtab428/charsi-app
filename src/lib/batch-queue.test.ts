@@ -339,7 +339,6 @@ test("loadBatchQueueInputs merges favorites, velocity, watches, and risers — a
     if (sql.includes("FROM price_sales")) {
       return [{ print_key: "pop5-16::normal", grade_scope: "PSA-9", card_id: "pop5-16", velocity_30d: 3, median_30d_cents: 800_000, latest_sold_at: "2026-12-21T00:00:00.000Z" }];
     }
-    if (sql.includes("FROM saved_searches")) return [{ card_id: "pop5-16", n: 2 }];
     if (sql.includes("FROM series_refresh_state")) return [];
     throw new Error(`unexpected query: ${sql}`);
   }) as never;
@@ -354,8 +353,8 @@ test("loadBatchQueueInputs merges favorites, velocity, watches, and risers — a
   });
   assert.equal(input.favorites.length, 2);
   assert.equal(input.velocity.length, 1);
-  // Wishlist entries (2 for Espeon) + saved searches (2) = 4 watches.
-  assert.equal(input.watchCounts.get("pop5-16"), 4);
+  // Wishlist entries (2 for Espeon) = 2 watches.
+  assert.equal(input.watchCounts.get("pop5-16"), 2);
   assert.equal(input.risers.length, 1);
   assert.equal(input.setIdByCard.get("pop5-16"), "pop5");
   // Missing tables degrade to empty instead of failing the tick.

@@ -214,7 +214,7 @@ function CertEditor({ entry, endpoint, onSaved }: { entry: Entry; endpoint: "/ap
 
 /**
  * Per-copy alert toggles (Dec 25, ~02:46am — the wishlist is the only
- * watch now that saved searches are gone). Wishlist tiles only: flip
+ * watch). Wishlist tiles only: flip
  * "notify me on new listings" / "notify me when one sells" for this
  * copy and it sticks via PATCH. Both on by default; turning one off
  * keeps the copy on the wishlist, it just stays quiet.

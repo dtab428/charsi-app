@@ -12,8 +12,7 @@ export const metadata: Metadata = { title: "Notifications · Charsi" };
  * Notification center page (slice 22, spec §25): the full feed —
  * offers, bids, sales, orders, ticket replies, and wishlist matches.
  * The bell in the header is the quick view; this is the whole
- * history. (Saved searches are gone — Dec 25, ~02:53am — the
- * wishlist is the only watch.)
+ * history.
  */
 export default async function NotificationsPage() {
   const user = await currentUser();
