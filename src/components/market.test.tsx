@@ -682,8 +682,9 @@ test("condition row is one nowrap row of seven pills, SGC never orphaned (Dan, D
   // At 390px the label sat inline and the flex-wrap row ran out of
   // room, leaving SGC alone on a second line. The label now sits above
   // the pills on a phone and the seven pills share the row equally
-  // (flex-1, no wrap). Width budget: 7 pills x (logo 36 + px-1 8) +
-  // 6 gaps x 4 = 332px, inside the ~334px the card page gives at 390px.
+  // (flex-1, no wrap). Width budget: 7 pills x (logo ~33 at 20px tall
+  // + px-1 8) + 6 gaps x 4 = ~311px, inside the ~334px the card page
+  // gives at 390px.
   const html = renderToStaticMarkup(<ConditionControls condition="PSA" grade="8" onChange={() => undefined} />);
   assert.ok(html.includes("This card") || html.includes("Condition"), "label renders");
   assert.match(html, /flex flex-nowrap items-center gap-1/, "pills sit in one nowrap row");
@@ -692,6 +693,36 @@ test("condition row is one nowrap row of seven pills, SGC never orphaned (Dan, D
   for (const company of ["PSA", "BGS", "CGC", "TAG", "SGC"]) {
     assert.ok(html.includes(`aria-label="${company} logo"`), `${company} logo renders in the row`);
   }
+});
+
+test("the card-page picker is compact: short pills, 90px wheel, grade label beside the wheel (Dan, Dec 26)", () => {
+  // Dan Dec 26 ~00:54am: the "This Card" panel was very tall. The
+  // savings: pills h-8 -> h-7, wheel rows 36px -> 30px (window
+  // 108px -> 90px), the Grade label beside the wheel instead of on a
+  // line of its own, and tighter panel padding/gaps. Nothing is
+  // removed: every grader and every grade stays reachable, and the
+  // wheel window is a fixed height so a selection change never
+  // shifts the layout.
+  const html = renderToStaticMarkup(<ConditionControls condition="PSA" grade="8" onChange={() => undefined} />);
+  assert.match(html, /h-7 justify-center/, "grader pills are h-7");
+  assert.doesNotMatch(html, /h-8 justify-center/, "no h-8 grader pills left");
+  assert.match(html, /h-\[90px\]/, "wheel window is 90px");
+  assert.doesNotMatch(html, /h-\[108px\]/, "no 108px wheel left");
+  // Label and wheel share one flex row: the Grade label is immediately
+  // followed by the wheel's wrapper inside the same row div.
+  const gradeLabelAt = html.indexOf(">Grade</span>");
+  const wheelAt = html.indexOf("h-[90px]");
+  assert.ok(gradeLabelAt > -1 && wheelAt > gradeLabelAt, "Grade label renders before the wheel");
+  assert.ok(html.slice(0, gradeLabelAt).includes("flex items-center gap-2"), "label sits in a shared flex row");
+  assert.ok(html.slice(gradeLabelAt, wheelAt).includes('<div class="min-w-0 flex-1">'), "wheel wrapper follows the label in the same row");
+  // Every grade still reachable: the full PSA wheel renders with 8
+  // selected, and every grader chip is present.
+  assert.match(html, /aria-selected="true"[^>]*>8</, "grade 8 stays selected");
+  for (const grade of ["10", "9", "8", "7", "1"]) {
+    assert.ok(html.includes(`>${grade}<`), `grade ${grade} still in the wheel`);
+  }
+  const panel = renderToStaticMarkup(<MarketFilters filters={DEFAULT_FILTERS} onChange={() => undefined} conditionLabel="Condition" showSource={false} />);
+  assert.match(panel, /flex flex-col gap-2 rounded-2xl border border-white\/10 bg-\[#1c1814\]\/80 p-2 /, "panel padding and gaps are tight");
 });
 
 test("condition row keeps grade 10 as 10 for BGS, never Pristine by default", () => {

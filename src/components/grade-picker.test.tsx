@@ -54,7 +54,7 @@ test("wheel offset and index are inverses of each other", () => {
 
 test("wheel snap rounds a half-row drag to the nearest grade", () => {
   // Settled on index 2 (9.5 for BGS: 10 Pristine, 10, 9.5), dragged
-  // down 20px — past half a row (18px) — so it snaps to index 1 (10).
+  // down 20px — past half a row (15px) — so it snaps to index 1 (10).
   const settled = wheelOffsetForIndex(2);
   assert.equal(wheelIndexForOffset(settled + 20, GRADES.BGS.length), 1);
   // Dragged down only 10px — under half a row — stays on 9.5.
@@ -74,11 +74,12 @@ test("wheel index clamps at both ends", () => {
 });
 
 test("wheel rows are one row tall each", () => {
-  assert.equal(WHEEL_ROW_HEIGHT, 36);
-  // Three rows visible (108px window) — the whole point is less real
-  // estate than the wrapping chip row.
+  assert.equal(WHEEL_ROW_HEIGHT, 30);
+  // Three rows visible (90px window) — the whole point is less real
+  // estate than the wrapping chip row. Dan Dec 26: the panel was very
+  // tall, so the rows went 36px -> 30px and the window 108px -> 90px.
   const rendered = renderToStaticMarkup(<GradeWheel options={GRADES.PSA} value="10" onChange={() => undefined} />);
-  assert.match(rendered, /h-\[108px\]/);
+  assert.match(rendered, /h-\[90px\]/);
 });
 
 test("dragging a grade into the center selects exactly that grade (Dan, Dec 25)", () => {
@@ -89,19 +90,20 @@ test("dragging a grade into the center selects exactly that grade (Dan, Dec 25)"
   // inside the translated column, so centering index i is -i rows.
   const psa = GRADES.PSA;
   assert.equal(psa[2], "8");
-  // Settled on "8": its top edge must be the center band's top (36px).
+  // Settled on "8": its top edge must be the center band's top (one
+  // row height, 30px).
   assert.equal(wheelOffsetForIndex(2), -2 * WHEEL_ROW_HEIGHT);
-  assert.equal(36 + WHEEL_ROW_HEIGHT * 2 + wheelOffsetForIndex(2), 36);
-  // Drag "8" into the center from "10" (offset 0, drag up 72px).
-  assert.equal(wheelIndexForOffset(-72, psa.length), 2);
-  assert.equal(psa[wheelIndexForOffset(-72, psa.length)], "8");
+  assert.equal(WHEEL_ROW_HEIGHT + WHEEL_ROW_HEIGHT * 2 + wheelOffsetForIndex(2), WHEEL_ROW_HEIGHT);
+  // Drag "8" into the center from "10" (offset 0, drag up 60px).
+  assert.equal(wheelIndexForOffset(-60, psa.length), 2);
+  assert.equal(psa[wheelIndexForOffset(-60, psa.length)], "8");
   // One row in either direction from "8" is exactly one grade.
   assert.equal(psa[wheelIndexForOffset(wheelOffsetForIndex(2) + WHEEL_ROW_HEIGHT, psa.length)], "9");
   assert.equal(psa[wheelIndexForOffset(wheelOffsetForIndex(2) - WHEEL_ROW_HEIGHT, psa.length)], "7");
-  // The rendered wheel agrees: value "8" puts translateY(-72px) on the
-  // column, which centers the "8" row in the 108px window.
+  // The rendered wheel agrees: value "8" puts translateY(-60px) on the
+  // column, which centers the "8" row in the 90px window.
   const rendered = renderToStaticMarkup(<GradeWheel options={psa} value="8" onChange={() => undefined} />);
-  assert.match(rendered, /translateY\(-72px\)/);
+  assert.match(rendered, /translateY\(-60px\)/);
 });
 
 test("the logo sizes itself inline so a Button cannot crush it (Dan, Dec 25)", () => {

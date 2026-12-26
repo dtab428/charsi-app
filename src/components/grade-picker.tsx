@@ -74,7 +74,7 @@ export function GraderLogo({
 // to a grade on release. One row tall of visible chrome — far less real
 // estate than a wrapping row of fifteen grade chips on a 390px phone.
 
-export const WHEEL_ROW_HEIGHT = 36;
+export const WHEEL_ROW_HEIGHT = 30;
 
 /** Clamp an option index into range. */
 export function clampWheelIndex(index: number, count: number): number {
@@ -200,18 +200,18 @@ export function GradeWheel({
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      className="relative h-[108px] w-full max-w-[220px] cursor-grab touch-none overflow-hidden rounded-xl border border-white/15 bg-[#14110e] outline-none select-none focus:border-[#f0d7a4] active:cursor-grabbing"
+      className="relative h-[90px] w-full max-w-[220px] cursor-grab touch-none overflow-hidden rounded-xl border border-white/15 bg-[#14110e] outline-none select-none focus:border-[#f0d7a4] active:cursor-grabbing"
       style={{ maskImage: "linear-gradient(to bottom, transparent, black 28%, black 72%, transparent)", WebkitMaskImage: "linear-gradient(to bottom, transparent, black 28%, black 72%, transparent)" }}
     >
       {/* Center highlight band — the grade that counts. */}
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-9 -translate-y-1/2 border-y border-[#f0d7a4]/40 bg-white/[0.04]" />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-[30px] -translate-y-1/2 border-y border-[#f0d7a4]/40 bg-white/[0.04]" />
       <div
         className={dragging ? undefined : "transition-transform duration-150 ease-out"}
         style={{ transform: `translateY(${offset}px)` }}
       >
         {/* One blank row of padding top and bottom so the first and last
             grades can both sit centered in the window. */}
-        <div aria-hidden className="h-9" />
+        <div aria-hidden className="h-[30px]" />
         {options.map((entry, index) => {
           const distance = Math.abs(index - selectedIndex);
           const selected = index === selectedIndex;
@@ -229,13 +229,13 @@ export function GradeWheel({
                 if (Math.abs(lastMovedRef.current) > 5) return;
                 selectIndex(index);
               }}
-              className={`flex h-9 w-full items-center justify-center tabular-nums ${selected ? "text-lg font-bold text-[#f3ecdf]" : distance === 1 ? "text-sm text-[#b3a694]" : "text-sm text-[#b3a694]/50"}`}
+              className={`flex h-[30px] w-full items-center justify-center tabular-nums ${selected ? "text-lg font-bold text-[#f3ecdf]" : distance === 1 ? "text-sm text-[#b3a694]" : "text-sm text-[#b3a694]/50"}`}
             >
               {entry}
             </button>
           );
         })}
-        <div aria-hidden className="h-9" />
+        <div aria-hidden className="h-[30px]" />
       </div>
     </div>
   );

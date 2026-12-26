@@ -102,19 +102,22 @@ export function ConditionControls({
           (flex-1, no wrap), so SGC never lands alone on a second line
           — it did, at 390px, when the label sat inline and the row
           wrapped (Dan, Dec 25). On wider screens the pills size
-          naturally and the label sits inline again. */}
+          naturally and the label sits inline again. The pills are
+          h-7 with 20px marks (Dan, Dec 26: the whole panel was very
+          tall) — the marks stay legible and the row still fits its
+          ~334px budget at 390px with room to spare. */}
       <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center">
         <span className="mr-1 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">{label}</span>
         <div className="flex flex-nowrap items-center gap-1 max-sm:w-full">
-          <Chip active={condition === "all"} onClick={() => pick("all")} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+          <Chip active={condition === "all"} onClick={() => pick("all")} className="h-7 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
             All
           </Chip>
-          <Chip active={condition === "raw"} onClick={() => pick("raw")} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+          <Chip active={condition === "raw"} onClick={() => pick("raw")} className="h-7 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
             Raw
           </Chip>
           {COMPANIES.map((company) => (
-            <Chip key={company} active={condition === company} onClick={() => pick(company)} className="h-8 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
-              <GraderLogo company={company} />
+            <Chip key={company} active={condition === company} onClick={() => pick(company)} className="h-7 justify-center px-1 max-sm:min-w-0 max-sm:flex-1">
+              <GraderLogo company={company} height={20} />
             </Chip>
           ))}
         </div>
@@ -132,11 +135,18 @@ export function ConditionControls({
         </Group>
       ) : null}
       {grades.length > 0 ? (
-        <Group label="Grade">
-          {/* Thumb-drag wheel: the old fifteen-chip row wrapped to two
-              lines on a phone. Raw hides the wheel entirely. */}
-          <GradeWheel options={grades} value={grade} onChange={(next) => onChange(condition, next)} />
-        </Group>
+        // The "Grade" label sits BESIDE the wheel, not above it: the
+        // wheel's width is capped (220px), so label + wheel share one
+        // row at every width. The old wrapping Group put the label on
+        // a line of its own and the panel paid a full row for a
+        // ten-pixel label (Dan, Dec 26: the panel was very tall).
+        // Raw hides the wheel entirely.
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 text-[10px] tracking-[0.14em] text-[#b3a694] uppercase">Grade</span>
+          <div className="min-w-0 flex-1">
+            <GradeWheel options={grades} value={grade} onChange={(next) => onChange(condition, next)} />
+          </div>
+        </div>
       ) : null}
     </>
   );
@@ -159,7 +169,7 @@ export function MarketFilters({
   showSource?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
+    <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#1c1814]/80 p-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
       {showSource ? (
         <Group label="Source">
           {SOURCES.map((source) => (
