@@ -223,10 +223,25 @@
  * line that still needs work stays visibly distinct from it. The bold
  * is a text-shadow, not a font-weight: the overlay text must wrap on
  * exactly the same rows as the textarea text underneath it, and a
- * heavier weight would change glyph widths and shift the wraps. */
+ * heavier weight would change glyph widths and shift the wraps.
+ * (Dec 25, Dan again: the mid green alone didn't signify "matched"
+ * on the cream — so matched is now three signals, not one: a
+ * checkmark at the line start, a much deeper green, and a light
+ * green wash across the row. The wash is 6% so a full list of
+ * matched lines reads as one calm field, not stripes.) */
 .desk-line-matched {
-  color: #2e5d3a;
-  text-shadow: 0 0 0.6px currentColor;
+  color: #14532d;
+  text-shadow:
+    0.5px 0 0 currentColor,
+    -0.5px 0 0 currentColor,
+    0 0 1px currentColor;
+}
+
+/* Light green wash across a matched row in the list box, painted on
+ * the overlay line div (above the textarea, below nothing the user
+ * touches). At 6% the caret and text selection still show through. */
+.desk-line-row-matched {
+  background-color: rgb(20 83 45 / 0.06);
 }
 
 .desk-line-needs-variant {

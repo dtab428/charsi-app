@@ -82,27 +82,35 @@ test("collection: graded comp keys dedupe and skip entries with no grade", () =>
 });
 
 test("collection: graded tile line shows the comp, sale count, and thin-market note", () => {
-  assert.equal(gradedValueLine(entry(), comp(), true), "PSA 8 comp $1,891 each · 10 sales");
-  assert.equal(
-    gradedValueLine(entry(), comp({ thinMarket: true, saleCount: 1 }), true),
-    "PSA 8 comp $1,891 each · 1 sale · Thin market — few recent sales",
-  );
+  assert.deepEqual(gradedValueLine(entry(), comp(), true), { text: "PSA 8 comp $1,891 each · 10 sales" });
+  assert.deepEqual(gradedValueLine(entry(), comp({ thinMarket: true, saleCount: 1 }), true), {
+    text: "PSA 8 comp $1,891 each · 1 sale · Thin market — few recent sales",
+  });
 });
 
-test("collection: hidden estimate shows the range and the reason, never a comp", () => {
-  assert.equal(
-    gradedValueLine(entry(), comp({ medianCents: null, estimateHidden: true }), true),
-    "Recorded sales disagree too much for a comp estimate — $1,000–$3,000 across 10 sales.",
-  );
+test("collection: hidden estimate shows just the range, the reason lives in the tooltip", () => {
+  const line = gradedValueLine(entry(), comp({ medianCents: null, estimateHidden: true }), true);
+  assert.equal(line?.text, "$1,000–$3,000");
+  assert.equal(line?.tooltip, "Recorded sales disagree too much for a comp estimate — 10 sales.");
+  assert.equal(line?.tooltipLabel, "Why no comp estimate?");
+  assert.doesNotMatch(line?.text ?? "", /comp estimate/);
+  assert.doesNotMatch(line?.text ?? "", /across/);
+});
+
+test("collection: hidden estimate with no range still explains itself in the tooltip", () => {
+  const line = gradedValueLine(entry(), comp({ medianCents: null, estimateHidden: true, lowCents: null, highCents: null }), true);
+  assert.equal(line?.text, "No comp estimate");
+  assert.equal(line?.tooltip, "Recorded sales disagree too much for a comp estimate — 10 sales.");
 });
 
 test("collection: no recorded sales shows just the heading — the long explanation lives in a tooltip, not on the line", () => {
   const line = gradedValueLine(entry(), comp({ medianCents: null, saleCount: 0 }), true);
-  assert.match(line ?? "", /No sales recorded yet\./);
-  assert.doesNotMatch(line ?? "", /Charsi collects sales gradually/);
-  assert.doesNotMatch(line ?? "", /may simply not have been covered yet/);
-  assert.doesNotMatch(line ?? "", /free feed/i);
-  assert.doesNotMatch(line ?? "", /aren't valued/i);
+  assert.equal(line?.text, "No sales recorded yet.");
+  assert.equal(line?.tooltip, undefined);
+  assert.doesNotMatch(line?.text ?? "", /Charsi collects sales gradually/);
+  assert.doesNotMatch(line?.text ?? "", /may simply not have been covered yet/);
+  assert.doesNotMatch(line?.text ?? "", /free feed/i);
+  assert.doesNotMatch(line?.text ?? "", /aren't valued/i);
 });
 
 test("collection: no line while the comp fetch hasn't settled, and never for raw entries", () => {

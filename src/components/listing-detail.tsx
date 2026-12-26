@@ -150,7 +150,7 @@ function BidHistory({ bids, startingBidCents }: { bids: BidView[] | null; starti
  * row is a link into the thread; a message with no thread shows no
  * action, because there is nowhere to open.
  */
-function BuyerMessageBody({ inquiry, showOpenAction = false }: { inquiry: InquiryRow; showOpenAction?: boolean }) {
+export function BuyerMessageBody({ inquiry, showOpenAction = false }: { inquiry: InquiryRow; showOpenAction?: boolean }) {
   return (
     <>
       <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#2e2620] text-sm font-medium text-[#f3ecdf]">

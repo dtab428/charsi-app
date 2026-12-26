@@ -1,10 +1,14 @@
-// The site header wraps to a different height at different widths — one
-// row (~61px) on desktop, two or three rows of nav pills under the logo
-// (~180px+) at phone widths, more when signed in with a long name — so no
-// hard-coded `top-*` offset can clear it everywhere. Round 3 (Dec 21)
-// assumed two rows (top-36, 144px); at ~390px the header is taller than
-// that, so the sticky desk nav slid underneath it (the header is z-30,
-// the nav z-20) and vanished while scrolling.
+// The site header wraps to a different height at different widths —
+// two rows (~101px) on desktop too, now that the header cluster
+// (currency, bell, messages, seven pills, avatar + sign out) is wider
+// than the 1200px-capped container, and two or three rows of nav pills
+// under the logo (~180px+) at phone widths, more when signed in with a
+// long name — so no hard-coded `top-*` offset can clear it everywhere.
+// Round 3 (Dec 21) assumed two rows (top-36, 144px); at ~390px the
+// header is taller than that, so the sticky desk nav slid underneath
+// it (the header is z-30, the nav z-20) and vanished while scrolling.
+// Round 5 (Dec 25) was the same failure on desktop: the lg:top-16
+// override assumed a single-row desktop header that no longer exists.
 //
 // Instead of guessing again, the header measures itself and publishes its
 // real height as a CSS variable on the document root. The sticky desk nav

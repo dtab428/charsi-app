@@ -157,3 +157,22 @@ test("guild: a 17–20 digit Discord server id parses, anything else is dropped"
   assert.equal(listingsHref({ guildId: "1169678288780804176" }, 1, 20), "/listings?guild=1169678288780804176");
   assert.equal(hasActiveFilters({ guildId: "1169678288780804176" }), true);
 });
+
+test("sold: only sold=1 turns on the sold view, anything else is dropped", () => {
+  assert.equal(parseListingParams({ sold: "1" }).filters.sold, true);
+  assert.equal(parseListingParams({ sold: "0" }).filters.sold, undefined);
+  assert.equal(parseListingParams({ sold: "banana" }).filters.sold, undefined);
+  assert.equal(parseListingParams({ sold: "" }).filters.sold, undefined);
+  assert.equal(parseListingParams({ sold: " 1 " }).filters.sold, true);
+  assert.deepEqual(filterParams({ sold: true }), { sold: "1" });
+  assert.equal(listingsHref({ sold: true }, 1, 20), "/listings?sold=1");
+  assert.equal(listingsHref({ sold: true, setId: "base1" }, 2, 20), "/listings?set=base1&sold=1&page=2");
+  assert.equal(hasActiveFilters({ sold: true }), true);
+  // Sold combines with the narrowing filters it keeps.
+  assert.deepEqual(parseListingParams({ sold: "1", set: "base1", grade: "8", company: "PSA" }).filters, {
+    sold: true,
+    setId: "base1",
+    company: "PSA",
+    grade: "8",
+  });
+});
