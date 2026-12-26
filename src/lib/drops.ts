@@ -2,6 +2,7 @@ import { dbOne, dbQuery, dbTx, isDbNotSetupError } from "./db";
 import type { DiscordEmbed } from "./discord";
 import { sendChannelMessage } from "./discord";
 import { createListing, getListing } from "./marketplace-store";
+import { notifyListingFavoriters, recentListingFromPublic } from "./listing-favorites-store";
 import type { GradeAsk } from "./listing-match";
 import type { PublicListing } from "./marketplace";
 
@@ -645,14 +646,27 @@ export async function closeSoldOutDrop(listingId: string, origin: string, deps: 
   }
   if (!flipped) return false;
   let listing: PublicListing | null = null;
-  let info: DropInfo | null = null;
   try {
     listing = await getListingFn(listingId);
+  } catch {
+    return false;
+  }
+  if (!listing) return false;
+  // Dec 26, 2026 — wishlist category 3: the drop sold out, so its
+  // favoriters hear it sold — the same sold alert a single-unit sale
+  // sends, from the one funnel that flips a drop to sold. It fires
+  // on the flip itself, even when the channel announcement below
+  // cannot (no channel, no info) — the listing is gone either way.
+  // Best-effort; the flip already landed, and a missing migration
+  // 057 reads as no favoriters.
+  await notifyListingFavoriters(recentListingFromPublic(listing), "sold", origin).catch(() => undefined);
+  let info: DropInfo | null = null;
+  try {
     info = await getDropInfoFn(listingId);
   } catch {
     return false;
   }
-  if (!listing || !info || !info.channelId) return false;
+  if (!info || !info.channelId) return false;
   // A priceless listing has no price to announce — drops are priced by construction.
   if (listing.priceCents === null) return false;
   if (!(await claimSlot(listingId, "drop_sold_out_announced_at"))) return false;

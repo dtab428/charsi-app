@@ -1,7 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { ListingFavoriteButton } from "@/components/listing-favorite-button";
 import { ListingThumb } from "@/components/listing-thumb";
+import { useMe } from "@/components/account-menu";
 import { useCurrency } from "@/components/currency";
 import { MarketValueNote, marketValueKey, useMarketValues, type MarketValueKey } from "@/components/market-value-note";
 import { finishOf, releaseYear } from "@/lib/format";
@@ -22,7 +25,22 @@ export function marketValueKeyForListing(listing: PublicListing): MarketValueKey
   return { printKey: printKey(listing.cardId, listing.printSlug ?? "normal"), scope };
 }
 
-export function ListingCard({ listing, marketValues }: { listing: PublicListing; marketValues?: Map<string, number | null> | null }) {
+export function ListingCard({
+  listing,
+  marketValues,
+  favorited = false,
+  signedIn = false,
+  viewerId = null,
+}: {
+  listing: PublicListing;
+  marketValues?: Map<string, number | null> | null;
+  /** Whether the viewer favorited this listing — from the grid's one batched fetch, never per-card. */
+  favorited?: boolean;
+  /** False for a signed-out viewer: the heart still shows, and tapping it signs them in at the point of use. */
+  signedIn?: boolean;
+  /** The viewer's id — the heart hides on your own listings (yours live in My Listings). */
+  viewerId?: string | null;
+}) {
   const { dual } = useCurrency();
   const card = listing.card;
   const finish = finishOf(listing.printSlug);
@@ -94,16 +112,27 @@ export function ListingCard({ listing, marketValues }: { listing: PublicListing;
         <MarketValueNote priceCents={displayCents} marketCents={marketCents} />
         {!isAuction && displayCents === null ? <p className="mt-1 text-xs text-[#b3a694]">Awaiting price — ask the seller</p> : null}
         {auctionLine ? <p className="mt-1 text-xs text-[#b3a694]">{auctionLine}</p> : null}
-        <p className="mt-auto pt-2 text-xs text-[#b3a694]">
-          Sold by{" "}
-          <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
-            {listing.sellerName}
-          </Link>{" "}
-          ·{" "}
-          <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">
-            View listing
-          </Link>
-        </p>
+        <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+          <p className="min-w-0 text-xs text-[#b3a694]">
+            Sold by{" "}
+            <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
+              {listing.sellerName}
+            </Link>{" "}
+            ·{" "}
+            <Link href={`/listings/${listing.id}`} className="text-[#ecd0ab] hover:underline">
+              View listing
+            </Link>
+          </p>
+          {/*
+            Dec 26, 2026 — wishlist category 3: the heart that
+            favorites this exact listing. Hidden on your own
+            listings; signed-out visitors still see it, and tapping
+            it signs them in at the point of use.
+          */}
+          {viewerId !== listing.sellerId ? (
+            <ListingFavoriteButton listingId={listing.id} initialFavorited={favorited} signedIn={signedIn} />
+          ) : null}
+        </div>
       </div>
     </li>
   );
@@ -115,10 +144,49 @@ export function ListingGrid({ listings }: { listings: PublicListing[] }) {
   // numbers the listing page shows.
   const valueKeys = listings.map((listing) => marketValueKeyForListing(listing)).filter((key): key is MarketValueKey => key !== null);
   const marketValues = useMarketValues(valueKeys);
+  // Dec 26, 2026 — wishlist category 3: one batched fetch of the
+  // viewer's favorited listing ids for the whole grid, so every
+  // card's heart renders in its true state without a fetch per
+  // card. Signed out (or before the session resolves) reads as no
+  // favorites — the hearts still show, and tapping one signs the
+  // visitor in at the point of use. useMe returns the session
+  // wrapper (Me: { configured, user }) — the signed-in user is
+  // me.user, never me itself.
+  const { me, known } = useMe();
+  const [favoriteIds, setFavoriteIds] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    // Signed out (or before the session resolves) fetches nothing:
+    // the grid reads as no favorites below (effectiveFavoriteIds),
+    // so no synchronous setState is needed here — the effect
+    // calling setState directly is a cascading render
+    // (react-hooks/set-state-in-effect). A stale set from before a
+    // sign-out is ignored the same way, never shown.
+    if (!known || !me?.user) return;
+    let live = true;
+    fetch("/api/listing-favorites")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { favorites?: { listingId: string }[] } | null) => {
+        if (live && payload) setFavoriteIds(new Set((payload.favorites ?? []).map((favorite) => favorite.listingId)));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [known, me]);
+  // The ids the cards actually read: only the signed-in viewer's
+  // own set, never a stale set from before a sign-out.
+  const effectiveFavoriteIds = me?.user ? favoriteIds : null;
   return (
     <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       {listings.map((listing) => (
-        <ListingCard key={listing.id} listing={listing} marketValues={marketValues} />
+        <ListingCard
+          key={listing.id}
+          listing={listing}
+          marketValues={marketValues}
+          favorited={effectiveFavoriteIds?.has(listing.id) ?? false}
+          signedIn={me?.user != null}
+          viewerId={me?.user?.id ?? null}
+        />
       ))}
     </ul>
   );

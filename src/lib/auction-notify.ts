@@ -9,6 +9,7 @@ import {
   sendEmail,
 } from "./email";
 import { getAlertSettings } from "./favorites-store";
+import { notifyListingFavoriters } from "./listing-favorites-store";
 import { emitNotification } from "./notifications";
 import { printLabel } from "./prints";
 import type { ListingRow } from "./marketplace";
@@ -186,6 +187,32 @@ export async function finalizeListingRow<T extends ListingRow>(row: T, origin: s
     },
     origin,
   );
+  // Dec 26, 2026 — wishlist category 3: an auction that ends with
+  // no bids is a removed listing for its favoriters — the listing
+  // is gone, and the winner path (reserved, then sold by payment)
+  // alerts through the payment webhook instead, never here.
+  // Best-effort; the close already landed, and a missing migration
+  // 057 reads as no favoriters. The row carries every field the
+  // alert needs; enrichListingIdentity resolves the catalog title
+  // from the card id.
+  if (result.outcome === "ended") {
+    await notifyListingFavoriters(
+      {
+        id: row.id,
+        cardId: row.cardId,
+        cardName: row.cardId,
+        printSlug: row.printSlug,
+        priceCents: row.priceCents,
+        sellerName: row.sellerName,
+        sellerId: row.sellerId,
+        createdAt: row.createdAt,
+        company: row.company,
+        grade: row.grade,
+      },
+      "removed",
+      origin,
+    ).catch(() => undefined);
+  }
   return { ...row, status: result.outcome };
 }
 
@@ -234,6 +261,29 @@ export async function finalizeExpiredAuctions(origin: string = defaultSiteOrigin
       },
       origin,
     );
+    // Dec 26, 2026 — wishlist category 3: same removed alert as
+    // finalizeListingRow above — an auction that ends with no bids
+    // is gone for its favoriters. The sweep row carries no price or
+    // grading, so the alert reads from the catalog title only;
+    // enrichListingIdentity resolves it from the card id.
+    if (result.outcome === "ended") {
+      await notifyListingFavoriters(
+        {
+          id: row.id,
+          cardId: row.cardId,
+          cardName: row.cardId,
+          printSlug: row.printSlug,
+          priceCents: null,
+          sellerName: row.sellerName,
+          sellerId: row.sellerId,
+          createdAt: new Date().toISOString(),
+          company: null,
+          grade: null,
+        },
+        "removed",
+        origin,
+      ).catch(() => undefined);
+    }
   }
   return closed;
 }

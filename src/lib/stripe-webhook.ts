@@ -15,6 +15,7 @@ import {
 } from "./email";
 import { computeFee } from "./fees";
 import { getListing } from "./marketplace-store";
+import { notifyListingFavoriters, recentListingFromPublic } from "./listing-favorites-store";
 import {
   createOrder,
   getOrderByChargeId,
@@ -467,7 +468,19 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
   // A drop listing is NOT marked sold here — it stays live until its
   // stock hits zero, which payDropClaim closes. markListingSold would
   // end the whole drop after the first unit.
-  if (!dropClaimId) await markListingSold(listingId);
+  // Dec 26, 2026 — wishlist category 3: a paid sale marks the
+  // listing sold, so its favoriters hear about it. markListingSold
+  // returns false on a redelivery (already sold), so the alert
+  // fires exactly once per sale — the same transition gate the
+  // collection hook above uses. Best-effort; the sale already
+  // landed, and a missing migration 057 reads as no favoriters.
+  if (!dropClaimId) {
+    const becameSold = await markListingSold(listingId);
+    if (becameSold) {
+      const soldListing = await getListing(listingId).catch(() => null);
+      if (soldListing) await notifyListingFavoriters(recentListingFromPublic(soldListing), "sold", origin).catch(() => undefined);
+    }
+  }
   const isNew = await recordPaymentEvent({ orderId: order.id, type: "checkout_completed", stripeEventId: event.id, amountCents });
   if (!isNew) return { handled: true, reason: "duplicate" };
   const { cardName, printLabel } = await listingCard(listingId);
@@ -513,7 +526,14 @@ async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string)
         await payDropClaim(dropClaimId, origin);
         if (soldListing) await recordCharsiSale(order.sellerId, soldListing, { quantity: 1 });
       } else {
-        await markListingSold(order.listingId);
+        // Dec 26, 2026 — wishlist category 3: a paid sale marks the
+        // listing sold, so its favoriters hear about it. The boolean
+        // is the transition gate — a redelivered event sees the
+        // listing already sold and the alert fires exactly once.
+        const becameSold = await markListingSold(order.listingId);
+        if (becameSold && soldListing) {
+          await notifyListingFavoriters(recentListingFromPublic(soldListing), "sold", origin).catch(() => undefined);
+        }
         // Cards only (slice 14: a non-card sale has no collection entry
         // to move).
         if (soldListing && soldListing.productType === "card") await recordCharsiSale(order.sellerId, soldListing);
