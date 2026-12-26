@@ -11,7 +11,8 @@ import { LogOut } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pressable } from "@/components/ui/ripple";
 import { setSiteHeaderHeight } from "@/lib/header-height";
-import { HEADER_PILL_LINKS, MENU_SECTIONS } from "@/lib/nav";
+import { MENU_SECTIONS } from "@/lib/nav";
+import { DesktopNavDropdowns } from "@/components/nav-dropdown";
 import { sellerHref } from "@/lib/seller-profile";
 
 export type Me = {
@@ -177,17 +178,14 @@ export function AccountMenu() {
           <span className="max-w-24 truncate text-sm text-[#f3ecdf]">{me.user.name}</span>
         </Link>
       ) : null}
-      {/* Desktop pill row (§38.1): unchanged links, hidden below md so the
-          mobile header is one row. The About pill stays in this always-
-          rendered nav, outside the sign-in conditional below. */}
-      <nav aria-label="Site" className="hidden items-center gap-2 md:flex">
-        {headerPills.map((link) => (
-          <Pressable key={link.href} href={link.href} sameTab className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 px-3 text-sm hover:bg-white/10">
-            <link.icon className="size-4 shrink-0 text-[#d4a574]" aria-hidden />
-            {link.label}
-          </Pressable>
-        ))}
-      </nav>
+      {/* Desktop nav dropdowns (Dan, Dec 25): one dropdown per nav
+          group, hidden below md so the mobile header is one row. The
+          flat pill row was limiting — seven pills, the other links only
+          in the mobile menu — so the full link set now lives in the
+          dropdowns, grouped exactly like the mobile menu. The About
+          link stays in this always-rendered nav, outside the sign-in
+          conditional below. */}
+      <DesktopNavDropdowns />
       {/* Mobile: one hamburger pill, nothing else in the row — the whole
           nav lives in the panel below, which is one tap away. The word
           "Menu" is gone (Dan, Dec 25): three bars that animate into an X
@@ -244,12 +242,6 @@ export function AccountMenu() {
     </div>
   );
 }
-
-// Desktop pill order (§38.1): the row as it has always read — About first,
-// Seller Dashboard last, so the new header link lands without shuffling
-// the links Dan already knows.
-const PILL_ORDER = ["/about", "/trades", "/collection", "/wishlist", "/listings", "/account", "/account/seller"];
-const headerPills = [...HEADER_PILL_LINKS].sort((a, b) => PILL_ORDER.indexOf(a.href) - PILL_ORDER.indexOf(b.href));
 
 export function SiteHeader() {
   // The header's height is not fixed: on mobile the hamburger menu opens

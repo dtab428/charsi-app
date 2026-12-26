@@ -24,20 +24,21 @@ import { FAKE_WATCH_NAME } from "./fake-watch";
 /**
  * Site map + nav enumeration (spec §38.3).
  *
- * One list is the source of truth for every nav surface — the header pills,
- * the mobile hamburger menu, and the site-wide footer — so a page can never
- * exist without a clear path to it. `header` is the desktop pill row
- * (kept short on purpose: the pills already wrap at narrow desktop widths);
- * the mobile menu shows the full list; the footer shows the full list
- * grouped by section.
+ * One list is the source of truth for every nav surface — the desktop
+ * header dropdowns, the mobile hamburger menu, and the site-wide footer
+ * — so a page can never exist without a clear path to it. `header` is
+ * the set of primary links the desktop header has always surfaced (the
+ * old pill row, kept short on purpose); the desktop dropdowns now show
+ * the full list grouped, and the mobile menu shows the full list; the
+ * footer shows the full list grouped by section.
  *
  * Grouping (Dan, Dec 24): fifteen links in one flat list is hard on the
  * eyes, so every link belongs to one of three groups — Marketplace, Your
  * account, Support & info — and carries a small SVG icon as a visual cue.
- * The groups are the same on the mobile menu and the footer, and nothing
- * is removed or hidden: grouping organizes the list, it never drops a
- * link out of reach. The desktop pill row keeps its own short order
- * (PILL_ORDER in account-menu.tsx) and shows the same icons.
+ * The groups are the same on the desktop dropdowns, the mobile menu, and
+ * the footer, and nothing is removed or hidden: grouping organizes the
+ * list, it never drops a link out of reach. The desktop dropdowns show
+ * the same icons.
  *
  * Placement decisions (Dan, Dec 22):
  * - Seller Dashboard gets a HEADER link, visible to everyone — non-sellers
@@ -96,7 +97,10 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/about", label: "About", placement: ["header", "menu", "footer"], group: "Support & info", icon: Info, blurb: "What Charsi is — turning Discord into a marketplace." },
 ];
 
-/** Desktop pill row: the links that fit the header without crowding it. */
+/** Desktop header links: the primary set the header has always surfaced
+ * (the old pill row, kept short on purpose) — the desktop dropdowns now
+ * show the full list grouped, so every one of these is one click away
+ * inside its group. */
 export const HEADER_PILL_LINKS: NavLink[] = NAV_LINKS.filter((link) => link.placement.includes("header"));
 
 /** Mobile hamburger menu: every link, nothing drops out of reach. */
