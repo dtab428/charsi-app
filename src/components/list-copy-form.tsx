@@ -6,10 +6,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ImagePlus, ScanText, Tag } from "lucide-react";
 import { CardPicture } from "@/components/card-picture";
+import { PhotoOrderGrid } from "@/components/listing-photo-grid";
 import { finishOf, releaseYear } from "@/lib/format";
 import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS } from "@/lib/auctions";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
-import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, movePhoto, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFile, preparePhotoFileDetailed } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEAR_LABEL, WEARS, isWear, type Wear } from "@/lib/wear";
@@ -37,8 +38,20 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
   const [durationDays, setDurationDays] = useState<number>(DEFAULT_AUCTION_DURATION_DAYS);
   const [notes, setNotes] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const [files, setFiles] = useState<File[]>([]);
-  const [previews, setPreviews] = useState<string[]>([]);
+  /**
+   * Photos in display order — the seller's uploads and the slab photos
+   * inherited from the cert lookup, in one list, so either can be
+   * moved first. The first photo is the cover. Uploads carry their
+   * File (uploaded at submit, in grid order); slab photos carry their
+   * URL, which the API merges back in the same order — mergePhotos
+   * dedups first-occurrence, so a slab URL already in photoUrls keeps
+   * its grid position. One object per photo, never parallel arrays,
+   * so a reorder moves the file and its preview together and any
+   * per-photo state keyed by the id follows the photo.
+   */
+  const [photos, setPhotos] = useState<{ id: string; src: string; file: File | null; caption: string }[]>(() =>
+    (entry.slabPhotos ?? []).map((url) => ({ id: `slab:${url}`, src: url, file: null, caption: "Slab photo" })),
+  );
   const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
   const [cert, setCert] = useState(entry.certNumber ?? "");
   const [wear, setWear] = useState<Wear | "">(isWear(entry.wear) ? (entry.wear as Wear) : "");
@@ -49,10 +62,11 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
   const fileInput = useRef<HTMLInputElement>(null);
   const finish = finishOf(entry.printing);
   const graded = entry.kind === "graded" && entry.company && entry.grade;
-  const inherited = entry.slabPhotos ?? [];
   const condition = graded ? `${entry.company} ${entry.grade}` : isWear(entry.wear) ? WEAR_LABEL[entry.wear] : wear ? WEAR_LABEL[wear] : "Raw";
   const needsCondition = entry.kind === "raw" && !isWear(entry.wear);
-  const photoCount = files.length + inherited.length;
+  const photoCount = photos.length;
+  /** The first upload in grid order — the cert reader reads off the cover when it can. */
+  const firstUpload = photos.find((photo) => photo.file)?.file ?? null;
 
   async function readCertFromPhoto(photo: File) {
     if (!graded || !entry.company || cert.trim() !== "") return;
@@ -79,11 +93,10 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
 
   async function addPhotos(picked: FileList | null) {
     if (!picked) return;
-    const next: File[] = [];
-    const nextPreviews: string[] = [];
-    // Slots left after the slab photos inherited from the cert lookup —
-    // the old check counted new files only, so a graded copy with slab
-    // photos could be pushed past 6 total.
+    const next: { id: string; src: string; file: File; caption: string }[] = [];
+    // Slots left after every photo already in the grid — uploads plus
+    // inherited slab photos — so a graded copy with slab photos can't
+    // be pushed past 6 total.
     const remaining = remainingPhotoSlots(photoCount);
     const notes: string[] = [];
     for (const file of [...picked]) {
@@ -102,43 +115,50 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
       }
       const note = formatPhotoFeedback(detail);
       if (note) notes.push(note);
-      next.push(prepared);
-      nextPreviews.push(URL.createObjectURL(prepared));
+      next.push({ id: crypto.randomUUID(), src: URL.createObjectURL(prepared), file: prepared, caption: "Your photo" });
     }
     if (next.length > 0) {
       setError(null);
       if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
-      setFiles((current) => [...current, ...next]);
-      setPreviews((current) => [...current, ...nextPreviews]);
-      void readCertFromPhoto(next[0] as File);
+      setPhotos((current) => [...current, ...next]);
+      void readCertFromPhoto(next[0]?.file as File);
     }
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  function removePhoto(index: number) {
-    setFiles((current) => {
-      const kept = current.filter((_, i) => i !== index);
+  function removePhoto(id: string) {
+    setPhotos((current) => {
+      const removed = current.find((photo) => photo.id === id);
+      if (removed?.file) URL.revokeObjectURL(removed.src);
+      const kept = current.filter((photo) => photo.id !== id);
       if (kept.length === 0) setPhotoFeedback(null);
       return kept;
     });
-    setPreviews((current) => {
-      const url = current[index];
-      if (url) URL.revokeObjectURL(url);
-      return current.filter((_, i) => i !== index);
-    });
   }
 
+  function movePhotos(from: number, to: number) {
+    setPhotos((current) => movePhoto(current, from, to));
+  }
+
+  /**
+   * Upload the seller's own photos in grid order and return the whole
+   * grid as URLs, in grid order — slab photos are already URLs, so
+   * they slot into their grid positions. The upload route answers
+   * urls in file order, so the first photo stays the cover.
+   */
   async function uploadPhotos(): Promise<string[] | null> {
-    if (files.length === 0) return [];
+    const uploads = photos.filter((photo) => photo.file);
+    if (uploads.length === 0) return photos.map((photo) => photo.src);
     const form = new FormData();
-    for (const file of files) form.append("photos", file);
+    for (const photo of uploads) form.append("photos", photo.file as File);
     const response = await fetch("/api/listings/photos", { method: "POST", body: form });
     const payload = (await response.json()) as { error?: string; urls?: string[] };
-    if (!response.ok || !payload.urls) {
+    if (!response.ok || !payload.urls || payload.urls.length !== uploads.length) {
       setError(payload.error ?? "Those photos didn’t upload.");
       return null;
     }
-    return payload.urls;
+    let uploaded = 0;
+    return photos.map((photo) => (photo.file ? (payload.urls?.[uploaded++] as string) : photo.src));
   }
 
   async function submit(event: React.FormEvent) {
@@ -222,29 +242,17 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
         <span className="text-sm text-[#b3a694]">
           Photos of the actual card or slab <span className="text-[#f3ecdf]">(required — {photoCount} of {MAX_LISTING_PHOTOS})</span>
         </span>
-        {inherited.length > 0 ? (
+        {entry.slabPhotos && entry.slabPhotos.length > 0 ? (
           <p className="text-xs leading-relaxed text-[#b3a694]">
-            {inherited.length} slab {inherited.length === 1 ? "photo" : "photos"} from the {entry.company} cert lookup {inherited.length === 1 ? "is" : "are"} already on this
-            listing — no re-upload needed. Your own photos show first.
+            {entry.slabPhotos.length} slab {entry.slabPhotos.length === 1 ? "photo" : "photos"} from the {entry.company} cert lookup {entry.slabPhotos.length === 1 ? "is" : "are"} in the
+            grid below — no re-upload needed. The first photo is the cover, so put the shot you want buyers to see first at the front.
           </p>
         ) : null}
-        {previews.length > 0 ? (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {previews.map((url, index) => (
-              <div key={url} className="relative overflow-hidden rounded-lg bg-[#2a241e]">
-                <img src={url} alt={`Upload ${index + 1}`} className="aspect-[3/4] w-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => removePhoto(index)}
-                  aria-label={`Remove photo ${index + 1}`}
-                  className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-xs text-white"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <PhotoOrderGrid
+          items={photos.map((photo) => ({ id: photo.id, src: photo.src, caption: photo.caption }))}
+          onMove={movePhotos}
+          onRemove={removePhoto}
+        />
         <div>
           <input
             ref={fileInput}
@@ -256,7 +264,7 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
           />
           <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={photoCount >= MAX_LISTING_PHOTOS}>
             <ImagePlus className="size-4 shrink-0" aria-hidden />
-            {files.length === 0 ? "Add photos" : "Add more photos"}
+            {photos.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
           <p className="mt-1.5 text-xs text-[#b3a694]">
             iPhone photos (HEIC) welcome — big photos are converted on your device to a high-quality WebP that fits. Buyers see your photos, not the
@@ -281,8 +289,8 @@ export function ListCopyForm({ entry, card }: { entry: ListableEntry; card: Publ
               placeholder={entry.company === "TAG" ? "P1234567" : "12345678"}
               className="h-10 w-48 rounded-xl border border-white/15 bg-[#14110e] px-3 text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
             />
-            {files.length > 0 && cert.trim() === "" ? (
-              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(files[0] as File)}>
+            {firstUpload && cert.trim() === "" ? (
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={ocrState === "reading"} onClick={() => void readCertFromPhoto(firstUpload)}>
                 <ScanText className="size-4 shrink-0" aria-hidden />
                 {ocrState === "reading" ? "Reading…" : "Read cert from photo"}
               </Button>
