@@ -1168,8 +1168,29 @@ export async function listOfferEvents(offerId: string): Promise<OfferEventRow[]>
   }
 }
 
+/**
+ * Inquiries on a listing, newest first, each carrying the on-site
+ * thread it seeded (Dec 25, 2026 — buyer messages as an entry
+ * point). One conversation per (listing, buyer, seller), so the
+ * inquiry's buyer id finds its thread. Best-effort: a pre-049
+ * database has no conversations table, and those inquiries come
+ * back with conversationId null instead of failing the whole list.
+ */
 export async function listInquiries(listingId: string): Promise<InquiryRow[]> {
-  return dbQuery<InquiryRow>(`SELECT ${INQUIRY_COLS} FROM inquiries WHERE listing_id = $1 ORDER BY created_at DESC`, [listingId]);
+  const inquiries = await dbQuery<InquiryRow>(
+    `SELECT ${INQUIRY_COLS} FROM inquiries WHERE listing_id = $1 ORDER BY created_at DESC`,
+    [listingId],
+  );
+  try {
+    const threads = await dbQuery<{ buyerId: string; conversationId: string }>(
+      `SELECT buyer_id AS "buyerId", id AS "conversationId" FROM conversations WHERE listing_id = $1`,
+      [listingId],
+    );
+    const conversationByBuyer = new Map(threads.map((thread) => [thread.buyerId, thread.conversationId]));
+    return inquiries.map((inquiry) => ({ ...inquiry, conversationId: conversationByBuyer.get(inquiry.buyerId) ?? null }));
+  } catch {
+    return inquiries.map((inquiry) => ({ ...inquiry, conversationId: null }));
+  }
 }
 
 export async function createInquiry(input: { listingId: string; buyerId: string; buyerName: string; message: string }): Promise<InquiryRow> {
@@ -1178,5 +1199,7 @@ export async function createInquiry(input: { listingId: string; buyerId: string;
     [input.listingId, input.buyerId, input.buyerName, input.message],
   );
   if (!row) throw new Error("Inquiry was not created.");
-  return row;
+  // No thread yet — the route creates it right after and stamps the
+  // id onto the response's inquiry there.
+  return { ...row, conversationId: null };
 }

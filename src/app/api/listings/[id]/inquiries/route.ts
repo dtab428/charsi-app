@@ -104,7 +104,15 @@ export async function POST(request: Request, { params }: { params: Params }) {
             ? `Message saved — we couldn't reach ${listing.sellerName} by Discord DM, so find them on Discord as @${sellerUsername} to talk details.`
             : `Message saved — ${listing.sellerName} sees it on this listing. Reach them on Discord to talk details.`;
     return Response.json(
-      { inquiry, conversationId, sellerName: listing.sellerName, sellerUsername, sellerNotified: delivery.discordDm, delivery, note },
+      {
+        inquiry: { ...inquiry, conversationId },
+        conversationId,
+        sellerName: listing.sellerName,
+        sellerUsername,
+        sellerNotified: delivery.discordDm,
+        delivery,
+        note,
+      },
       { status: 201, headers: noStore },
     );
   } catch (error) {
