@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { sourceLabel, type CompSummary } from "@/lib/comp-engine";
 import { ebaySoldItemUrl } from "@/lib/ebay-links";
-import { money, quoteDate } from "@/lib/format";
+import { money, quoteDate, SALE_PRICE_CLASS } from "@/lib/format";
 import { gradeScopeLabel } from "@/lib/grade-scope";
 import { dealForPrice } from "@/lib/market-value";
 import type { PriceSaleRow } from "@/lib/price-history";
@@ -202,7 +202,7 @@ export function ListingSalesView({
               // panel at 390px.
               const row = (
                 <span className="group flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 text-[15px] font-semibold text-[#f3ecdf] group-hover:underline">
+                  <span className={`shrink-0 text-[15px] font-semibold group-hover:underline ${SALE_PRICE_CLASS}`}>
                     {money(sale.priceCents / 100, "USD")}
                   </span>
                   <MarketplaceMark source={sale.source} />

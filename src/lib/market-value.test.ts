@@ -12,6 +12,7 @@ import {
   provenanceLabel,
   rankDeals,
   saleRowLabel,
+  saleRowParts,
   saleTypeLabel,
 } from "./market-value";
 import type { PriceSaleRow } from "./price-history";
@@ -98,6 +99,19 @@ test("dealForPrice hides when the estimate is hidden — no %, no band, no line"
   assert.equal(dealLine(80000, hidden), null);
   assert.equal(dealForPrice(80000, null), null);
   assert.equal(dealLine(80000, null), null);
+});
+
+test("saleRowParts splits the row so the view can color the price alone", () => {
+  // Same words as saleRowLabel, joined the same way — the parts can
+  // never disagree with the label about what a row says.
+  assert.deepEqual(saleRowParts(row()), { lead: "eBay auction", price: "$1,672", date: "Dec 10, 2026" });
+  const parts = saleRowParts(row());
+  assert.equal(`${parts.lead} — ${parts.price} — ${parts.date}`, saleRowLabel(row()));
+  assert.deepEqual(saleRowParts(row({ source: "soldcomps", saleType: "best_offer_accepted", priceCents: 90000, soldAt: null })), {
+    lead: "eBay best offer",
+    price: "$900",
+    date: "date unknown",
+  });
 });
 
 test("saleRowLabel reads source + sale type + price + date", () => {

@@ -108,6 +108,25 @@ test("listing sales: hidden estimate shows the range and the reason — no estim
   assert.match(rendered, /Dec 20, 2026/);
 });
 
+test("listing sales: the sale price is green, the comp estimate is not (Dan, Dec 25)", () => {
+  // The eye lands on what the card sold for. The comp estimate is a
+  // market value, not a sale price, so it stays cream. Adapted from
+  // PR #144: the row format changed since (sales-list cleanup), so the
+  // assertions follow the new row, not the old saleRowParts line.
+  const rendered = html({
+    scope: "PSA-8",
+    summary: summary(),
+    sales: [row({ itemId: "a", priceCents: 295000, soldAt: "2026-12-06T00:00:00Z" })],
+    priceCents: null,
+  });
+  assert.match(rendered, /\$2,950/);
+  assert.match(rendered, /Dec 6, 2026/);
+  // The sale price carries the green class; the comp estimate span keeps cream.
+  assert.match(rendered, /text-\[#166534\] dark:text-\[#bfe3b8\]/);
+  assert.match(rendered, /<span class="font-serif text-2xl text-\[#f3ecdf\]">Comp estimate \$1,000<\/span>/);
+  assert.equal((rendered.match(/dark:text-\[#bfe3b8\]/g) ?? []).length, 1, "only the sale price is green");
+});
+
 test("listing sales: no % for a priceless listing, verified badge on one line, no per-row provenance", () => {
   const rendered = html({
     scope: "PSA-8",
