@@ -200,18 +200,59 @@ function tcgplayerImage(productId: number): string {
   return `https://tcgplayer-cdn.tcgplayer.com/product/${productId}_200w.jpg`;
 }
 
-async function holoSibling(cardId: string): Promise<VariantQuote | null> {
+function normalizeProductName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[’‘`´]/g, "'")
+    .replace(/[^a-z0-9' ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Same Pokémon, not a different card that happens to share a holo
+// pattern: the TCGplayer product name must be this card's own name,
+// optionally with a trailing finish marker ("Dragonite (Holofoil)").
+// The old substring check let "Dark Dragonite", "Espeon ex" and
+// "Dragonite V" match a search for "Dragonite" / "Espeon" — different
+// cards, so they never match here. The number and set checks below
+// still apply on top.
+function samePokemonName(productName: string, cardName: string): boolean {
+  const product = normalizeProductName(productName);
+  const card = normalizeProductName(cardName);
+  if (!product || !card) return false;
+  if (product === card) return true;
+  const stripped = product.replace(/[\s-]+(?:\(?\s*(?:holo|holofoil|foil)\s*\)?)$/, "").trim();
+  return stripped === card;
+}
+
+// Exported for tests.
+export async function holoSibling(cardId: string): Promise<VariantQuote | null> {
   const catalog = getCatalog();
   const card = catalog.cards.find((entry) => entry.id === cardId);
   const set = card ? catalog.sets.get(card.set) : undefined;
   if (!card || !set) return null;
   const wanted = collectorKey(card.num, set.printed);
   if (!wanted) return null;
+  // Japanese cards are named in English on TCGplayer, and live in the
+  // "Pokemon Japan" line — the catalog's Japanese name/set never match
+  // there. Use the English alias on both, and try the card's own line
+  // first (same order as tcgplayerListingsFor).
+  const name = card.alias ?? card.name;
+  const setDisplayName = set.alias ?? set.name;
+  const lines = card.lang === "ja" ? ["pokemon-japan", "pokemon"] : ["pokemon", "pokemon-japan"];
+  for (const line of lines) {
+    const sibling = await holoSiblingInLine(name, setDisplayName, wanted, line);
+    if (sibling) return sibling;
+  }
+  return null;
+}
+
+async function holoSiblingInLine(name: string, setDisplayName: string, wanted: string, line: string): Promise<VariantQuote | null> {
   const payload = await fetchJson(
     // Name plus set only — never the "9/165" fraction: TCGplayer's search
     // returns zero rows for a query containing it (verified live for
     // "Dragonite 9/165"). The number is checked client-side below.
-    `https://mp-search-api.tcgplayer.com/v1/search/request?q=${encodeURIComponent(`${card.name} ${set.name}`)}&isList=false`,
+    `https://mp-search-api.tcgplayer.com/v1/search/request?q=${encodeURIComponent(`${name} ${setDisplayName}`)}&isList=false`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -219,7 +260,7 @@ async function holoSibling(cardId: string): Promise<VariantQuote | null> {
         algorithm: "sales_synonym_v2",
         from: 0,
         size: 12,
-        filters: { term: { productLineName: ["pokemon"] }, match: {} },
+        filters: { term: { productLineName: [line] }, match: {} },
         listingSearch: { filters: { term: {}, range: {}, match: {} } },
         context: { cart: {}, shippingCountry: "US" },
         settings: { useFuzzySearch: true },
@@ -229,16 +270,15 @@ async function holoSibling(cardId: string): Promise<VariantQuote | null> {
   );
   const results = record(payload)?.results;
   const rows = Array.isArray(results) && record(results[0]) && Array.isArray(record(results[0])?.results) ? (record(results[0])?.results as unknown[]) : [];
-  const name = card.name.toLowerCase();
-  const setName = set.name.toLowerCase();
+  const setName = setDisplayName.toLowerCase();
   const hits = rows.flatMap((row) => {
     const product = record(row);
     if (!product) return [];
     const productId = typeof product.productId === "number" ? product.productId : null;
-    const productName = text(product.productName)?.toLowerCase() ?? "";
+    const productName = text(product.productName) ?? "";
     const listedSet = text(product.setName)?.toLowerCase() ?? "";
     const number = productNumberKey(text(record(product.customAttributes)?.number) ?? undefined);
-    if (!productId || product.foilOnly !== true || !productName.includes(name) || number !== wanted) return [];
+    if (!productId || product.foilOnly !== true || !samePokemonName(productName, name) || number !== wanted) return [];
     if (listedSet !== setName && listedSet !== "deck exclusives") return [];
     return [productId];
   });
