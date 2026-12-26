@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { aliasesForCard, findAlias, SEEDED_ALIASES } from "./card-aliases";
+import { aliasesForCard, findAlias, findGoldStarAlias, SEEDED_ALIASES } from "./card-aliases";
 import { getCatalog } from "./catalog";
 
 describe("card aliases — seed integrity (Dec 25)", () => {
@@ -63,5 +63,69 @@ describe("findAlias — exact and typo-tolerant matching", () => {
     assert.equal(findAlias(SEEDED_ALIASES, "pikachu"), null);
     assert.equal(findAlias(SEEDED_ALIASES, "mew"), null);
     assert.equal(findAlias(SEEDED_ALIASES, ""), null);
+  });
+});
+
+describe("findGoldStarAlias — 'Gold Star' names the whole ★ class (Dec 25)", () => {
+  const catalog = getCatalog();
+
+  test("every ★ card resolves by name — no per-card list", () => {
+    const cases: [string, string][] = [
+      ["Gold Star Espeon", "pop5-16"],
+      ["Gold Star Charizard", "ex15-100"],
+      ["Gold Star Alakazam", "ex14-99"],
+      ["Gold Star Rayquaza", "ex8-107"],
+      ["Gold Star Pikachu", "ex13-104"],
+      ["Gold Star Mew", "ex15-101"],
+      ["Gold Star Gyarados", "ex13-102"],
+      ["Gold Star Flareon", "ex16-100"],
+      ["Gold Star Jolteon", "ex16-101"],
+      ["Gold Star Vaporeon", "ex16-102"],
+      ["Gold Star Mewtwo", "ex13-103"],
+      ["Gold Star Entei", "ex10-113"],
+      ["Gold Star Raikou", "ex10-114"],
+      ["Gold Star Suicune", "ex10-115"],
+      ["Gold Star Groudon", "ex11-111"],
+      ["Gold Star Kyogre", "ex11-112"],
+      ["Gold Star Metagross", "ex11-113"],
+      ["Gold Star Celebi", "ex14-100"],
+      ["Gold Star Latias", "ex8-105"],
+      ["Gold Star Latios", "ex8-106"],
+      ["Gold Star Mudkip", "ex7-107"],
+      ["Gold Star Torchic", "ex7-108"],
+      ["Gold Star Treecko", "ex7-109"],
+      ["Gold Star Greninja", "swshp-SWSH144"],
+    ];
+    for (const [query, cardId] of cases) {
+      const hit = findGoldStarAlias(catalog.cards, catalog.sets, query);
+      assert.ok(hit, query);
+      assert.equal(hit.cardId, cardId, query);
+      assert.equal(hit.source, "community");
+      assert.equal(hit.verified, true);
+    }
+  });
+
+  test("Umbreon ★ means the original POP Series 5 print, not the Celebrations reprint", () => {
+    const hit = findGoldStarAlias(catalog.cards, catalog.sets, "Gold Star Umbreon");
+    assert.ok(hit);
+    assert.equal(hit.cardId, "pop5-17");
+    assert.equal(hit.alias, "Gold Star Umbreon");
+  });
+
+  test("nickname last, one word, and the glyph itself all mean the same", () => {
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "espeon gold star")?.cardId, "pop5-16");
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "goldstar espeon")?.cardId, "pop5-16");
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "Espeon ★")?.cardId, "pop5-16");
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "gold star charizard ex")?.cardId, "ex15-100");
+  });
+
+  test("no name, no star card, or a partial name is no match", () => {
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "gold star"), null);
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "gold star charizardx"), null);
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "gold star espe"), null);
+    // A trailing stage word is stripped, like the seeded nicknames.
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "gold star pikachu vmax")?.cardId, "ex13-104");
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, "moonbreon"), null);
+    assert.equal(findGoldStarAlias(catalog.cards, catalog.sets, ""), null);
   });
 });

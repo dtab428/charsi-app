@@ -1,6 +1,7 @@
 import { getCatalog } from "@/lib/catalog";
 import { processPendingBackfills } from "@/lib/discord-backfill";
 import { fetchGuildPresence } from "@/lib/discord-guild";
+import { pullBudgetExceeded } from "@/lib/discord-pull-budget";
 import { discordScrapeConfigured, fetchChannelMessages, newestMessageId } from "@/lib/discord-scrape";
 import { buildPullRunStats, finishPullRun, listEnabledChannels, listImportedMessageIds, markChannelSeen, startPullRun } from "@/lib/discord-scrape-store";
 import { markBotRemoved } from "@/lib/guild-config";
@@ -65,21 +66,13 @@ import { appOrigin } from "@/lib/session";
 export const dynamic = "force-dynamic";
 
 /**
- * Vercel kills the function at 300s; a run that dies mid-flight
- * leaves its row on "run started" with no completion (Dec 25, the
- * 04:11:55 pull). Stop starting new work at 240s so the run always
- * finishes its row: unprocessed messages retry on the next run, and
- * the row says the run was partial instead of vanishing.
+ * The per-channel error when the bot was kicked from the guild
+ * (Dec 25: never lose eyes on an enlisted server). Module-local on
+ * purpose: route modules may only export handlers and segment config
+ * — an exported const breaks the generated route types (.next/types)
+ * and fails the production build's type check.
  */
-export const PULL_TIME_BUDGET_MS = 240_000;
-
-/** Pure: has this run spent its time budget? The route checks it between messages, channels, and backfills. */
-export function pullBudgetExceeded(startedAt: number, now: number, budgetMs: number = PULL_TIME_BUDGET_MS): boolean {
-  return now - startedAt > budgetMs;
-}
-
-/** The per-channel error when the bot was kicked from the guild (Dec 25: never lose eyes on an enlisted server). */
-export const BOT_REMOVED_ERROR = "The Charsi bot was removed from this server in Discord — re-add it to resume reading.";
+const BOT_REMOVED_ERROR = "The Charsi bot was removed from this server in Discord — re-add it to resume reading.";
 
 type ChannelSummary = {
   channelId: string;
