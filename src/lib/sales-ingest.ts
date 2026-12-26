@@ -14,6 +14,7 @@ import { printKey, parsePrintKey } from "./prints";
 import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type CanonicalSale, type HouseSalesDeps } from "./sales-adapters";
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
+import { fetchFreeLaneSeries, type FreeLaneDeps, type FreeLaneResult } from "./free-lane-ebay";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
 
@@ -672,6 +673,42 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
   return { refreshed: 1, skipped: prints.length - 1, counts };
 }
 
+/** One free-lane fetch for one card + grade, normalized and stored. */
+export type FreeLaneIngestCounts = EbayIngestCounts & { perSource?: FreeLaneResult["perSource"] };
+
+/**
+ * The free-lane eBay collector (slice 2, spec §34.1): one
+ * fetchFreeLaneSeries call for one card + grade scope — public sold
+ * pages + free aggregators, $0, no quota — stored through the same
+ * normalizer / cert check / dedupe path the SoldComps leg uses.
+ * Provenance is 'collector' (the adapter sets it explicitly). A
+ * walled run stores nothing and reports walled:true; the next run
+ * resumes, never hammering. This is the SHARED ingest the on-demand
+ * slice will call too — it takes the same (card, print, grade) and
+ * funnels through storeCanonicalSales, nothing else.
+ */
+export async function ingestFreeLaneSalesForCard(
+  card: PublicCard,
+  printSlug: string | null,
+  grade: SoldGrade,
+  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } = {},
+): Promise<FreeLaneIngestCounts> {
+  const fetchFreeLane = deps.fetchFreeLane ?? fetchFreeLaneSeries;
+  const result = await fetchFreeLane(card, printSlug, grade, deps.freeLaneDeps).catch(() => ({ sales: [], perSource: [], walled: false }) as FreeLaneResult);
+  const checked = await certCheckSales(result.sales, deps.certDeps).catch(() => ({
+    kept: result.sales,
+    dropped: 0,
+    verified: 0,
+    uncerted: 0,
+    unverified: 0,
+  }));
+  const scope = gradeScope(grade);
+  const key = printKey(card.id, printSlug ?? "normal");
+  const store = deps.store ?? storeCanonicalSales;
+  const stored = await store(key, scope, card.id, checked.kept).catch(() => ({ stored: 0, dropped: checked.kept.length, perSource: {} }));
+  return { stored: stored.stored, dropped: stored.dropped + checked.dropped, walled: result.walled, configured: true, perSource: result.perSource };
+}
+
 export type EbayRefreshSummary = { refreshed: number; skipped: number; counts: EbayIngestCounts };
 
 /**
@@ -712,6 +749,44 @@ export async function refreshEbaySalesForFavorites(
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
   if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
   const counts = await ingestEbaySalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
+  return { refreshed: 1, skipped: prints.length - 1, counts };
+}
+
+/**
+ * The free-lane eBay-sales import, driven by the 15-minute
+ * sales-poll's 95 non-SoldComps ticks (slice 2): at most ONE
+ * favorited (print, grade) series per tick, heat-ordered, skipping
+ * series the chart refresh already covered today — the same rotation
+ * the SoldComps slot uses, so the two legs never spend a tick on
+ * the same series. $0 per tick, no quota: this is what makes
+ * continuous every-card coverage arithmetically possible. A sealed
+ * favorite is left to the SoldComps slot (the free lane is
+ * card-only). A walled run stores nothing and reports walled:true;
+ * the next tick resumes.
+ */
+export async function refreshFreeLaneSalesForFavorites(
+  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } = {},
+): Promise<EbayRefreshSummary> {
+  const lists = await listAllInBucket("wishlists");
+  const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
+  const catalog = getCatalog();
+  const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
+  const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: true };
+  if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: empty };
+  const signals = await heatSignalsForPrints(prints, catalog);
+  const today = new Date().toISOString().slice(0, 10);
+  const due = orderSeriesByHeat(
+    prints
+      .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
+      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
+  ).slice(0, EBAY_COLLECTOR_PER_RUN);
+  const target = due[0];
+  if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
+  // Sealed favorites stay with the SoldComps slot — the free lane is card-only.
+  if (findSealedProduct(target.cardId)) return { refreshed: 0, skipped: prints.length, counts: empty };
+  const card = catalog.cards.find((entry) => entry.id === target.cardId);
+  if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
+  const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
   return { refreshed: 1, skipped: prints.length - 1, counts };
 }
 
