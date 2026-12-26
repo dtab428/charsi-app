@@ -127,8 +127,10 @@ export async function createOnboardingLink(
   const link = await getStripe().accountLinks.create({
     account: accountId,
     type: "account_onboarding",
-    refresh_url: `${origin}/account?payouts=refresh`,
-    return_url: `${origin}/account?payouts=done`,
+    // IA restructure slice 2: payouts moved to /account/payouts — Stripe
+    // sends the seller back there, where the section now lives.
+    refresh_url: `${origin}/account/payouts?payouts=refresh`,
+    return_url: `${origin}/account/payouts?payouts=done`,
   });
   if (!link.url) throw new Error("Stripe didn’t return an onboarding link.");
   const status = existing?.onboardingStatus ?? "incomplete";

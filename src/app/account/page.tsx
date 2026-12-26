@@ -5,7 +5,6 @@ import { ChannelName } from "@/components/channel-name";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { AccountTabs } from "@/components/account-tabs";
 import { CurrencySelect } from "@/components/currency";
-import { PayoutsSection } from "@/components/payouts-section";
 import { ServerIcon } from "@/components/server-icon";
 import { Button } from "@/components/ui/button";
 import { AccountAnchorRedirect } from "@/components/account-anchor-redirect";
@@ -13,7 +12,7 @@ import { ListRow, ListRowAside, ListRowBody, ListRowMeta, ListRowMetaText, ListR
 import { BadgeCheck, Plus, Unlink } from "lucide-react";
 import { fetchGuildChannels } from "@/lib/discord-guild";
 import { billingLabel, enlistDateLabel, getGuildConfig, listMonitoredChannels, resolveStorefrontIconUrl, type GuildConfig, type MonitoredChannel } from "@/lib/guild-config";
-import { getBankLast4, getConnectAccount, refreshConnectAccount } from "@/lib/connect";
+import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { DatabaseUnavailableError } from "@/lib/db";
 import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
 import { getAnnounceSellerName } from "@/lib/user-preferences";
@@ -25,7 +24,6 @@ import { feeFramingLine } from "@/lib/server-billing";
 import { getNotificationPreferences } from "@/lib/notifications";
 import { connectAccount, getConnectedAccount, listConnectedAccounts, SOCIAL_PROVIDERS, unlinkAccount, verifyAccount, type SocialProvider } from "@/lib/social-accounts";
 import { currentUser } from "@/lib/session";
-import { stripeStatus } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Account · Charsi" };
 
@@ -39,11 +37,6 @@ const BADGE_NOTICES: Record<string, string> = {
 };
 
 
-
-const PAYOUT_NOTICES: Record<string, string> = {
-  done: "Thanks — payout setup is complete on Stripe’s side. We just checked with Stripe, so the status below is current.",
-  refresh: "You left payout setup part-way — use the button below to pick up where you left off.",
-};
 
 const SOCIAL_NOTICES: Record<string, string> = {
   connected: "Connected — post the claim code on that account, then hit Verify.",
@@ -70,9 +63,9 @@ const SERVERS_NOTICES: Record<string, string> = {
   error: "That didn’t work right now.",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ payouts?: string; servers?: string; socials?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams?: Promise<{ badge?: string; servers?: string; socials?: string }> }) {
   const user = await currentUser();
-  const { payouts, servers, socials } = (await searchParams) ?? {};
+  const { badge, servers, socials } = (await searchParams) ?? {};
 
   return (
     <div className="min-h-screen">
@@ -84,7 +77,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
           <p className="mt-2 text-sm text-[#b3a694]">Settings, notifications, payouts, and your servers. Your listings and orders live on their own pages, one tap away.</p>
         </div>
         <AccountTabs current="settings" />
-        <BadgeNotice searchParams={searchParams} />
+        <BadgeNotice badge={badge ?? null} />
         {servers && SERVERS_NOTICES[servers] ? <p className="text-sm text-[#ecd0ab]">{SERVERS_NOTICES[servers]}</p> : null}
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
@@ -92,7 +85,7 @@ export default async function AccountPage({ searchParams }: { searchParams?: Pro
             <SignInButton />
           </div>
         ) : (
-          <AccountBody userId={user.id} userName={user.name} payoutsNotice={payouts ? (PAYOUT_NOTICES[payouts] ?? null) : null} payoutsParam={payouts ?? null} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />
+          <AccountBody userId={user.id} userName={user.name} socialsNotice={socials ? (SOCIAL_NOTICES[socials] ?? null) : null} />
         )}
       </main>
     </div>
@@ -164,8 +157,7 @@ async function unlinkSocialAccount(formData: FormData) {
 // behind a confirm screen that states exactly what it does, so this
 // page carries no destructive submit at all. */
 
-async function AccountBody({ userId, userName, payoutsNotice, payoutsParam, socialsNotice }: { userId: string; userName: string; payoutsNotice: string | null; payoutsParam: string | null; socialsNotice: string | null }) {
-  const stripe = stripeStatus();
+async function AccountBody({ userId, userName, socialsNotice }: { userId: string; userName: string; socialsNotice: string | null }) {
   // Notification settings now live on /account/notifications (IA
   // restructure slice 1) — this page only reads them to render the
   // one-line summary row that links there. No forms, no saves here.
@@ -212,33 +204,20 @@ async function AccountBody({ userId, userName, payoutsNotice, payoutsParam, soci
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
   }
-  // Payouts (migration 009): reads as "not set up" when the table isn't
-  // there yet, never an error page.
-  //
-  // The "didn't save" fix (Dan Dec 25, 2026): the section used to render
-  // only from the cached connect_accounts row, which is updated by the
-  // account.updated webhook or the manual Refresh button — so after
-  // finishing Stripe's hosted onboarding and landing back on
-  // /account?payouts=done, the page still said "Payout setup isn't
-  // finished yet" and looked like nothing saved. On that landing (and
-  // on ?payouts=refresh) the flags are now re-read from Stripe first,
-  // so the section shows the true state immediately. refreshConnectAccount
-  // never throws for a Stripe failure — it returns the cached row.
-  let payoutsInitial = null as React.ComponentProps<typeof PayoutsSection>["initial"];
+  // Payouts (migration 009) now live on /account/payouts (IA
+  // restructure slice 2) — this page only reads the Connect state to
+  // render the one-line summary row that links there. No forms, no
+  // saves here. Reads as "not set up" when the table isn't there yet,
+  // never an error page — exactly like the section used to render.
+  // The refresh-on-landing re-read lives on the payouts page now:
+  // Stripe sends the seller back there (?payouts=done / refresh),
+  // not here.
+  let payoutsState = null as { status: string; bankLast4: string | null } | null;
   try {
-    const connect =
-      payoutsParam === "done" || payoutsParam === "refresh"
-        ? await refreshConnectAccount(userId).catch(() => getConnectAccount(userId))
-        : await getConnectAccount(userId);
+    const connect = await getConnectAccount(userId);
     if (connect) {
       const bankLast4 = connect.onboardingStatus === "ready" ? await getBankLast4(userId) : null;
-      payoutsInitial = {
-        status: connect.onboardingStatus,
-        chargesEnabled: connect.chargesEnabled,
-        payoutsEnabled: connect.payoutsEnabled,
-        detailsSubmitted: connect.detailsSubmitted,
-        bankLast4,
-      };
+      payoutsState = { status: connect.onboardingStatus, bankLast4 };
     }
   } catch (error) {
     if (!(error instanceof DatabaseUnavailableError)) throw error;
@@ -325,22 +304,25 @@ async function AccountBody({ userId, userName, payoutsNotice, payoutsParam, soci
   notificationSummaryParts.push(announceSellerName ? "Name shown on announcements" : "Name hidden on announcements");
   const notificationSummary = notificationSummaryParts.join(" · ");
 
+  // One-line payout state for the summary row (IA slice 2): the same
+  // status the payouts section renders, in a few words. An unreadable or
+  // missing row reads as "not set up", exactly like the section did —
+  // the row still links to the page that manages it.
+  const payoutSummary =
+    payoutsState?.status === "ready"
+      ? `Payouts ready${payoutsState.bankLast4 ? ` · bank ••${payoutsState.bankLast4}` : ""}`
+      : payoutsState?.status === "pending"
+        ? "Verification in progress"
+        : payoutsState?.status === "incomplete"
+          ? "Payout setup isn't finished yet"
+          : "Not set up — Connect your bank to get paid";
+
   return (
     <div className="flex flex-col gap-6">
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Signed in</h3>
         <p className="text-sm text-[#f3ecdf]">
           {userName} · Discord
-        </p>
-        <p className="mt-2 text-sm text-[#b3a694]">
-          Stripe:{" "}
-          {stripe === "test"
-            ? "connected in test mode — checkouts open a test page and no real money moves."
-            : stripe === "live"
-              ? "connected in live mode — checkouts take real payments."
-              : stripe === "mismatched"
-                ? "the Stripe key doesn’t match this environment. Production needs a live key (sk_live_…); everywhere else needs a test key (sk_test_…)."
-                : "not connected. Set STRIPE_SECRET_KEY in Vercel to try checkout."}
         </p>
         <p className="mt-2 text-sm text-[#b3a694]">
           Selling?{" "}
@@ -479,7 +461,25 @@ async function AccountBody({ userId, userName, payoutsNotice, payoutsParam, soci
         </p>
       </section>
 
-      <PayoutsSection initial={payoutsInitial} notice={payoutsNotice} />
+      <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
+        <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Payouts</h3>
+        <ListRows>
+          <ListRow>
+            <ListRowTile label="Bank" />
+            <ListRowBody>
+              <ListRowTitle>Payouts</ListRowTitle>
+              <ListRowMeta>
+                <ListRowMetaText>{payoutSummary}</ListRowMetaText>
+              </ListRowMeta>
+            </ListRowBody>
+            <ListRowAside>
+              <Link href="/account/payouts" className="text-[#ecd0ab] hover:underline">
+                Manage →
+              </Link>
+            </ListRowAside>
+          </ListRow>
+        </ListRows>
+      </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
         <h3 className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#d4a574] uppercase">Seller badge</h3>
@@ -635,11 +635,11 @@ async function verifySellerBadge(formData: FormData) {
   }
 }
 
-/** Slice 12: the Seller-badge grant notice, read from ?badge=... . A separate
- * async component so the page signature (shared with slice 10's announce
- * param) stays untouched. */
-async function BadgeNotice({ searchParams }: { searchParams?: Promise<{ badge?: string; alerts?: string; payouts?: string; announce?: string }> }) {
-  const { badge } = (await searchParams) ?? {};
+/** Slice 12: the Seller-badge grant notice, read from ?badge=... . Takes
+ * the resolved value — the page already awaits searchParams — instead
+ * of sharing the page's searchParams type (that coupling broke when
+ * the payouts param moved to /account/payouts with IA slice 2). */
+function BadgeNotice({ badge }: { badge: string | null }) {
   const notice = badge ? (BADGE_NOTICES[badge] ?? null) : null;
   return notice ? <p className="text-sm text-[#ecd0ab]">{notice}</p> : null;
 }

@@ -49,6 +49,13 @@ export default async function SellerDashboardPage() {
         <div>
           <h1 className="font-serif text-4xl leading-none tracking-tight sm:text-5xl">Seller dashboard</h1>
           <p className="mt-2 text-sm text-[#b3a694]">Your sales, your coupons, your referral link, and your giveaways.</p>
+          <p className="mt-2 text-sm text-[#b3a694]">
+            Getting paid?{" "}
+            <Link href="/account/payouts" className="text-[#ecd0ab] hover:underline">
+              Payouts →
+            </Link>{" "}
+            — connect your bank through Stripe to receive your sales.
+          </p>
         </div>
         {!user ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
