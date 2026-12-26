@@ -16,6 +16,7 @@
  * (see src/app/api/listings/photos/route.ts) is trusted when present —
  * it names the cause the server saw (e.g. the photo store is full) —
  * and the status code is the fallback.
+ * Callers keep per-photo state keyed by file, so a retry re-uploads only the failed files.
  */
 export type PhotoUploadFailureKind =
   | "network"
