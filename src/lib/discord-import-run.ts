@@ -228,7 +228,13 @@ export async function importDiscordPost(
             if (prefill.printSlug) printSlug = prefill.printSlug;
             wear = prefill.wear;
             certNumber = prefill.certNumber ?? candidate.certNumber;
-            photos = [...prefill.photos, ...candidate.photos].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6);
+            // Post order first: the draft keeps the post's own photos
+            // in the order they were attached, and the collection
+            // entry's slab photos append after them — never in front.
+            // The first photo is the cover everywhere the listing
+            // shows, so prepending the slab photos here used to push
+            // the post's first photo off the cover.
+            photos = [...candidate.photos, ...prefill.photos].filter((url, index, all) => all.indexOf(url) === index).slice(0, 6);
             collectionEntryId = entry.id;
             result.collectionMatched += 1;
           }

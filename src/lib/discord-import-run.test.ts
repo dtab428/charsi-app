@@ -197,6 +197,101 @@ describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", 
     assert.equal(created[0]?.photos[0], "https://cdn.discordapp.com/slab.jpg");
   });
 
+  test("a multi-photo Discord post keeps the post's photo order on the draft", async () => {
+    const { deps, created } = harness();
+    const result = await importDiscordPost(
+      {
+        catalog,
+        message: message("Espeon Gold Star PSA 8 $50", [
+          "https://cdn.discordapp.com/attachments/1/first.jpg",
+          "https://cdn.discordapp.com/attachments/1/second.jpg",
+          "https://cdn.discordapp.com/attachments/1/third.jpg",
+        ]),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "pull",
+      },
+      deps,
+    );
+    assert.equal(result.drafted, 1);
+    assert.deepEqual(created[0]?.photos, [
+      "https://cdn.discordapp.com/attachments/1/first.jpg",
+      "https://cdn.discordapp.com/attachments/1/second.jpg",
+      "https://cdn.discordapp.com/attachments/1/third.jpg",
+    ]);
+  });
+
+  test("collection pre-fill appends slab photos AFTER the post's photos — the post's first photo stays the cover", async () => {
+    const { deps, created } = harness({
+      listCollectionFn: async () => [
+        {
+          id: "entry-1",
+          cardId: "pop5-16",
+          kind: "graded",
+          company: "PSA",
+          grade: "8",
+          printing: "holo",
+          wear: null,
+          quantity: 1,
+          addedAt: 0,
+          certNumber: "12345678",
+          slabPhotos: ["https://images.psacard.com/slab.jpg"],
+        },
+      ],
+    });
+    const result = await importDiscordPost(
+      {
+        catalog,
+        message: message("Espeon Gold Star PSA 8 $50", [
+          "https://cdn.discordapp.com/attachments/1/front.jpg",
+          "https://cdn.discordapp.com/attachments/1/back.jpg",
+        ]),
+        guildId: GUILD,
+        channelId: CHANNEL,
+        origin: "https://charsi.example",
+        source: "pull",
+      },
+      deps,
+    );
+    assert.equal(result.collectionMatched, 1);
+    // Grade/cert still come from the collection entry; only the photo
+    // order changed — prepending the slab photo used to steal the cover.
+    assert.equal(created[0]?.grade, "8");
+    assert.deepEqual(created[0]?.photos, [
+      "https://cdn.discordapp.com/attachments/1/front.jpg",
+      "https://cdn.discordapp.com/attachments/1/back.jpg",
+      "https://images.psacard.com/slab.jpg",
+    ]);
+  });
+
+  test("the 6-photo cap keeps the post's photos first when pre-fill would overflow it", async () => {
+    const { deps, created } = harness({
+      listCollectionFn: async () => [
+        {
+          id: "entry-1",
+          cardId: "pop5-16",
+          kind: "graded",
+          company: "PSA",
+          grade: "8",
+          printing: "holo",
+          wear: null,
+          quantity: 1,
+          addedAt: 0,
+          certNumber: "12345678",
+          slabPhotos: ["https://images.psacard.com/slab-front.jpg", "https://images.psacard.com/slab-back.jpg"],
+        },
+      ],
+    });
+    const postPhotos = [1, 2, 3, 4, 5].map((n) => `https://cdn.discordapp.com/attachments/1/p${n}.jpg`);
+    const result = await importDiscordPost(
+      { catalog, message: message("Espeon Gold Star PSA 8 $50", postPhotos), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(result.collectionMatched, 1);
+    assert.deepEqual(created[0]?.photos, [...postPhotos, "https://images.psacard.com/slab-front.jpg"]);
+  });
+
   test("a failed enrichment still drafts from the plain plan", async () => {
     const { deps, created } = harness({
       enrichFn: async () => {

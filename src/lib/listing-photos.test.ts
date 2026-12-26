@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, photoExtension, photoListError, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "./listing-photos";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, movePhoto, photoExtension, photoListError, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "./listing-photos";
 
 describe("photoExtension", () => {
   it("sniffs JPEG, PNG, and WebP off the first bytes and rejects anything else", () => {
@@ -50,6 +50,36 @@ describe("remainingPhotoSlots", () => {
     assert.equal(remainingPhotoSlots(4), 2);
     assert.equal(remainingPhotoSlots(6), 0);
     assert.equal(remainingPhotoSlots(9), 0);
+  });
+});
+
+describe("movePhoto — drag handle and ‹ › buttons reorder the same way", () => {
+  it("moves a photo left and right, keeps every photo, never mutates", () => {
+    const photos = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
+    assert.deepEqual(movePhoto(photos, 0, 2), ["b.jpg", "c.jpg", "a.jpg", "d.jpg"]);
+    assert.deepEqual(movePhoto(photos, 3, 0), ["d.jpg", "a.jpg", "b.jpg", "c.jpg"]);
+    assert.deepEqual(movePhoto(photos, 1, 2), ["a.jpg", "c.jpg", "b.jpg", "d.jpg"]);
+    assert.deepEqual(photos, ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+  });
+
+  it("a no-op move, an end move, and out-of-range indexes leave the order alone", () => {
+    const photos = ["a.jpg", "b.jpg"];
+    assert.deepEqual(movePhoto(photos, 0, 0), ["a.jpg", "b.jpg"]);
+    assert.deepEqual(movePhoto(photos, 0, -1), ["a.jpg", "b.jpg"]);
+    assert.deepEqual(movePhoto(photos, 0, 2), ["a.jpg", "b.jpg"]);
+    assert.deepEqual(movePhoto(photos, 5, 0), ["a.jpg", "b.jpg"]);
+    assert.deepEqual(movePhoto(photos, -1, 0), ["a.jpg", "b.jpg"]);
+    assert.deepEqual(movePhoto(["only.jpg"], 0, 0), ["only.jpg"]);
+    assert.deepEqual(movePhoto([], 0, 0), []);
+  });
+
+  it("moves the photo object, not the index — per-photo state keyed by the object follows it", () => {
+    const first = { id: "1", status: "uploading" };
+    const second = { id: "2", status: "failed" };
+    const moved = movePhoto([first, second], 0, 1);
+    assert.equal(moved[1], first);
+    assert.equal(moved[1]?.status, "uploading");
+    assert.equal(moved[0], second);
   });
 });
 

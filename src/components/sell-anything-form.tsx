@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ImagePlus, Tag } from "lucide-react";
+import { PhotoOrderGrid } from "@/components/listing-photo-grid";
 import { dollarsToCents, MAX_LISTING_PHOTOS } from "@/lib/marketplace";
-import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, movePhoto, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
 import { fulfillmentForProductType, PRODUCT_TYPE_LABELS, type ProductType } from "@/lib/product-types";
 
@@ -37,8 +38,13 @@ export function SellAnythingForm() {
   const [licenseKey, setLicenseKey] = useState("");
   const [shippingNotes, setShippingNotes] = useState("");
   const [serviceIncludes, setServiceIncludes] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [previews, setPreviews] = useState<string[]>([]);
+  /**
+   * Picked photos in display order — one object per photo, never
+   * parallel files/previews arrays, so a reorder moves the file and
+   * its preview together and any per-photo state keyed by the id
+   * follows the photo. The first photo is the cover.
+   */
+  const [photos, setPhotos] = useState<{ id: string; file: File; preview: string }[]>([]);
   const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,9 +54,8 @@ export function SellAnythingForm() {
 
   async function addPhotos(picked: FileList | null) {
     if (!picked) return;
-    const next: File[] = [];
-    const nextPreviews: string[] = [];
-    const remaining = remainingPhotoSlots(files.length);
+    const next: { id: string; file: File; preview: string }[] = [];
+    const remaining = remainingPhotoSlots(photos.length);
     const notes: string[] = [];
     for (const file of [...picked]) {
       if (next.length >= remaining) {
@@ -67,35 +72,36 @@ export function SellAnythingForm() {
       }
       const note = formatPhotoFeedback(detail);
       if (note) notes.push(note);
-      next.push(prepared);
-      nextPreviews.push(URL.createObjectURL(prepared));
+      next.push({ id: crypto.randomUUID(), file: prepared, preview: URL.createObjectURL(prepared) });
     }
     if (next.length > 0) {
       setError(null);
       if (notes.length > 0) setPhotoFeedback(notes.join(" · "));
-      setFiles((current) => [...current, ...next]);
-      setPreviews((current) => [...current, ...nextPreviews]);
+      setPhotos((current) => [...current, ...next]);
     }
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  function removePhoto(index: number) {
-    setFiles((current) => {
-      const kept = current.filter((_, i) => i !== index);
+  function removePhoto(id: string) {
+    setPhotos((current) => {
+      const removed = current.find((photo) => photo.id === id);
+      if (removed) URL.revokeObjectURL(removed.preview);
+      const kept = current.filter((photo) => photo.id !== id);
       if (kept.length === 0) setPhotoFeedback(null);
       return kept;
     });
-    setPreviews((current) => {
-      const url = current[index];
-      if (url) URL.revokeObjectURL(url);
-      return current.filter((_, i) => i !== index);
-    });
+  }
+
+  function movePhotos(from: number, to: number) {
+    setPhotos((current) => movePhoto(current, from, to));
   }
 
   async function uploadPhotos(): Promise<string[] | null> {
-    if (files.length === 0) return [];
+    if (photos.length === 0) return [];
     const form = new FormData();
-    for (const file of files) form.append("photos", file);
+    // Array order is display order: the upload route answers urls in
+    // file order, so the first uploaded photo stays the cover.
+    for (const photo of photos) form.append("photos", photo.file);
     const response = await fetch("/api/listings/photos", { method: "POST", body: form });
     const payload = (await response.json()) as { error?: string; urls?: string[] };
     if (!response.ok || !payload.urls) {
@@ -264,25 +270,9 @@ export function SellAnythingForm() {
 
       <div className="flex flex-col gap-2">
         <span className="text-sm text-[#b3a694]">
-          Photos <span className="text-[#f3ecdf]">(optional — {files.length} of {MAX_LISTING_PHOTOS})</span>
+          Photos <span className="text-[#f3ecdf]">(optional — {photos.length} of {MAX_LISTING_PHOTOS})</span>
         </span>
-        {previews.length > 0 ? (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {previews.map((url, index) => (
-              <div key={url} className="relative overflow-hidden rounded-lg bg-[#2a241e]">
-                <img src={url} alt={`Upload ${index + 1}`} className="aspect-[3/4] w-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => removePhoto(index)}
-                  aria-label={`Remove photo ${index + 1}`}
-                  className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-xs text-white"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <PhotoOrderGrid items={photos.map((photo) => ({ id: photo.id, src: photo.preview }))} onMove={movePhotos} onRemove={removePhoto} />
         <div>
           <input
             ref={fileInput}
@@ -292,9 +282,9 @@ export function SellAnythingForm() {
             className="sr-only"
             onChange={(event) => void addPhotos(event.target.files)}
           />
-          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_LISTING_PHOTOS}>
+          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()} disabled={photos.length >= MAX_LISTING_PHOTOS}>
             <ImagePlus className="size-4 shrink-0" aria-hidden />
-            {files.length === 0 ? "Add photos" : "Add more photos"}
+            {photos.length === 0 ? "Add photos" : "Add more photos"}
           </Button>
           <p className="mt-1.5 text-xs text-[#b3a694]">
             iPhone photos (HEIC) welcome — big photos are converted on your device to a high-quality WebP that fits. A download or a service may have

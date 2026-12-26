@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
 import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
+import { PhotoOrderGrid } from "@/components/listing-photo-grid";
 import { certLookupUrl } from "@/lib/cert";
 import type { ReputationScore } from "@/lib/reputation-pure";
 import { SellerReputationChips } from "@/components/seller-reputation-chips";
@@ -31,7 +32,7 @@ import {
   TIMESTAMP_BADGE_LABEL,
   TIMESTAMP_BADGE_NOTE,
 } from "@/lib/timestamp-photo";
-import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
+import { isListingPhotoFile, LISTING_PHOTO_INPUT_ACCEPT, movePhoto, remainingPhotoSlots, UNCONVERTIBLE_PHOTO_ERROR } from "@/lib/listing-photos";
 import { formatPhotoFeedback, preparePhotoFileDetailed } from "@/lib/photo-compress";
 import { printingName } from "@/lib/printing";
 import { WEARS, WEAR_LABEL, isWear } from "@/lib/wear";
@@ -39,10 +40,18 @@ import type { SyncPlan } from "@/lib/reddit-sync";
 import type { DropView } from "@/lib/drops";
 
 /**
- * The seller's photos of the actual card: thumbnails with remove, plus
- * the upload control. Shared by the draft review and the live-listing
- * section below — the server allows photo changes while a listing is a
- * draft, active, or reserved, so both places use the same control.
+ * The seller's photos of the actual card: reorderable thumbnails with
+ * remove, plus the upload control. Shared by the draft review and the
+ * live-listing section below — the server allows photo changes while a
+ * listing is a draft, active, or reserved, so both places use the same
+ * control.
+ *
+ * The first photo is the cover — the main photo everywhere the listing
+ * shows. A reorder only changes the local list until "Save photos"
+ * (or Publish, which saves first) PATCHes the whole array back, so
+ * the seller can drag, change their mind, and drag again before
+ * anything is stored. Photos are keyed by URL: the list is deduped
+ * everywhere it is written, so a URL is a stable identity.
  *
  * The file input is `sr-only`, not `hidden`: a display:none input never
  * opens the photo picker on iOS Safari, whether it is triggered by a
@@ -57,6 +66,7 @@ function SellerPhotos({
   feedback,
   onUpload,
   onRemove,
+  onMove,
 }: {
   photos: string[];
   sourceName: string;
@@ -65,20 +75,17 @@ function SellerPhotos({
   feedback: string | null;
   onUpload: (files: FileList | null) => void;
   onRemove: (url: string) => void;
+  onMove: (from: number, to: number) => void;
 }) {
   return (
     <>
-      <ul className="mb-3 flex flex-wrap gap-2">
-        {photos.map((url) => (
-          <li key={url} className="relative w-20">
-            <img src={url} alt="Listing photo" className="aspect-[120/168] w-full rounded-md bg-[#2a241e] object-cover" />
-            <span className="mt-1 block text-center text-[10px] text-[#b3a694]">{isImportedPhoto(url) ? `From ${sourceName}` : "Your photo"}</span>
-            <button type="button" onClick={() => onRemove(url)} className="absolute top-1 right-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] text-white" aria-label="Remove photo">
-              ✕
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className="mb-3">
+        <PhotoOrderGrid
+          items={photos.map((url) => ({ id: url, src: url, caption: isImportedPhoto(url) ? `From ${sourceName}` : "Your photo" }))}
+          onMove={onMove}
+          onRemove={onRemove}
+        />
+      </div>
       {photos.length < MAX_LISTING_PHOTOS ? (
         <label className="mb-3 inline-block cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-sm text-[#f3ecdf] hover:border-white/30">
           {uploading ? "Uploading…" : "Upload your own photos"}
@@ -1327,6 +1334,7 @@ export function ListingDetail({
                     feedback={photoFeedback}
                     onUpload={(files) => void uploadSellerPhotos(files)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
+                    onMove={(from, to) => setPhotos((current) => movePhoto(current, from, to))}
                   />
                   {listing.source === "discord" ? (
                     <>
@@ -1449,6 +1457,7 @@ export function ListingDetail({
                     feedback={photoFeedback}
                     onUpload={(files) => void uploadSellerPhotos(files)}
                     onRemove={(url) => setPhotos((current) => current.filter((photo) => photo !== url))}
+                    onMove={(from, to) => setPhotos((current) => movePhoto(current, from, to))}
                   />
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" disabled={savingPhotos} onClick={() => void savePhotos()}>

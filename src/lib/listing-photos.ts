@@ -52,3 +52,23 @@ export function photoListError(files: readonly { size: number; type: string }[])
 export function remainingPhotoSlots(photoCount: number): number {
   return Math.max(0, MAX_LISTING_PHOTOS - photoCount);
 }
+
+/**
+ * Move one photo within the list — the drag handle and the ‹ › buttons
+ * share this, so both reorder the same way. The moved photo keeps its
+ * identity: callers hold per-photo state (upload progress, a failure
+ * line, a retry) against the photo object or its id, never its index,
+ * so the state follows the photo when it moves. Out-of-range indexes
+ * are no-ops, the input is never mutated, and the length never
+ * changes — reordering can never drop a photo or break the 6-photo
+ * cap.
+ */
+export function movePhoto<T>(photos: readonly T[], from: number, to: number): T[] {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= photos.length || to < 0 || to >= photos.length || from === to) {
+    return [...photos];
+  }
+  const next = [...photos];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved as T);
+  return next;
+}

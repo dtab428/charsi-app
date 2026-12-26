@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getCatalog } from "./catalog";
 import { extractPostAttributes, fetchRedditPost, parseImportPost, parseRedditPostUrl, priceFromText, printSlugFor, cleanImportTitle } from "./reddit-import";
-import type { TradePost } from "./reddit";
+import { picturesOf, type TradePost } from "./reddit";
 
 const catalog = getCatalog();
 
@@ -18,6 +18,33 @@ function post(overrides: Partial<TradePost> = {}): TradePost {
     ...overrides,
   };
 }
+
+describe("picturesOf — the forum import keeps the post's picture order", () => {
+  it("body links in text order, then gallery images in gallery order, capped at 6", () => {
+    assert.deepEqual(
+      picturesOf({
+        selftext: "front https://i.imgur.com/first.jpg then https://i.imgur.com/second.jpg",
+        preview: {
+          images: [
+            { source: { url: "https://preview.redd.it/gallery1.jpg?auto=webp" } },
+            { source: { url: "https://preview.redd.it/gallery2.jpg?auto=webp" } },
+          ],
+        },
+      }),
+      [
+        "https://i.imgur.com/first.jpg",
+        "https://i.imgur.com/second.jpg",
+        "https://preview.redd.it/gallery1.jpg?auto=webp",
+        "https://preview.redd.it/gallery2.jpg?auto=webp",
+      ],
+    );
+    // A repeated link stays at its first position — dedup never reorders.
+    assert.deepEqual(picturesOf({ selftext: "https://i.imgur.com/a.jpg https://i.imgur.com/b.jpg https://i.imgur.com/a.jpg", preview: { images: [] } }), [
+      "https://i.imgur.com/a.jpg",
+      "https://i.imgur.com/b.jpg",
+    ]);
+  });
+});
 
 describe("parseRedditPostUrl", () => {
   it("accepts reddit.com, old.reddit.com, and redd.it links", () => {
