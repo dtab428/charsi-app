@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { editionOf, finishOf } from "./format";
 import { searchCardName } from "./links";
 import type { PublicCard } from "./types";
@@ -189,7 +190,11 @@ export async function fetchSoldComps(query: string, limit = 50): Promise<SoldCom
     // backs off and resumes next run. Failed calls are not billed.
     if (!response.ok) return { ...empty, walled: response.status === 429 || response.status === 403 };
     const payload = (await response.json()) as unknown;
-    return { configured: true, ...parseSoldCompsResponse(payload), walled: false };
+    const parsed = parseSoldCompsResponse(payload);
+    // SoldComps bills 20 credits per search + 1 per sale returned —
+    // record the exact cost so the admin meter shows real usage.
+    await recordApiUsage("soldcomps", 1, 20 + parsed.items.length);
+    return { configured: true, ...parsed, walled: false };
   } catch {
     return empty;
   }

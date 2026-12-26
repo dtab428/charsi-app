@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { applyBaseEditions, baseEditionRows, printedNumber, type BaseEditionRow } from "./base-editions";
 import { getCatalog } from "./catalog";
 import { withFinishFlags } from "./facts";
@@ -728,6 +729,7 @@ async function fromScrydexApi(ids: string[]): Promise<Map<string, PriceQuote | n
       { headers },
     );
     if (!payload) return null;
+    await recordApiUsage("scrydex", 1);
     for (const card of cardsFrom(payload)) {
       const id = text(card.id);
       if (!id) continue;

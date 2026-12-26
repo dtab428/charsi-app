@@ -7,6 +7,7 @@ import { AccountAnchorRedirect } from "@/components/account-anchor-redirect";
 import { ListRow, ListRowAside, ListRowBody, ListRowMeta, ListRowMetaText, ListRowTile, ListRowTitle, ListRows } from "@/components/list-row";
 import { Tooltip } from "@/components/tooltip";
 import { DatabaseUnavailableError } from "@/lib/db";
+import { isAdminUserId } from "@/lib/admin";
 import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
 import { getAnnounceSellerName } from "@/lib/user-preferences";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
@@ -341,6 +342,28 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
               </Link>
             </ListRowAside>
           </ListRow>
+          {/* Admin (spec §37): the platform-operator panel — clients,
+              servers, purchases, limits, cron health. Rendered
+              server-side ONLY when the signed-in user is the admin
+              (ADMIN_DISCORD_USER_ID); anyone else gets no row at all —
+              no link, no trace. The /admin page itself 404s for
+              non-admins, so this row is discoverability, not the gate. */}
+          {isAdminUserId(userId) ? (
+            <ListRow>
+              <ListRowTile label="Admin" />
+              <ListRowBody>
+                <ListRowTitle>Admin</ListRowTitle>
+                <ListRowMeta>
+                  <ListRowMetaText>Platform operator view — clients, servers, purchases, limits, and cron health.</ListRowMetaText>
+                </ListRowMeta>
+              </ListRowBody>
+              <ListRowAside>
+                <Link href="/admin" className="text-[#ecd0ab] hover:underline">
+                  Open →
+                </Link>
+              </ListRowAside>
+            </ListRow>
+          ) : null}
         </ListRows>
       </section>
     </div>

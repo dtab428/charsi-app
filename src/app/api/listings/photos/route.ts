@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { put } from "@vercel/blob";
+import { recordApiUsage } from "@/lib/api-usage";
 import { MAX_LISTING_PHOTOS } from "@/lib/marketplace";
 import { MAX_LISTING_PHOTO_BYTES, photoExtension } from "@/lib/listing-photos";
 import { guardWrite } from "@/lib/market-guard";
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
     try {
       const blob = await put(`listings/${crypto.randomUUID()}.${ext}`, file, { access: "public", contentType: file.type || `image/${ext === "jpg" ? "jpeg" : ext}` });
       urls.push(blob.url);
+      await recordApiUsage("vercel-blob", 1);
     } catch {
       return Response.json({ error: "Those photos didn’t upload. Try again." }, { status: 503 });
     }

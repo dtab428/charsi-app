@@ -1,3 +1,4 @@
+import { recordApiUsage } from "./api-usage";
 import { editionOf, finishOf } from "./format";
 import { editionClause, finishClause, isStarCard, listingMatchesGrade, listingMatchesNumber, listingMatchesPrinting, listingMatchesStar, listingMatchesWear, type GradeAsk } from "./listing-match";
 import { asciiWords, affiliateUrl, ebayKeywordTerms, ebaySearchUrl, gradeKeywordTerms, searchCardName, searchSetTerm } from "./links";
@@ -248,6 +249,7 @@ async function search(card: PublicCard, kind: "auction" | "bin", scope: ListingS
       return lane(card, kind, "error", [], "eBay didn’t return listings.", scope);
     }
     const listings = listingsFrom(await response.json(), card, scope, kind === "bin" ? BIN_SHOWN : SHOWN, kind === "bin");
+    await recordApiUsage("ebay", 1);
     const notice = listings.length || !ebaySandbox() ? null : "Sandbox key connected. eBay’s test site has no live Pokémon listings.";
     const result = lane(card, kind, listings.length ? "live" : "empty", listings, notice, scope);
     cache.set(key, { at: Date.now(), lane: result });
@@ -308,6 +310,7 @@ export async function searchEbayNew(
     });
     if (!response.ok) return { ok: false, listings: [] };
     const listings = listingsFrom(await response.json(), card, scope, 200).filter((listing) => isFreshEbayListing(listing, since));
+    await recordApiUsage("ebay", 1);
     return { ok: true, listings };
   } catch {
     return { ok: false, listings: [] };
