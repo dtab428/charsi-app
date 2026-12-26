@@ -1,5 +1,6 @@
 import { certLookupUrl } from "./cert";
 import { MAX_CERT_CHECKS_PER_RUN, SOURCE_TOLERANCE, sleep } from "./collector-rules";
+import { parseQualifiedGrade } from "./grade-scope";
 import type { CanonicalSale } from "./sales-adapters";
 
 /**
@@ -12,6 +13,21 @@ import type { CanonicalSale } from "./sales-adapters";
  * cert at all is flagged uncerted and never invents one (Goldin and
  * Heritage publish no certs — their rows are uncerted by nature).
  *
+ * Slice 4 (Dec 25) tightens the check two ways:
+ * - CARD-MATCH: the cert must belong to the CARD in the title as
+ *   well as the grade. A wrong-card cert at the same grade is a
+ *   mismatch and the sale is thrown out — the old grade-only check
+ *   would have passed it. The card is read off the grader's cert
+ *   page (a cardName JSON field, else the page title); when the page
+ *   names no card, there is nothing to match against, so the grade
+ *   alone verifies — the check only ever adds a mismatch on positive
+ *   evidence, it never withdraws a grade pass on missing evidence.
+ *   (BGS/SGC have no per-cert page, so their rows stay unverified
+ *   on the card leg the same way they already did on the grade leg.)
+ * - QUALIFIED GRADES: the qualifier is part of the grade. "9 (OC)"
+ *   never agrees with "9", and "9" never agrees with "9 (OC)" — a
+ *   qualified slab is a different series (see grade-scope.ts).
+ *
  * Sources available WITHOUT new keys: the grader's public cert page
  * (certLookupUrl — PSA / CGC / TAG pages need no key) and the CompsAPI
  * lookup where it carries cert data (it does not — its /v1/lookup is
@@ -21,9 +37,11 @@ import type { CanonicalSale } from "./sales-adapters";
  *
  * Outcomes, and what each means for the row:
  * - "verified": the grader's record shows this cert at the expected
- *   grade. The row earns verified (officiated) status.
+ *   grade, for the expected card (when the page names one). The row
+ *   earns verified (officiated) status.
  * - "mismatch": the grader's record shows a DIFFERENT grade for this
- *   cert. The row is thrown out — never stored, never corrected.
+ *   cert, or a different card. The row is thrown out — never stored,
+ *   never corrected.
  * - "unverified": the page could not be read or carried no grade
  *   (wall, JS page, unknown grader). The row is stored unverified —
  *   never auto-verified.
@@ -31,10 +49,11 @@ import type { CanonicalSale } from "./sales-adapters";
  *   certMissing field, and never invents one.
  *
  * The check is conservative on purpose: only a positive grade match
- * verifies, only a positive different grade mismatches. Anything
- * ambiguous is unverified. Checks run at most MAX_CERT_CHECKS_PER_RUN
- * per ingest run, spaced by the scrape delay, so a wall degrades to
- * unverified rows instead of a hammered grader page.
+ * verifies, only a positive different grade (or card) mismatches.
+ * Anything ambiguous is unverified. Checks run at most
+ * MAX_CERT_CHECKS_PER_RUN per ingest run, spaced by the scrape
+ * delay, so a wall degrades to unverified rows instead of a hammered
+ * grader page.
  */
 
 export type CertCheckStatus = "verified" | "mismatch" | "unverified" | "uncerted";
@@ -71,10 +90,114 @@ export function normalizeGrade(grade: string): string {
   return String(parsed);
 }
 
-/** Pure: do the expected grade and the grader's grade agree? */
+/** Pure: do the expected grade and the grader's grade agree — number AND qualifier. "9 (OC)" never agrees with "9", and "9" never agrees with "9 (OC)": a qualified slab is a different series. */
 export function gradesAgree(expected: string | null, reported: string | null): boolean {
   if (expected == null || reported == null) return false;
-  return normalizeGrade(expected) === normalizeGrade(reported);
+  const want = parseQualifiedGrade(expected);
+  const got = parseQualifiedGrade(reported);
+  return want.grade === got.grade && want.qualifier === got.qualifier;
+}
+
+/**
+ * Pure: the qualifier a grader's public cert page reports ("OC" on a
+ * PSA 9 (OC)), or null when the page carries none. Strongest signal
+ * first: a `"qualifier": "OC"` JSON field, then a parenthetical right
+ * after the grade ("Grade 9 (OC)", or a `"grade": "9 (OC)"` JSON
+ * field), then a bare qualifier word right after the grade. The
+ * parenthetical must sit next to the grade — an "OC" elsewhere on
+ * the page (a population table, another card) is not this slab's.
+ */
+export function parseCertPageQualifier(html: string, company: string): string | null {
+  if (!html) return null;
+  const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const json = /"qualifier"\s*:\s*"([A-Za-z]{2,3})"/i.exec(text);
+  if (json?.[1]) return json[1].toUpperCase();
+  const paren = /\bgrade\b[^0-9A-Za-z]{0,30}\d+(?:\.\d+)?\s*\(\s*([A-Za-z]{2,3})\s*\)/i.exec(text);
+  if (paren?.[1]) return paren[1].toUpperCase();
+  const bare = /\bgrade\b[^0-9A-Za-z]{0,30}\d+(?:\.\d+)?\s+(OC|MC|ST|PD|OF|MK)\b/i.exec(text);
+  if (bare?.[1]) return bare[1].toUpperCase();
+  return null;
+}
+
+/**
+ * Pure: the card a grader's public cert page names, or null when the
+ * page carries no readable card name. Strongest signal first: a
+ * `"cardName"` / `"card_name"` JSON field (Next.js data), then the
+ * page <title> with the grader suffix and any trailing grade
+ * stripped. A title-derived name must carry a digit (a year or card
+ * number) — a bare "Cert Verification" title names no card and
+ * answers null instead of poisoning the match. A page that names no
+ * card gives null: the caller treats that as "cannot judge the
+ * card", never as a mismatch.
+ */
+export function parseCertPageCard(html: string, company: string): string | null {
+  if (!html) return null;
+  const json = /"(?:cardName|card_name|itemName)"\s*:\s*"([^"]{2,120})"/i.exec(html);
+  if (json?.[1]) return json[1].trim();
+  const title = /<title[^>]*>([^<]{2,200})<\/title>/i.exec(html);
+  if (title?.[1]) {
+    let name = title[1].replace(/\s+/g, " ").trim();
+    name = name.replace(/\s*[|\-–—]\s*(PSA|CGC|BGS|SGC|TAG)\b.*$/i, "");
+    name = name.replace(/\s+(PSA|CGC|BGS|SGC|TAG)\s+\d+(?:\.\d+)?\s*(?:\([A-Za-z]{2,3}\))?\s*$/i, "");
+    name = name.replace(/\s+Grade\s+\d+(?:\.\d+)?\s*$/i, "");
+    if (name.length >= 3 && /\d/.test(name)) return name;
+  }
+  return null;
+}
+
+/**
+ * Words that carry no card identity in a title or cert-page name —
+ * the grader, the game, the grade words, and era/finish markers
+ * ("ex", "holo", "gold star") shared by many cards. The card's own
+ * name tokens are what must match; the print is already enforced by
+ * the series the sale was ingested into.
+ */
+const CARD_MATCH_FILLER = new Set([
+  "pokemon", "card", "tcg", "the", "a", "an",
+  "psa", "cgc", "bgs", "sgc", "tag", "gem", "mint", "grade", "certified", "authentic", "trading",
+  "holo", "reverse", "foil", "ex", "gx", "vmax", "vstar", "v", "lv", "x",
+  "first", "edition", "shadowless", "unlimited", "promo", "secret", "rare",
+  "gold", "star", "shining", "crystal", "delta", "dark", "light",
+]);
+
+function cardTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter(Boolean)
+    .filter((token) => !CARD_MATCH_FILLER.has(token));
+}
+
+/** Pure: the card number after a "#" in a title or cert-page name ("#97", "#091"), leading zeros ignored — or null when neither side carries one. */
+function hashNumber(text: string): string | null {
+  const match = /#\s*0*(\d{1,4})\b/.exec(text);
+  return match?.[1] ? String(Number(match[1])) : null;
+}
+
+/**
+ * Pure: does the card the grader's page names belong to the sale's
+ * title? Null when either side is missing, or the reported name
+ * carries no usable word tokens — the check cannot judge the card.
+ * Otherwise true when at least half the reported name's word tokens
+ * appear in the title, and any card number both sides carry agrees;
+ * false is a positive wrong-card verdict — the cert is for a
+ * different card, even at the same grade. A bare "Charizard" against
+ * a "Rayquaza" title scores 0 and mismatches; a "Rayquaza ex" cert
+ * against a "Rayquaza ex Deoxys #22" title matches on the name, and
+ * the series match already settled the print.
+ */
+export function cardsMatch(expectedTitle: string | null, reportedCard: string | null): boolean | null {
+  if (!expectedTitle?.trim() || !reportedCard?.trim()) return null;
+  const titleTokens = new Set(cardTokens(expectedTitle));
+  const words = cardTokens(reportedCard).filter((token) => !/^\d+$/.test(token));
+  if (words.length === 0) return null;
+  const hits = words.filter((token) => titleTokens.has(token)).length;
+  if (hits / words.length < 0.5) return false;
+  const expectedNumber = hashNumber(expectedTitle);
+  const reportedNumber = hashNumber(reportedCard);
+  if (expectedNumber != null && reportedNumber != null && expectedNumber !== reportedNumber) return false;
+  return true;
 }
 
 export type CertFetch = (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
@@ -101,15 +224,21 @@ export type CertCheckDeps = {
 
 /**
  * Verify one cert against the grader's public record. Verified only
- * on a positive grade match; mismatch only on a positive different
- * grade; everything else (no page, no grade on the page, no per-cert
- * URL for this grader) is unverified, never a verdict.
+ * on a positive grade match for the expected card; mismatch only on
+ * a positive different grade, or a positive different card at the
+ * same grade; everything else (no page, no grade on the page, no
+ * per-cert URL for this grader) is unverified, never a verdict.
+ * `expectedCard` is the sale's listing title: when given, the card
+ * the grader's page names must belong to it (see cardsMatch). When
+ * the page names no card, the grade alone verifies — the check only
+ * ever adds a mismatch on positive evidence.
  */
 export async function verifyCertGrade(
   company: string | null,
   certNumber: string | null,
   expectedGrade: string | null,
   deps: CertCheckDeps = {},
+  expectedCard: string | null = null,
 ): Promise<CertCheckStatus> {
   if (!certNumber || !certNumber.trim()) return "uncerted";
   if (!company || !expectedGrade) return "unverified";
@@ -121,7 +250,14 @@ export async function verifyCertGrade(
   const html = await page.text().catch(() => "");
   const reported = parseCertPageGrade(html, company);
   if (reported == null) return "unverified";
-  return gradesAgree(expectedGrade, reported) ? "verified" : "mismatch";
+  const qualifier = parseCertPageQualifier(html, company);
+  const reportedGrade = qualifier ? `${reported} (${qualifier})` : reported;
+  if (!gradesAgree(expectedGrade, reportedGrade)) return "mismatch";
+  if (expectedCard != null) {
+    const cardVerdict = cardsMatch(expectedCard, parseCertPageCard(html, company));
+    if (cardVerdict === false) return "mismatch";
+  }
+  return "verified";
 }
 
 export type CertCheckedSales = {
@@ -144,7 +280,10 @@ export type CertCheckedSales = {
  * fetched per call, spaced by the scrape delay — a batch with more
  * certed sales than that leaves the rest unverified this run. A row
  * stored unverified is not re-checked on later runs (verified rows
- * are never re-fetched, and unverified rows are served as-is).
+ * are never re-fetched, and unverified rows are served as-is). Each
+ * sale is checked against its own listing title as well as its grade
+ * (card-match, slice 4): a cert for the wrong card at the right grade
+ * is thrown out with the grade mismatches.
  */
 export async function certCheckSales(sales: CanonicalSale[], deps: CertCheckDeps = {}): Promise<CertCheckedSales> {
   const kept: CanonicalSale[] = [];
@@ -168,7 +307,7 @@ export async function certCheckSales(sales: CanonicalSale[], deps: CertCheckDeps
     }
     checks += 1;
     if (checks > 1) await sleep(delayMs);
-    const result = await verifyCertGrade(sale.grader, sale.certNumber, sale.grade, deps);
+    const result = await verifyCertGrade(sale.grader, sale.certNumber, sale.grade, deps, sale.listingTitleRaw);
     if (result === "mismatch") {
       dropped += 1;
       continue;
