@@ -16,7 +16,7 @@ import {
 // eligibility and display — the DB grant is the live check.
 
 // Dan's own Discord id is old enough by years; a fresh snowflake is
-// not. 80351110224678912 was created 2015-08-10 (reputation.test.ts).
+// not. 80351110224678912 was created 2015-08-10 (seller-feedback.test.ts).
 const OLD_ACCOUNT_DAYS = 4151;
 const NEW_ACCOUNT_DAYS = 5;
 

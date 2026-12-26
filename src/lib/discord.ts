@@ -375,13 +375,13 @@ export function buildNotificationDMComponents(link: string): DiscordComponent[] 
  * Pure: the sales-announcement embed (slice 10, spec §15.4). Card +
  * price always; the seller's name only when they consented (the
  * caller passes null otherwise — this builder never decides consent
- * itself). The reputation field rides along only when the name does.
+ * itself). The feedback field rides along only when the name does.
  */
 export function buildSaleAnnouncementEmbed(input: {
   cardLabel: string;
   priceCents: number;
   sellerName: string | null;
-  reputation?: { name: string; value: string } | null;
+  feedback?: { name: string; value: string } | null;
   listingUrl: string;
 }): DiscordEmbed {
   const price = dollars(input.priceCents);
@@ -391,7 +391,7 @@ export function buildSaleAnnouncementEmbed(input: {
     description: `${input.cardLabel} sold for ${price} on Charsi${sellerLine}.`,
     url: input.listingUrl,
     color: CHARSI_GOLD,
-    fields: input.sellerName && input.reputation ? [input.reputation] : undefined,
+    fields: input.sellerName && input.feedback ? [input.feedback] : undefined,
     footer: { text: "A sale on Charsi — payment confirmed before this was posted." },
   };
 }
@@ -462,8 +462,8 @@ export async function getGuildMemberRoles(guildId: string, userId: string): Prom
 /**
  * Best-effort: the role names a user holds in a guild, via REST
  * (member → role ids, then the guild role list → names). [] on any
- * failure or when the bot token is unset — the reputation score just
- * counts no roles then, never an error.
+ * failure or when the bot token is unset — role badges just read no
+ * roles then, never an error.
  */
 export async function getGuildMemberRoleNames(guildId: string, userId: string): Promise<string[]> {
   return (await getGuildMemberRoles(guildId, userId))?.map((role) => role.name) ?? [];

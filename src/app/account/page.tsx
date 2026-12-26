@@ -11,9 +11,8 @@ import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
 import { getAnnounceSellerName } from "@/lib/user-preferences";
 import { getBankLast4, getConnectAccount } from "@/lib/connect";
 import { getGuildConfig } from "@/lib/guild-config";
+import { discordAccountAgeDays, accountAgeLabel } from "@/lib/seller-feedback";
 import { getNotificationPreferences } from "@/lib/notifications";
-import { discordAccountAgeDays } from "@/lib/reputation";
-import { accountAgeLabel } from "@/lib/reputation-pure";
 import { getSellerBadge, sellerBadgeLine } from "@/lib/seller-badge";
 import { listConnectedAccounts, SOCIAL_PROVIDERS } from "@/lib/social-accounts";
 import { listSharedServers } from "@/lib/seller-loop";
@@ -91,7 +90,7 @@ async function AccountBody({ userId, userName }: { userId: string; userName: str
   // eligibility explainer live on the Seller Dashboard now (IA slice
   // 3) — this page only reads the badge to render the one-line
   // status row that links there. Account age comes from the Discord
-  // snowflake itself (reputation.ts), so no lookup is needed.
+  // snowflake itself (seller-feedback.ts), so no lookup is needed.
   let sellerBadge = null as Awaited<ReturnType<typeof getSellerBadge>> | null;
   let sellerAccountAgeDays: number | null = null;
   try {
