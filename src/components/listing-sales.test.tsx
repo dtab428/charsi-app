@@ -16,6 +16,7 @@ function summary(overrides: Partial<CompSummary> = {}): CompSummary {
     highCents: 120000,
     saleCount: 5,
     recentCount: 5,
+    recent30dCount: 5,
     thinMarket: false,
     estimateHidden: false,
     disagreementRatio: 1.5,
@@ -240,4 +241,51 @@ test("listing sales: auction rows keep a small type tag, fixed-price rows keep n
   assert.match(list, /auction/);
   assert.doesNotMatch(list, /Buy It Now/);
   assert.doesNotMatch(list, /sale/i);
+});
+
+test("listing sales: last-updated date + 30-day sale count show whenever there are sales", () => {
+  // Cardboard Terminal model (Dec 25, slice 4): every card page says
+  // when its sales were last updated and how many sales it is built
+  // on in the last 30 days — both from the summary, never from a feed.
+  const rendered = html({
+    scope: "PSA-8",
+    summary: summary({ newestSoldAt: "2026-12-20T00:00:00Z", recent30dCount: 5 }),
+    sales: [row()],
+    priceCents: null,
+  });
+  assert.match(rendered, /Last updated Dec 20, 2026 · 5 sales in the last 30 days/);
+  // The explanation lives one tap away in a tooltip, not as visible text.
+  assert.match(rendered, /What does this mean\?/);
+  assert.doesNotMatch(rendered, /newest recorded sale for this card and grade/);
+});
+
+test("listing sales: freshness line shows the count alone when the newest sale is dateless, and the singular", () => {
+  const dateless = html({
+    scope: "PSA-8",
+    summary: summary({ newestSoldAt: null, recent30dCount: 3 }),
+    sales: [row({ soldAt: null })],
+    priceCents: null,
+  });
+  assert.doesNotMatch(dateless, /Last updated/);
+  assert.match(dateless, /3 sales in the last 30 days/);
+  const one = html({
+    scope: "PSA-8",
+    summary: summary({ newestSoldAt: "2026-12-20T00:00:00Z", recent30dCount: 1, saleCount: 1 }),
+    sales: [row()],
+    priceCents: null,
+  });
+  assert.match(one, /Last updated Dec 20, 2026 · 1 sale in the last 30 days/);
+});
+
+test("listing sales: freshness line still shows when the estimate is hidden, and never with no sales", () => {
+  const hidden = html({
+    scope: "PSA-8",
+    summary: summary({ medianCents: null, weightedMedianCents: null, estimateHidden: true, saleCount: 2, recent30dCount: 2 }),
+    sales: [row({ itemId: "a" }), row({ itemId: "b" })],
+    priceCents: null,
+  });
+  assert.match(hidden, /2 sales in the last 30 days/);
+  const empty = html({ scope: "raw", summary: null, sales: [], priceCents: 5000 });
+  assert.doesNotMatch(empty, /Last updated/);
+  assert.doesNotMatch(empty, /in the last 30 days/);
 });

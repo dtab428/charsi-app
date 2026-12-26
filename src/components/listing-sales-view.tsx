@@ -112,6 +112,14 @@ export function ListingSalesView({
   // above already says where those came from.
   const hasSoldComps = shown.some((sale) => sale.source === "soldcomps");
   const allManualSeed = newestFirst.length > 0 && newestFirst.every((sale) => sale.provenance === "manual-seed");
+  // Cardboard Terminal model (Dec 25, slice 4): every card page says
+  // when its sales were last updated and how many sales it is built
+  // on in the last 30 days. The date is the newest recorded sale for
+  // this card+grade, the count is stored rows in the window — both
+  // from the summary, never from a feed. Shown whenever there are
+  // sales, estimate or no estimate; a dateless series shows the
+  // count alone instead of inventing a date.
+  const lastUpdated = summary?.newestSoldAt ? quoteDate(summary.newestSoldAt) : null;
   return (
     <section className="rounded-2xl border border-white/10 bg-[#1c1814]/80 p-4">
       <MarketplaceSprite />
@@ -145,6 +153,17 @@ export function ListingSalesView({
         <p className="mt-1 text-sm text-[#f3ecdf]">
           This listing: {deal.band === "under" ? "Under value" : deal.band === "over" ? "Over value" : "At value"} · {deal.pct}% of market value · market{" "}
           {money(deal.marketCents / 100, "USD")}
+        </p>
+      ) : null}
+      {summary && summary.saleCount > 0 ? (
+        <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs text-[#b3a694]">
+          <span>
+            {lastUpdated ? `Last updated ${lastUpdated} · ` : ""}
+            {summary.recent30dCount} sale{summary.recent30dCount === 1 ? "" : "s"} in the last 30 days
+          </span>
+          <Tooltip label="What does this mean?">
+            Last updated is the newest recorded sale for this card and grade. The 30-day count is how many recorded sales fall in the last 30 days.
+          </Tooltip>
         </p>
       ) : null}
       {newestFirst.length > 0 ? (
