@@ -20,7 +20,7 @@ import { printKey, printLabel } from "@/lib/prints";
 import { gradeScope } from "@/lib/grade-scope";
 import { fetchListingMarketComp, type ListingMarketComp } from "@/lib/market-comp";
 import { MarketPriceLine } from "@/components/market-price-line";
-import { canBid, canCancelAuction, formatTimeLeft, nextMinimumBid, timeLeftMs } from "@/lib/auctions";
+import { AUCTION_DURATIONS, DEFAULT_AUCTION_DURATION_DAYS, canBid, canCancelAuction, canConvertToAuction, formatTimeLeft, nextMinimumBid, timeLeftMs, type AuctionDurationDays } from "@/lib/auctions";
 import { GRADE_OPTIONS, GRADING_COMPANIES } from "@/lib/listing-filters";
 import { dollarsToCents, hasOwnPhoto, isImportedPhoto, MAX_LISTING_PHOTOS, type InquiryRow, type OfferRow, type PublicListing } from "@/lib/marketplace";
 import { displayTitleForListing, fulfillmentForProductType, productTypeLabel } from "@/lib/product-types";
@@ -147,6 +147,7 @@ export function ListingDetail({
   highlightOfferId = null,
   pendingPurchase = false,
   sellerUnclaimed = false,
+  startConvertOpen = false,
   listing,
   viewerId,
   verification,
@@ -167,6 +168,8 @@ export function ListingDetail({
   pendingPurchase?: boolean;
   /** Slice 17: this Discord draft's seller has never signed in — buyers may offer on it, and the bot DMs the seller. */
   sellerUnclaimed?: boolean;
+  /** Convert to auction (Dec 25, 2026): My Listings links here with ?convert=1 — open the convert dialog on landing. */
+  startConvertOpen?: boolean;
   listing: PublicListing;
   viewerId: string | null;
   verification?: ListingVerification | null;
@@ -271,6 +274,15 @@ export function ListingDetail({
   }, []);
   const [reprice, setReprice] = useState("");
   const [repriceError, setRepriceError] = useState<string | null>(null);
+  // Convert to auction (Dec 25, 2026 — Dan): the seller flips a fixed
+  // listing to an auction from here. The dialog opens on landing when
+  // My Listings linked with ?convert=1, and only when the listing can
+  // actually convert — a stale link never opens a dead dialog.
+  const [convertOpen, setConvertOpen] = useState(startConvertOpen && canConvertToAuction(listing, viewerId));
+  const [convertBid, setConvertBid] = useState("");
+  const [convertDuration, setConvertDuration] = useState<AuctionDurationDays>(DEFAULT_AUCTION_DURATION_DAYS);
+  const [convertBusy, setConvertBusy] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
   // Toast prominence (Dec 25): the actions below had no in-flight state —
   // the button sat still while the save ran, then a toast blended into
   // the page. Each now disables + shows a spinner while its request is
@@ -598,6 +610,35 @@ export function ListingDetail({
       router.refresh();
     } finally {
       setSavingPrice(false);
+    }
+  }
+
+  async function convertToAuction(event: React.FormEvent) {
+    event.preventDefault();
+    const startingBidCents = dollarsToCents(convertBid);
+    if (startingBidCents === null) {
+      setConvertError("Enter a starting bid between $0.50 and $100,000.");
+      return;
+    }
+    setConvertBusy(true);
+    setConvertError(null);
+    try {
+      const response = await fetch(`/api/listings/${listing.id}/convert-to-auction`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ startingBidCents, durationDays: convertDuration }),
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+        setConvertError(payload?.error ?? "That didn’t convert.");
+        return;
+      }
+      toast.success("Converted to auction.");
+      router.refresh();
+    } catch {
+      setConvertError("That didn’t convert — check your connection and try again.");
+    } finally {
+      setConvertBusy(false);
     }
   }
 
@@ -966,6 +1007,8 @@ export function ListingDetail({
   const minimumCents = isAuction ? nextMinimumBid(currentBidCents, startingBidCents) : 0;
   const bidCheck = isAuction ? canBid(listing, viewerId, new Date(nowMs)) : { ok: false as const, reason: "not-auction" as const };
   const canCancel = isAuction ? canCancelAuction(listing, viewerId) : false;
+  const canConvert = canConvertToAuction(listing, viewerId);
+  const openOfferCount = offers?.filter((offer) => offer.status === "open").length ?? 0;
   const timeLeft = isAuction ? formatTimeLeft(timeLeftMs(listing.endsAt, new Date(nowMs))) : "";
   const isWinner = isAuction && listing.status === "reserved" && listing.currentBidderId !== null && listing.currentBidderId === viewerId;
   const auctionStatusNote =
@@ -1530,39 +1573,99 @@ export function ListingDetail({
                     ) : null}
                   </>
                 ) : (
-                  <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-[#b3a694]">Price $</span>
-                    <input
-                      value={reprice}
-                      onChange={(event) => setReprice(event.target.value)}
-                      inputMode="decimal"
-                      placeholder={listing.priceCents !== null ? (listing.priceCents / 100).toFixed(2) : "Best Offer"}
-                      className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
-                    />
-                    <Button type="submit" size="sm" disabled={savingPrice}>
-                      {savingPrice ? (
-                        <>
-                          <Loader2Icon className="size-3.5 animate-spin" /> Updating…
-                        </>
-                      ) : (
-                        "Update price"
-                      )}
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelListing}>
-                      {cancelling ? (
-                        <>
-                          <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
-                        </>
-                      ) : (
-                        "Cancel listing"
-                      )}
-                    </Button>
-                    {isImported && (forSale || listing.status === "reserved") ? (
-                      <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
-                        {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
+                  <>
+                    <form onSubmit={savePrice} className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-[#b3a694]">Price $</span>
+                      <input
+                        value={reprice}
+                        onChange={(event) => setReprice(event.target.value)}
+                        inputMode="decimal"
+                        placeholder={listing.priceCents !== null ? (listing.priceCents / 100).toFixed(2) : "Best Offer"}
+                        className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                      />
+                      <Button type="submit" size="sm" disabled={savingPrice}>
+                        {savingPrice ? (
+                          <>
+                            <Loader2Icon className="size-3.5 animate-spin" /> Updating…
+                          </>
+                        ) : (
+                          "Update price"
+                        )}
                       </Button>
+                      <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelListing}>
+                        {cancelling ? (
+                          <>
+                            <Loader2Icon className="size-3.5 animate-spin" /> Cancelling…
+                          </>
+                        ) : (
+                          "Cancel listing"
+                        )}
+                      </Button>
+                      {isImported && (forSale || listing.status === "reserved") ? (
+                        <Button type="button" size="sm" variant="outline" disabled={markSoldBusy || orderUnpaid} onClick={() => void markSold()}>
+                          {markSoldBusy ? "Marking…" : orderUnpaid ? "Awaiting payment" : "Mark as sold"}
+                        </Button>
+                      ) : null}
+                    </form>
+                    {canConvert ? (
+                      <>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => setConvertOpen((open) => !open)}>
+                            {convertOpen ? "Close" : "Convert to auction"}
+                          </Button>
+                        </div>
+                        {convertOpen ? (
+                          <form onSubmit={convertToAuction} className="mt-3 flex flex-col gap-3 rounded-xl border border-white/10 bg-[#14110e] p-3">
+                            <p className="text-sm leading-relaxed text-[#f3ecdf]">
+                              Convert this listing to an auction — the current{" "}
+                              {listing.priceCents !== null ? `${dual(listing.priceCents / 100, "USD")} price` : "Best Offer price"} doesn’t carry over. Set
+                              a fresh starting bid and how long it runs.
+                            </p>
+                            {listing.quantity > 1 ? (
+                              <p className="text-sm leading-relaxed text-[#b3a694]">
+                                This lists {listing.quantity} copies — converting auctions 1 copy; the rest stay in your collection, unlisted.
+                              </p>
+                            ) : null}
+                            {openOfferCount > 0 ? (
+                              <p className="text-sm leading-relaxed text-[#b3a694]">
+                                {openOfferCount} open {openOfferCount === 1 ? "offer" : "offers"} will be declined, and each buyer will be notified.
+                              </p>
+                            ) : null}
+                            <label className="flex flex-wrap items-center gap-2 text-sm text-[#b3a694]">
+                              Starting bid $
+                              <input
+                                value={convertBid}
+                                onChange={(event) => setConvertBid(event.target.value)}
+                                inputMode="decimal"
+                                placeholder="0.00"
+                                className="h-9 w-32 rounded-xl border border-white/15 bg-[#14110e] px-3 text-sm text-[#f3ecdf] outline-none placeholder:text-[#b3a694]/60 focus:border-[#f0d7a4]"
+                              />
+                            </label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm text-[#b3a694]">Runs for</span>
+                              {AUCTION_DURATIONS.map((days) => (
+                                <Button key={days} type="button" size="sm" variant={convertDuration === days ? "default" : "outline"} onClick={() => setConvertDuration(days)}>
+                                  {days} {days === 1 ? "day" : "days"}
+                                </Button>
+                              ))}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <Button type="submit" size="sm" disabled={convertBusy}>
+                                {convertBusy ? (
+                                  <>
+                                    <Loader2Icon className="size-3.5 animate-spin" /> Converting…
+                                  </>
+                                ) : (
+                                  "Convert to auction"
+                                )}
+                              </Button>
+                            </div>
+                            {convertError ? <p className="text-sm text-[#e8a0a0]">{convertError}</p> : null}
+                          </form>
+                        ) : null}
+                      </>
                     ) : null}
-                  </form>
+                  </>
                 )}
                 {!isAuction && repriceError ? <p className="mt-2 text-sm text-[#e8a0a0]">{repriceError}</p> : null}
               </div>
