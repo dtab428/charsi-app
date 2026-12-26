@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnvilIcon } from "@/components/charsi-icons";
-import { useMe } from "@/components/account-menu";
+import { CharsiLogoLink, useMe } from "@/components/account-menu";
 
 /**
  * Slice 25 — the animated landing, at /about since Dec 25 (the Desk is
@@ -353,9 +353,7 @@ export function LandingPage() {
     <div ref={rootRef} className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#14110e]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/" className="font-serif text-3xl leading-none italic tracking-tight">
-            Charsi
-          </Link>
+          <CharsiLogoLink className="font-serif text-3xl leading-none italic tracking-tight" />
           {/* Desktop CTAs (§38.1): hidden below md so the mobile header is
               one row — the hero below carries both CTAs, so nothing is
               lost by moving the header's copies into the menu. */}

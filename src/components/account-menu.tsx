@@ -263,6 +263,79 @@ export function AccountMenu() {
 const PILL_ORDER = ["/about", "/trades", "/collection", "/wishlist", "/listings", "/account", "/account/seller"];
 const headerPills = [...HEADER_PILL_LINKS].sort((a, b) => PILL_ORDER.indexOf(a.href) - PILL_ORDER.indexOf(b.href));
 
+// The Charsi logo link, shared by the site header (SiteHeader, with the
+// brand mark) and the landing page's own header (text-only) — one
+// implementation, so the logo can never drift between the two.
+//
+// Easter egg (Dec 26, Dan's audit): Charsi is named after the Diablo 2
+// blacksmith, so tapping the logo makes her say her line, "What'cha need?"
+// Navigation vs. greeting is a real conflict — a tap can't both show the
+// bubble and leave the page — so the taps split the job:
+//   - first tap: the bubble opens and the navigation is held (the greeting
+//     is the point of the tap);
+//   - next tap on the logo: the bubble dismisses AND the link navigates
+//     home, so the logo still takes you home — one extra tap only while
+//     the bubble is open.
+// Tapping anywhere else, pressing Escape, or tapping the bubble itself
+// dismisses it without navigating. The bubble is absolutely positioned,
+// so opening it never shifts any layout (and never changes the header
+// height the desk nav measures). No new dependency.
+export function CharsiLogoLink({ className, children }: { className: string; children?: React.ReactNode }) {
+  const [greetingOpen, setGreetingOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    if (!greetingOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setGreetingOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setGreetingOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [greetingOpen]);
+
+  return (
+    <span ref={wrapRef} className="relative">
+      <Link
+        href="/"
+        className={className}
+        aria-expanded={greetingOpen}
+        aria-controls="charsi-greeting"
+        onClick={(event) => {
+          // First tap greets instead of navigating; a tap while the bubble
+          // is open lets the link navigate home (dismissing the bubble
+          // with it), so the logo's home navigation still works.
+          if (!greetingOpen) {
+            event.preventDefault();
+            setGreetingOpen(true);
+          }
+        }}
+      >
+        {children}
+        Charsi
+      </Link>
+      {greetingOpen ? (
+        <span
+          id="charsi-greeting"
+          role="status"
+          onClick={() => setGreetingOpen(false)}
+          className="absolute top-full left-0 z-50 mt-2 max-w-[calc(100vw-2rem)] rounded-xl border border-white/15 bg-[#2e2620] px-3 py-2 text-sm whitespace-nowrap text-[#f3ecdf] shadow-2xl shadow-black/60"
+        >
+          {/* Speech tail pointing up at the logo. */}
+          <span aria-hidden className="absolute -top-1 left-4 size-2 rotate-45 border-t border-l border-white/15 bg-[#2e2620]" />
+          {"What'cha need?"}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 export function SiteHeader() {
   // The header's height is not fixed: on mobile the hamburger menu opens
   // a full-width panel under the row (§38.1), and on desktop the pills
@@ -297,14 +370,13 @@ export function SiteHeader() {
           mounted here so it runs on every page, signed in or out. */}
       <DocumentTitleSync />
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <Link href="/" className="flex items-center gap-2 font-serif text-3xl leading-none italic tracking-tight">
+        <CharsiLogoLink className="flex items-center gap-2 font-serif text-3xl leading-none italic tracking-tight">
           {/* The brand mark — the same ball-on-anvil file as the favicon
               (src/app/icon.svg), so header logo and tab icon are
               literally the same brand. Decorative: the link text names it. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/icon.svg" alt="" width={30} height={30} className="size-[30px] shrink-0" />
-          Charsi
-        </Link>
+        </CharsiLogoLink>
         <AccountMenu />
       </div>
     </header>
