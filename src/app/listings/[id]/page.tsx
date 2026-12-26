@@ -19,6 +19,7 @@ type Params = Promise<{ id: string }>;
 import { getSellerBadge, sellerBadgeLine, SELLER_BADGE_LABEL } from "@/lib/seller-badge";
 import { getSellerUsername } from "@/lib/seller-username";
 import { refreshRoleBadgesIfStale, roleBadgeDisplay } from "@/lib/role-badges";
+import { isListingFavorited } from "@/lib/listing-favorites-store";
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -92,6 +93,10 @@ export default async function ListingPage({
   // seller on Discord. Best-effort; a missing handle reads as null
   // and the page simply shows the display name.
   const sellerDiscordUsername = await getSellerUsername(listing.sellerId).catch(() => null);
+  // Dec 26, 2026 — wishlist category 3: the heart's true state on
+  // first paint. A pre-057 database reads as not favorited; the
+  // toggle answers 503 until the migration is applied.
+  const initialFavorited = user ? await isListingFavorited(user.id, id).catch(() => false) : false;
   // Slice 18C (§34.7): the listing's live price for the sales section
   // — the current bid on an auction (or the starting bid before the
   // first bid), the ask on a fixed-price listing. Non-card listings
@@ -134,6 +139,7 @@ export default async function ListingPage({
           sellerBadge={sellerBadge ? { label: SELLER_BADGE_LABEL, line: sellerBadgeLine(sellerBadge) } : null}
           sellerDiscordUsername={sellerDiscordUsername}
           roleBadges={roleBadges.map(roleBadgeDisplay)}
+          initialFavorited={initialFavorited}
         />
         {isCardListing ? (
           <Suspense fallback={<SoldsSkeleton />}>

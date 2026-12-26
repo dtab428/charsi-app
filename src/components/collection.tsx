@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { SignInButton, SiteHeader } from "@/components/account-menu";
 import { CardPicture } from "@/components/card-picture";
@@ -16,6 +16,7 @@ import { money } from "@/lib/format";
 import { gradeScope } from "@/lib/grade-scope";
 import { printKey } from "@/lib/prints";
 import { NO_RECORDED_SALES_BODY, NO_RECORDED_SALES_HEADING } from "./listing-sales-view";
+import { ListingFavoritesSection } from "./listing-favorites-section";
 import { Tooltip } from "./tooltip";
 import { useCurrency } from "@/components/currency";
 import { certLookupUrl } from "@/lib/cert";
@@ -379,12 +380,15 @@ function Holdings({
   endpoint,
   empty,
   signin,
+  above,
 }: {
   title: string;
   blurb: string;
   endpoint: "/api/collection" | "/api/wishlist";
   empty: string;
   signin: string;
+  /** Extra section above the tiles — the favorited Charsi listings on the wishlist (the Watching home). */
+  above?: ReactNode;
 }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -547,6 +551,8 @@ function Holdings({
           <p className="mt-2 text-sm text-[#b3a694]">{blurb}</p>
         </div>
 
+        {above}
+
         {error === "signin" ? (
           <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-white/15 p-6">
             <p className="text-[#f3ecdf]">{signin}</p>
@@ -654,6 +660,7 @@ export function WishlistView() {
       endpoint="/api/wishlist"
       empty="Nothing here yet. Open a card and save a copy to My Wishlist."
       signin="Sign in with Discord to keep a wishlist."
+      above={<ListingFavoritesSection />}
     />
   );
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2Icon } from "lucide-react";
+import { ListingFavoriteButton } from "@/components/listing-favorite-button";
 import { LiveDot, ShieldIcon } from "@/components/charsi-icons";
 import { Button } from "@/components/ui/button";
 import { CardPicture } from "@/components/card-picture";
@@ -160,6 +161,7 @@ export function ListingDetail({
   giveaway = null,
   sellerReputation = null,
   sellerReputationScore = null,
+  initialFavorited = false,
 }: {
   /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
   highlightOfferId?: string | null;
@@ -200,6 +202,13 @@ export function ListingDetail({
    * explainer. When present it replaces the plain line above.
    */
   sellerReputationScore?: ReputationScore | null;
+  /**
+   * Dec 26, 2026 — wishlist category 3: whether the viewer already
+   * favorited this listing. Read on the server (page.tsx) so the
+   * heart renders in its true state on first paint, never flashing
+   * from empty. False when signed out or never favorited.
+   */
+  initialFavorited?: boolean;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -1051,25 +1060,38 @@ export function ListingDetail({
         </aside>
 
         <div className="flex min-w-0 flex-col gap-5">
-          <div>
-            <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{displayTitle}</h1>
-            <p className="mt-2 text-sm text-[#b3a694]">
-              {isNonCard ? (
-                fulfillment.buyerLine
-              ) : (
-                <>
-                  {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
-                  {card ? (
-                    <>
-                      {" · "}
-                      <Link href={`/card/${card.id}/${listing.printSlug}`} className="text-[#ecd0ab] hover:underline">
-                        Card page
-                      </Link>
-                    </>
-                  ) : null}
-                </>
-              )}
-            </p>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="font-serif text-3xl leading-none tracking-tight sm:text-5xl">{displayTitle}</h1>
+              <p className="mt-2 text-sm text-[#b3a694]">
+                {isNonCard ? (
+                  fulfillment.buyerLine
+                ) : (
+                  <>
+                    {[card?.setName, card ? releaseYear(card.releaseDate) : "", listing.printLabel].filter(Boolean).join(" · ")}
+                    {card ? (
+                      <>
+                        {" · "}
+                        <Link href={`/card/${card.id}/${listing.printSlug}`} className="text-[#ecd0ab] hover:underline">
+                          Card page
+                        </Link>
+                      </>
+                    ) : null}
+                  </>
+                )}
+              </p>
+            </div>
+            {/*
+              Dec 26, 2026 — wishlist category 3: the heart that
+              favorites this exact listing. Only for someone else's
+              active listing — your own listing lives in My Listings,
+              and a sold or cancelled listing has nothing left to
+              watch. Signed-out visitors still see the heart; tapping
+              it signs them in at the point of use.
+            */}
+            {!isMine && listing.status === "active" ? (
+              <ListingFavoriteButton listingId={listing.id} initialFavorited={initialFavorited} signedIn={viewerId !== null} />
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-baseline gap-4">

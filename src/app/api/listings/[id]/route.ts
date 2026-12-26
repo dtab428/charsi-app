@@ -2,6 +2,7 @@ import { dbErrorResponse, guardRead, guardWrite, noStore, readBody } from "@/lib
 import { asPhotoUrls, asPriceCents } from "@/lib/marketplace";
 import { getListing, updateListing } from "@/lib/marketplace-store";
 import { notifyWatchersForListing } from "@/lib/notifications";
+import { notifyListingFavoriters, recentListingFromPublic } from "@/lib/listing-favorites-store";
 import { cancelOrdersForListing } from "@/lib/order-store";
 import { parseRedditPostUrl } from "@/lib/reddit-import";
 import { syncBackReddit } from "@/lib/reddit-sync";
@@ -126,6 +127,24 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
         appOrigin(request),
       ).catch(() => undefined);
     }
+    // Dec 26, 2026 — wishlist category 3: a favorited listing's own
+    // events. A reprice of an already-active listing pings its
+    // favoriters with old vs new; marking it sold by hand pings
+    // sold; cancelling or ending it pings removed. Best-effort —
+    // the listing change already landed, and a missing migration
+    // 057 reads as no favoriters. A draft going active is not a
+    // favorite event (you cannot favorite a draft), and a reprice
+    // while drafted is not one either — the prior status must be
+    // active for the price alert to fire.
+    if (listing.status === "active" && priceCents !== undefined && prior?.status === "active" && prior.priceCents !== listing.priceCents) {
+      await notifyListingFavoriters(recentListingFromPublic(listing), "price_changed", appOrigin(request), prior.priceCents).catch(() => undefined);
+    }
+    if (status === "sold" && prior?.status !== "sold") {
+      await notifyListingFavoriters(recentListingFromPublic(listing), "sold", appOrigin(request)).catch(() => undefined);
+    }
+    if ((status === "cancelled" || status === "ended") && prior?.status !== status) {
+      await notifyListingFavoriters(recentListingFromPublic(listing), "removed", appOrigin(request)).catch(() => undefined);
+    }
     // "Winner didn't pay": a reserved auction released to ended cancels
     // any unpaid order on it (design Q5). Best-effort — the listing
     // change already landed, and a missing migration 009 is a no-op.
@@ -186,6 +205,11 @@ export async function DELETE(request: Request, { params }: { params: Params }) {
   try {
     const listing = await updateListing(id, checked.user.id, { status: "cancelled" });
     if (!listing) return Response.json({ error: "That listing isn’t yours, or it can’t be changed now." }, { status: 404 });
+    // Dec 26, 2026 — wishlist category 3: cancelling removes the
+    // listing, so its favoriters hear about it here. Best-effort —
+    // the cancel already landed, and a missing migration 057 reads
+    // as no favoriters.
+    await notifyListingFavoriters(recentListingFromPublic(listing), "removed", appOrigin(request)).catch(() => undefined);
     return Response.json({ listing }, { headers: noStore });
   } catch (error) {
     return dbErrorResponse(error);
