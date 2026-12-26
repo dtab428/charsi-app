@@ -116,6 +116,26 @@ export function canCancelAuction(
   return listing.currentBidCents === null;
 }
 
+/**
+ * Pure: may this user convert this listing to an auction? (Dec 25,
+ * 2026 — Dan: every listing starts fixed / Best Offer; converting is
+ * just a type change.) Only the seller, only a fixed-price card
+ * listing, only while active. Drafts publish first, then convert;
+ * sold / reserved / cancelled / ended never convert; an auction is
+ * already an auction. The previous price does not carry over — the
+ * seller sets a fresh starting bid + duration at conversion.
+ */
+export function canConvertToAuction(
+  listing: Pick<ListingRow, "listingType" | "status" | "sellerId" | "productType">,
+  userId: string | null,
+): boolean {
+  if (!userId) return false;
+  if (listing.listingType !== "fixed") return false;
+  if (listing.status !== "active") return false;
+  if (listing.sellerId !== userId) return false;
+  return listing.productType === "card";
+}
+
 /** Milliseconds until `endsAt`, clamped at 0; 0 when there is no end time or it doesn't parse. */
 export function timeLeftMs(endsAt: string | Date | null | undefined, now: Date = new Date()): number {
   if (!endsAt) return 0;

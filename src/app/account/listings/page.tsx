@@ -83,6 +83,11 @@ async function MyListingsBody({ userId }: { userId: string }) {
                   </span>
                 </span>
                 {listing.status === "active" || listing.status === "reserved" ? <CancelListingButton listingId={listing.id} /> : null}
+                {listing.status === "active" && listing.listingType === "fixed" && listing.productType === "card" ? (
+                  <Link href={`/listings/${listing.id}?convert=1`} className="shrink-0 rounded-full border border-white/15 px-3 py-1.5 text-xs text-[#f3ecdf] hover:border-white/30">
+                    Convert to auction
+                  </Link>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -32,7 +32,7 @@ export default async function ListingPage({
   searchParams,
 }: {
   params: Params;
-  searchParams?: Promise<{ offer?: string; pending?: string }>;
+  searchParams?: Promise<{ offer?: string; pending?: string; convert?: string }>;
 }) {
   const { id } = await params;
   const listing = await getListing(id).catch(() => null);
@@ -115,6 +115,7 @@ export default async function ListingPage({
           highlightOfferId={highlightOfferId}
           pendingPurchase={pendingPurchase}
           sellerUnclaimed={sellerUnclaimed}
+          startConvertOpen={query.convert === "1"}
           giveaway={
             giveaway
               ? { id: giveaway.id, title: giveaway.title, endsAt: giveaway.endsAt, entryCount: giveaway.entryCount }
