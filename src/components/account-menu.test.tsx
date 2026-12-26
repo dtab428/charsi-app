@@ -148,6 +148,45 @@ test("mobile menu puts the avatar/auth block at the top, above the nav sections"
   assert.ok(authAt < sectionsAt, "avatar/auth block must sit above the nav sections in the mobile menu");
 });
 
+test("mobile menu account row has no duplicate avatar", () => {
+  // Dan, Dec 25 ~11:15pm: the header row already shows avatar + name, so
+  // the menu must not repeat the avatar. The panel only renders once
+  // opened, so this is a source check: the compact (menu) branch of
+  // authBlock renders the name link with no <img> in it, while the
+  // desktop branch keeps the avatar.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const compactAt = source.indexOf("if (compact) {", source.indexOf("function authBlock"));
+  assert.ok(compactAt > 0, "compact authBlock branch missing from account-menu source");
+  // The compact return's JSX runs to the SignOutButton line; the branch
+  // must contain no avatar image at all.
+  const compactJsx = source.slice(compactAt, source.indexOf("<SignOutButton compact />", compactAt));
+  assert.ok(!compactJsx.includes("<img"), "menu account row must not render an avatar image");
+  assert.ok(!compactJsx.includes("me.user.avatar"), "menu account row must not reference the avatar");
+  assert.ok(compactJsx.includes("sellerHref(me.user.id)"), "menu account row must still link the name to the seller profile");
+});
+
+test("mobile menu sign-out is a compact inline action on the account row", () => {
+  // Dan, Dec 25 ~11:15pm: sign-out must not take its own line in the
+  // mobile menu — it sits on the account row, name on the left,
+  // compact sign-out on the right, one line. The panel only renders
+  // once opened, so this is a source check on the compact branch.
+  const source = readFileSync(new URL("./account-menu.tsx", import.meta.url), "utf8");
+  const compactAt = source.indexOf("if (compact) {", source.indexOf("function authBlock"));
+  assert.ok(compactAt > 0, "compact authBlock branch missing from account-menu source");
+  const compactJsx = source.slice(compactAt, source.indexOf("</div>", source.indexOf("<SignOutButton compact />", compactAt)));
+  assert.ok(compactJsx.includes('className="flex items-center justify-between gap-2"'), "menu account row must be one flex row, name left and sign-out right");
+  assert.ok(!compactJsx.includes("flex-col"), "menu account row must not stack sign-out onto its own line");
+  assert.ok(compactJsx.includes("<SignOutButton compact />"), "menu account row must keep sign-out reachable as the compact action");
+  // The compact sign-out itself is the small ghost variant, not the
+  // full outline button used on desktop and the account hub.
+  const signOutAt = source.indexOf("if (compact) {", source.indexOf("export function SignOutButton"));
+  assert.ok(signOutAt > 0, "compact SignOutButton branch missing");
+  const signOutJsx = source.slice(signOutAt, source.indexOf("</Button>", signOutAt));
+  assert.ok(signOutJsx.includes('size="xs"'), "compact sign-out must be the extra-small size");
+  assert.ok(signOutJsx.includes('variant="ghost"'), "compact sign-out must be the ghost variant");
+  assert.ok(signOutJsx.includes("Sign out"), "compact sign-out must still say Sign out");
+});
+
 test("SignInButton renders the Discord sign-in link", () => {
   const rendered = renderToStaticMarkup(<SignInButton />);
   assert.match(rendered, /href="\/api\/auth\/discord"/);

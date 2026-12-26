@@ -106,8 +106,10 @@ export function SignInButton() {
 
 // The one sign-out button, used by the header's auth block AND by the
 // account hub's identity card (IA slice 3) — one implementation, so
-// signing out can never drift between the two.
-export function SignOutButton() {
+// signing out can never drift between the two. `compact` is the mobile
+// menu copy (Dec 25): a small ghost action that sits inline on the
+// account row, next to the name, instead of taking its own line.
+export function SignOutButton({ compact = false }: { compact?: boolean } = {}) {
   const { me, setMe } = useMe();
 
   async function signOut() {
@@ -115,6 +117,15 @@ export function SignOutButton() {
     setMe(me ? { ...me, user: null } : me);
     toast("Signed out.");
     window.location.reload();
+  }
+
+  if (compact) {
+    return (
+      <Button type="button" size="xs" variant="ghost" className="gap-1 text-[#f3ecdf]/80 hover:text-[#f3ecdf]" onClick={signOut}>
+        <LogOut className="size-3.5 shrink-0" aria-hidden />
+        Sign out
+      </Button>
+    );
   }
 
   return (
@@ -132,14 +143,30 @@ export function AccountMenu() {
 
   // The auth block renders twice — once in the desktop row, once inside the
   // mobile menu — from this one helper, so sign-in/out can never drift
-  // between the two. `compact` is the menu copy (stacked, full-width rows).
-  // In the menu it sits at the TOP, above the nav sections, so the avatar
-  // is visible without scrolling (Dan, Dec 25) — the divider lives on the
-  // wrapper, not the block, so it reads as a header, not a footer.
+  // between the two. In the menu it sits at the TOP, above the nav sections,
+  // so the account row is visible without scrolling (Dan, Dec 25) — the
+  // divider lives on the wrapper, not the block, so it reads as a header,
+  // not a footer. The menu copy is ONE row (Dec 25): the name on the left
+  // and a compact sign-out on the right — no avatar, since the header row
+  // already shows avatar + name, and sign-out never takes its own line.
   function authBlock(compact: boolean) {
     if (known && me?.user) {
+      if (compact) {
+        return (
+          <div className="flex items-center justify-between gap-2">
+            {/* Name only — no avatar here: the header row already shows
+                avatar + name, so the menu must not repeat it. The name
+                still links to the seller's public profile, and truncates
+                so a long username can never push sign-out off the row. */}
+            <Link href={sellerHref(me.user.id)} className="min-w-0 truncate text-sm text-[#f3ecdf] hover:opacity-80" aria-label={`${me.user.name}'s seller profile`}>
+              {me.user.name}
+            </Link>
+            <SignOutButton compact />
+          </div>
+        );
+      }
       return (
-        <div className={compact ? "flex flex-col items-start gap-2" : "flex items-center gap-2"}>
+        <div className="flex items-center gap-2">
           {/* The avatar is the seller's public profile (v1: identity +
               their listings) — same link on desktop and in the mobile
               menu, since authBlock renders in both places. */}
@@ -171,11 +198,12 @@ export function AccountMenu() {
       {known && me?.user ? <MessagesNav /> : null}
       {/* Mobile header avatar (Dan, Dec 25): the signed-in user's avatar
           sits in the top nav row too, next to the hamburger — the menu's
-          top copy stays. Desktop already shows avatar + name in the row
-          (authBlock below), so this copy is mobile-only. The name is
-          capped and truncated with an ellipsis, and the link can shrink
-          (min-w-0), so a long username can never crowd the row — the
-          avatar stays visible and the name just shortens. */}
+          top copy is name-only, no avatar repeat. Desktop already shows
+          avatar + name in the row (authBlock below), so this copy is
+          mobile-only. The name is capped and truncated with an ellipsis,
+          and the link can shrink (min-w-0), so a long username can never
+          crowd the row — the avatar stays visible and the name just
+          shortens. */}
       {known && me?.user ? (
         <Link href={sellerHref(me.user.id)} className="flex min-w-0 items-center gap-1.5 md:hidden" aria-label={`${me.user.name}'s seller profile`}>
           {me.user.avatar ? (
