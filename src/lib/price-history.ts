@@ -804,6 +804,7 @@ export function selectPrintsToRefresh(
       signal: signals.get(seriesKey(print)) ?? {
         latestMedianCents: null,
         latestDay: latestDayByKey.get(seriesKey(print)) ?? null,
+        latestFetchedAt: null,
         setId: null,
       },
     }));
@@ -843,6 +844,7 @@ export async function refreshFavoritedPrints(): Promise<RefreshSummary> {
     signals.set(seriesKey(favorite), {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
+      latestFetchedAt: latest ? latest.fetchedAt : null,
       setId: sealed ? sealed.setId : card ? card.set : null,
     });
   }

@@ -39,6 +39,8 @@ import { Tooltip } from "./tooltip";
 export const NO_RECORDED_SALES_HEADING = "No sales recorded yet.";
 export const NO_RECORDED_SALES_BODY =
   "Charsi collects sales gradually, hottest cards first, so this card may simply not have been covered yet — that doesn't mean it never sells.";
+/** The queued variant of the no-data line: a fresh check was asked for (slice 3a) and the poll will land it within ~15 minutes. */
+export const NO_RECORDED_SALES_QUEUED_HEADING = "No sales recorded yet. A fresh check is queued.";
 
 /** The sale-type tag on a row: only the distinction that matters.
  * Auctions and accepted offers read differently from a fixed price,
@@ -75,6 +77,7 @@ export function ListingSalesView({
   sales,
   priceCents,
   ebayHref,
+  refreshQueued,
 }: {
   /** Grade scope the sales are for, e.g. "PSA-8" or "raw". */
   scope: string;
@@ -88,6 +91,8 @@ export function ListingSalesView({
       rendered in the footer only — never its own section, never a
       replacement for the rows. Null when the caller cannot build it. */
   ebayHref?: string | null;
+  /** A fresh check for this series is queued (slice 3a): the empty state says so, so a bare no-data line never hides a check already in flight. */
+  refreshQueued?: boolean;
 }) {
   const label = gradeScopeLabel(scope);
   const newestFirst = [...sales].reverse();
@@ -231,7 +236,8 @@ export function ListingSalesView({
         </>
       ) : (
         <p className="mt-1 text-sm leading-relaxed text-[#f3ecdf]">
-          {NO_RECORDED_SALES_HEADING} <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
+          {refreshQueued ? NO_RECORDED_SALES_QUEUED_HEADING : NO_RECORDED_SALES_HEADING}{" "}
+          <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
         </p>
       )}
       {newestFirst.length > 0 && (hasSoldComps || ebayHref) ? (

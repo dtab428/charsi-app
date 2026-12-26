@@ -25,7 +25,7 @@ function series(overrides: Partial<HeatSeries> = {}): HeatSeries {
     printSlug: "normal",
     grade: null,
     gradeScope: "raw",
-    signal: { latestMedianCents: null, latestDay: null, setId: null },
+    signal: { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null },
     ...overrides,
   };
 }
@@ -56,20 +56,20 @@ test("a wall is a 429 or 403 — and backoff doubles per consecutive wall, cappe
 });
 
 test("heat score: grade dominates, value breaks grade ties, era is NOT a sort key", () => {
-  const psa9 = heatScoreForSeries("PSA-9", { latestMedianCents: 100_000, latestDay: null, setId: null });
-  const psa8 = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, setId: null });
-  const raw = heatScoreForSeries("raw", { latestMedianCents: 100_000, latestDay: null, setId: null });
+  const psa9 = heatScoreForSeries("PSA-9", { latestMedianCents: 100_000, latestDay: null, latestFetchedAt: null, setId: null });
+  const psa8 = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, latestFetchedAt: null, setId: null });
+  const raw = heatScoreForSeries("raw", { latestMedianCents: 100_000, latestDay: null, latestFetchedAt: null, setId: null });
   assert.ok(psa9 > psa8);
   assert.ok(psa8 > raw);
-  const pricey = heatScoreForSeries("PSA-8", { latestMedianCents: 1_000_000, latestDay: null, setId: null });
-  const cheap = heatScoreForSeries("PSA-8", { latestMedianCents: 1_000, latestDay: null, setId: null });
+  const pricey = heatScoreForSeries("PSA-8", { latestMedianCents: 1_000_000, latestDay: null, latestFetchedAt: null, setId: null });
+  const cheap = heatScoreForSeries("PSA-8", { latestMedianCents: 1_000, latestDay: null, latestFetchedAt: null, setId: null });
   assert.ok(pricey > cheap);
   // Dan, Dec 25 ~00:01am: vintage PSA 8s/9s rank at the top because
   // they ARE the highest-value cards — era itself scores nothing.
-  const vintageSet = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, setId: "ecard1" });
-  const modernSet = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, setId: "sv3pt5" });
+  const vintageSet = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, latestFetchedAt: null, setId: "ecard1" });
+  const modernSet = heatScoreForSeries("PSA-8", { latestMedianCents: 100_000, latestDay: null, latestFetchedAt: null, setId: "sv3pt5" });
   assert.equal(vintageSet, modernSet);
-  const unknown = heatScoreForSeries("PSA-8", { latestMedianCents: null, latestDay: null, setId: null });
+  const unknown = heatScoreForSeries("PSA-8", { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null });
   assert.ok(Number.isFinite(unknown));
 });
 
@@ -77,30 +77,30 @@ test("seed set: Dan's named cards start at the top, ranked by value/heat among t
   // A seeded $100 PSA 8 outranks an unseeded $10,000 PSA 9 — the seed
   // set is the primary key, value/heat ranks within each group.
   const ordered = orderSeriesByHeat([
-    series({ key: "x::normal", cardId: "x", gradeScope: "PSA-9", signal: { latestMedianCents: 1_000_000, latestDay: "2026-12-02", setId: null } }),
-    series({ key: "ex8-107::normal", cardId: "ex8-107", gradeScope: "PSA-8", signal: { latestMedianCents: 10_000, latestDay: "2026-12-02", setId: "ex8" } }),
-    series({ key: "pop5-16::normal", cardId: "pop5-16", gradeScope: "PSA-9", signal: { latestMedianCents: 500_000, latestDay: "2026-12-02", setId: "pop5" } }),
+    series({ key: "x::normal", cardId: "x", gradeScope: "PSA-9", signal: { latestMedianCents: 1_000_000, latestDay: "2026-12-02", latestFetchedAt: null, setId: null } }),
+    series({ key: "ex8-107::normal", cardId: "ex8-107", gradeScope: "PSA-8", signal: { latestMedianCents: 10_000, latestDay: "2026-12-02", latestFetchedAt: null, setId: "ex8" } }),
+    series({ key: "pop5-16::normal", cardId: "pop5-16", gradeScope: "PSA-9", signal: { latestMedianCents: 500_000, latestDay: "2026-12-02", latestFetchedAt: null, setId: "pop5" } }),
   ]);
   assert.deepEqual(ordered.map((entry) => entry.cardId), ["pop5-16", "ex8-107", "x"]);
   // A whole-set seed (Expedition, Unseen Forces) seeds every card in it.
   const setSeeded = orderSeriesByHeat([
-    series({ key: "y::normal", cardId: "y", gradeScope: "PSA-9", signal: { latestMedianCents: 1_000_000, latestDay: null, setId: null } }),
-    series({ key: "ecard1-99::normal", cardId: "ecard1-99", gradeScope: "raw", signal: { latestMedianCents: 1_000, latestDay: null, setId: "ecard1" } }),
+    series({ key: "y::normal", cardId: "y", gradeScope: "PSA-9", signal: { latestMedianCents: 1_000_000, latestDay: null, latestFetchedAt: null, setId: null } }),
+    series({ key: "ecard1-99::normal", cardId: "ecard1-99", gradeScope: "raw", signal: { latestMedianCents: 1_000, latestDay: null, latestFetchedAt: null, setId: "ecard1" } }),
   ]);
   assert.deepEqual(setSeeded.map((entry) => entry.cardId), ["ecard1-99", "y"]);
 });
 
 test("heat-ordered queue: hottest first, staleness breaks ties, never alphabetical", () => {
   const ordered = orderSeriesByHeat([
-    series({ key: "a::normal", cardId: "a", gradeScope: "raw", signal: { latestMedianCents: 1_000, latestDay: "2026-11-01", setId: null } }),
-    series({ key: "b::normal", cardId: "b", gradeScope: "PSA-9", signal: { latestMedianCents: 500_000, latestDay: "2026-12-02", setId: null } }),
-    series({ key: "c::normal", cardId: "c", gradeScope: "PSA-8", signal: { latestMedianCents: 500_000, latestDay: "2026-11-15", setId: null } }),
+    series({ key: "a::normal", cardId: "a", gradeScope: "raw", signal: { latestMedianCents: 1_000, latestDay: "2026-11-01", latestFetchedAt: null, setId: null } }),
+    series({ key: "b::normal", cardId: "b", gradeScope: "PSA-9", signal: { latestMedianCents: 500_000, latestDay: "2026-12-02", latestFetchedAt: null, setId: null } }),
+    series({ key: "c::normal", cardId: "c", gradeScope: "PSA-8", signal: { latestMedianCents: 500_000, latestDay: "2026-11-15", latestFetchedAt: null, setId: null } }),
   ]);
   assert.deepEqual(ordered.map((entry) => entry.cardId), ["b", "c", "a"]);
   // Equal heat falls to staleness: never refreshed first.
   const tied = orderSeriesByHeat([
-    series({ key: "x::normal", cardId: "x", signal: { latestMedianCents: null, latestDay: "2026-12-02", setId: null } }),
-    series({ key: "y::normal", cardId: "y", signal: { latestMedianCents: null, latestDay: null, setId: null } }),
+    series({ key: "x::normal", cardId: "x", signal: { latestMedianCents: null, latestDay: "2026-12-02", latestFetchedAt: null, setId: null } }),
+    series({ key: "y::normal", cardId: "y", signal: { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null } }),
   ]);
   assert.deepEqual(tied.map((entry) => entry.cardId), ["y", "x"]);
 });

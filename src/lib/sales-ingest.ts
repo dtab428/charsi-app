@@ -16,6 +16,20 @@ import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type Canonica
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
 import { fetchFreeLaneSeries, type FreeLaneDeps, type FreeLaneResult } from "./free-lane-ebay";
+import {
+  claimNextOnDemandEntry,
+  failOnDemandAttempt,
+  getOnDemandLastAttempts,
+  getStoredPrices,
+  isWithinCooldown,
+  markOnDemandFailed,
+  maxInstant,
+  ON_DEMAND_SOURCES,
+  quartileStats,
+  recordOnDemandAttempt,
+  soldGradeFromScope,
+  type OnDemandDeps,
+} from "./sales-ondemand";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import type { PublicCard } from "./types";
 
@@ -637,6 +651,7 @@ async function heatSignalsForPrints(prints: FavoritePrint[], catalog: IndexedCat
     signals.set(`${print.key}::${print.gradeScope}`, {
       latestMedianCents: latest ? latest.medianCents : null,
       latestDay: latest ? latest.day : null,
+      latestFetchedAt: latest ? latest.fetchedAt : null,
       setId: sealed ? sealed.setId : card ? card.set : null,
     });
   }
@@ -665,7 +680,7 @@ export async function refreshHouseSalesForFavorites(deps: HouseSalesDeps & { sto
   const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
   if (prints.length === 0) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const signals = await heatSignalsForPrints(prints, catalog);
-  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })));
+  const sorted = orderSeriesByHeat(prints.map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null } })));
   const target = sorted[0];
   if (!target) return { refreshed: 0, skipped: 0, counts: { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 } };
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
@@ -736,7 +751,7 @@ export async function refreshEbaySalesForFavorites(
   const due = orderSeriesByHeat(
     prints
       .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
-      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
+      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null } })),
   ).slice(0, EBAY_COLLECTOR_PER_RUN);
   const target = due[0];
   if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
@@ -764,11 +779,29 @@ export async function refreshEbaySalesForFavorites(
  * favorite is left to the SoldComps slot (the free lane is
  * card-only). A walled run stores nothing and reports walled:true;
  * the next tick resumes.
+ *
+ * Slice 3a shares the on-demand 12h cooldown with this worker: a
+ * series fetched on-demand (price_history.fetched_at, or the queue
+ * row's last_attempt_at for an empty fetch) is skipped by the next
+ * batch tick even across midnight, where the day-granularity
+ * latestDay check alone would miss a 23:00 on-demand fetch at 01:00.
+ * The one-series-per-tick budget is unchanged.
  */
 export async function refreshFreeLaneSalesForFavorites(
-  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } = {},
+  deps: {
+    fetchFreeLane?: typeof fetchFreeLaneSeries;
+    store?: typeof storeCanonicalSales;
+    certDeps?: CertCheckDeps;
+    freeLaneDeps?: FreeLaneDeps;
+    /** Test seam: wishlist lists, instead of reading the store. */
+    lists?: { userId: string; entries: CollectionEntry[] }[];
+    /** Test seam: last on-demand attempt per "key::scope", instead of reading the queue table. */
+    onDemandAttempts?: (keys: string[]) => Promise<Map<string, string | null>>;
+    /** Test seam: "now" for the 12h cooldown. */
+    now?: () => Date;
+  } = {},
 ): Promise<EbayRefreshSummary> {
-  const lists = await listAllInBucket("wishlists");
+  const lists = deps.lists ?? (await listAllInBucket("wishlists"));
   const entries: CollectionEntry[] = lists.flatMap((list) => list.entries);
   const catalog = getCatalog();
   const prints: FavoritePrint[] = favoritePrintKeys(entries).slice(0, MAX_INGEST_PRINTS);
@@ -779,9 +812,24 @@ export async function refreshFreeLaneSalesForFavorites(
   const due = orderSeriesByHeat(
     prints
       .filter((print) => (signals.get(`${print.key}::${print.gradeScope}`)?.latestDay ?? null) !== today)
-      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, setId: null } })),
-  ).slice(0, EBAY_COLLECTOR_PER_RUN);
-  const target = due[0];
+      .map((print) => ({ ...print, signal: signals.get(`${print.key}::${print.gradeScope}`) ?? { latestMedianCents: null, latestDay: null, latestFetchedAt: null, setId: null } })),
+  );
+  // Shared 12h cooldown (slice 3a): drop any due series fetched
+  // on-demand within the last 12 hours — the later of the
+  // price_history fetch and the queue row's last attempt — before
+  // slicing to the one-series-per-tick budget.
+  const attempts =
+    due.length === 0
+      ? new Map<string, string | null>()
+      : await (deps.onDemandAttempts ?? getOnDemandLastAttempts)(due.map((print) => `${print.key}::${print.gradeScope}`)).catch(
+          () => new Map<string, string | null>(),
+        );
+  const now = deps.now?.() ?? new Date();
+  const cooled = due.filter((print) => {
+    const lastFetched = maxInstant(print.signal.latestFetchedAt, attempts.get(`${print.key}::${print.gradeScope}`) ?? null);
+    return !isWithinCooldown(lastFetched, now);
+  });
+  const target = cooled.slice(0, EBAY_COLLECTOR_PER_RUN)[0];
   if (!target) return { refreshed: 0, skipped: prints.length, counts: empty };
   // Sealed favorites stay with the SoldComps slot — the free lane is card-only.
   if (findSealedProduct(target.cardId)) return { refreshed: 0, skipped: prints.length, counts: empty };
@@ -789,6 +837,77 @@ export async function refreshFreeLaneSalesForFavorites(
   if (!card) return { refreshed: 0, skipped: prints.length, counts: empty };
   const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
   return { refreshed: 1, skipped: prints.length - 1, counts };
+}
+
+/** One drained on-demand entry: 0 when the queue is empty, 1 when an entry was claimed (even when it failed). */
+export type OnDemandDrainResult = {
+  drained: 0 | 1;
+  /** Rows the drain stored, when it ran a fetch. */
+  stored?: number;
+  /** True when the drain stored nothing and the series has no stored rows — the batch SoldComps slot is the only fill left. */
+  gap?: boolean;
+  failed?: boolean;
+  reason?: "unknown-card" | "sealed" | "error";
+};
+
+/**
+ * The on-demand drain (slice 3a): claim one pending queue entry and
+ * fetch it through the free lane, aggregators only
+ * (ON_DEMAND_SOURCES — the eBay public-page lane is batch-only).
+ * Never throws: an empty queue drains 0, a missing card or a sealed
+ * product fails the row without a fetch call, and a throwing fetch
+ * burns one of the row's three attempts. The 12:00 UTC SoldComps
+ * slot is untouched — this never spends SoldComps.
+ */
+export async function drainOnDemandQueue(
+  deps: {
+    fetchFreeLane?: typeof fetchFreeLaneSeries;
+    store?: typeof storeCanonicalSales;
+    certDeps?: CertCheckDeps;
+    freeLaneDeps?: FreeLaneDeps;
+    /** Test seam: catalog, instead of reading the files. */
+    getCatalogFn?: typeof getCatalog;
+    /** On-demand queue/database seams (query, tx, now, stored-price reads). */
+    onDemand?: OnDemandDeps;
+  } = {},
+): Promise<OnDemandDrainResult> {
+  const onDemand = deps.onDemand ?? {};
+  const entry = await claimNextOnDemandEntry(onDemand);
+  if (!entry) return { drained: 0 };
+  const catalog = (deps.getCatalogFn ?? getCatalog)();
+  // A sealed id is a known product, not an unknown card — report it
+  // as sealed so the row fails for the right reason.
+  const sealed = findSealedProduct(entry.cardId);
+  const card = sealed ? null : catalog.cards.find((candidate) => candidate.id === entry.cardId);
+  if (!card) {
+    await markOnDemandFailed(entry, onDemand);
+    return { drained: 1, failed: true, reason: sealed ? "sealed" : "unknown-card" };
+  }
+  try {
+    const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), entry.printSlug, soldGradeFromScope(entry.gradeScope), {
+      fetchFreeLane: deps.fetchFreeLane,
+      store: deps.store,
+      certDeps: deps.certDeps,
+      freeLaneDeps: { ...(deps.freeLaneDeps ?? {}), sources: ON_DEMAND_SOURCES },
+    });
+    const prices = await (onDemand.getStoredPrices ?? getStoredPrices)(entry.printKey, entry.gradeScope).catch(() => []);
+    const stats = quartileStats(prices);
+    await recordOnDemandAttempt(
+      entry,
+      {
+        stored: counts.stored,
+        medianCents: stats?.median ?? null,
+        p25Cents: stats?.p25 ?? null,
+        p75Cents: stats?.p75 ?? null,
+        saleCount: stats?.count ?? 0,
+      },
+      onDemand,
+    );
+    return { drained: 1, stored: counts.stored, gap: counts.stored === 0 && (stats?.count ?? 0) === 0 };
+  } catch {
+    await failOnDemandAttempt(entry, onDemand).catch(() => undefined);
+    return { drained: 1, failed: true, reason: "error" };
+  }
 }
 
 /** The comp summary for one print + grade scope, from stored rows only — the same rows the chart draws. The window runs three years back (§34.5). */
