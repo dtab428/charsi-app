@@ -39,9 +39,10 @@ import type { PublicCard } from "./types";
  * - A sale is attributed to a source only when the page says where
  *   it cleared. Rows with no attributable venue (TCGX mixes eBay +
  *   TCGplayer with no per-row venue) are dropped, never guessed
- *   into the eBay lane. Alt has no SaleSource in the funnel, so
- *   Alt-venue rows are dropped too — same limit the seed loader
- *   hit.
+ *   into the eBay lane. Alt-venue rows store as source "alt" —
+ *   slice 3b added "alt" to SaleSource, so the slice-2 note that
+ *   Alt had no funnel source is stale; the one-line gap was the
+ *   venue mapping below, fixed in slice 3c.
  * - Dedupe identity: the marketplace-native id when the page
  *   publishes one (eBay /itm/ id, PSA APR lot # on an eBay sale),
  *   else a derived id `<venue>:<cardId>:<date>:<scope>:<price>`
@@ -331,7 +332,7 @@ export function ebayItemIdFromHref(href: string | null): string | null {
   return /\/itm\/(\d{8,})/.exec(href)?.[1] ?? null;
 }
 
-/** Pure: a venue word to the SaleSource it maps to, or null when the funnel has no such source (Alt, TCGplayer). */
+/** Pure: a venue word to the SaleSource it maps to, or null when the funnel has no such source (TCGplayer). Slice 3b added "alt" to SaleSource, so Alt-venue rows (Hoshino, CardTrack) store as "alt" — the slice-2 claim that Alt had no funnel source was stale against current main, and this mapping is the one-line gap it left. */
 export function venueToSource(venue: string | null): SaleSource | null {
   if (!venue) return null;
   const lower = venue.toLowerCase();
@@ -339,6 +340,7 @@ export function venueToSource(venue: string | null): SaleSource | null {
   if (lower.includes("fanatics")) return "fanatics";
   if (lower.includes("goldin")) return "goldin";
   if (lower.includes("heritage")) return "heritage";
+  if (lower.includes("alt")) return "alt";
   return null;
 }
 

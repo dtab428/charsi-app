@@ -322,7 +322,7 @@ test("ingestHouseSalesForCard fetches all three houses and stores the usable row
       }) as never,
     },
   );
-  assert.deepEqual(counts, { goldin: 1, fanatics: 1, heritage: 1, dropped: 0 });
+  assert.deepEqual(counts, { goldin: 1, fanatics: 1, heritage: 1, dropped: 0, newestSoldAt: "2026-12-20T04:00:00.000Z" });
   assert.equal(stored.length, 3);
   assert.equal(stored[0]?.sales[0]?.allInPriceCents, 12_200);
   assert.equal(stored[1]?.sales[0]?.certNumber, "20368562");
@@ -343,7 +343,7 @@ test("ingestHouseSalesForCard degrades per house: one failing house never fails 
       store: (async () => ({ stored: 0, dropped: 0, perSource: {} })) as never,
     },
   );
-  assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 0 });
+  assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 0, newestSoldAt: null });
 });
 
 test("canonicalSaleFromSold: an eBay sale maps onto the canonical record, uncerted and unverified", () => {
@@ -441,7 +441,7 @@ test("storeCanonicalSales writes provenance in the 037 column set", async () => 
       return { stored: sales.length, dropped: 0, perSource: { soldcomps: sales.length } };
     }) as never,
   });
-  assert.deepEqual(counts, { stored: 1, dropped: 0, walled: false, configured: true });
+  assert.deepEqual(counts, { stored: 1, dropped: 0, walled: false, configured: true, newestSoldAt: "2026-12-01T12:00:00Z" });
   assert.equal(stored[0]?.[0]?.source, "soldcomps");
   assert.equal(stored[0]?.[0]?.allInPriceCents, 25_000);
 
@@ -449,12 +449,12 @@ test("storeCanonicalSales writes provenance in the 037 column set", async () => 
     fetchSold: (async () => ({ configured: true as const, medianCents: null, p25Cents: null, p75Cents: null, count: 0, items: [], walled: true })) as never,
     store: (async () => { throw new Error("must not store on a wall"); }) as never,
   });
-  assert.deepEqual(walled, { stored: 0, dropped: 0, walled: true, configured: true });
+  assert.deepEqual(walled, { stored: 0, dropped: 0, walled: true, configured: true, newestSoldAt: null });
 
   const unconfigured = await ingestEbaySalesForCard(dragonite(), null, { company: "PSA", grade: "8" }, {
     fetchSold: (async () => ({ configured: false as const })) as never,
   });
-  assert.deepEqual(unconfigured, { stored: 0, dropped: 0, walled: false, configured: false });
+  assert.deepEqual(unconfigured, { stored: 0, dropped: 0, walled: false, configured: false, newestSoldAt: null });
 });
 
 test("ingestHouseSalesForCard throws out a cert mismatch and keeps the rest", async () => {
@@ -484,6 +484,6 @@ test("ingestHouseSalesForCard throws out a cert mismatch and keeps the rest", as
       return { stored: sales.length, dropped: 0, perSource: {} };
     }) as never,
   });
-  assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 1 });
+  assert.deepEqual(counts, { goldin: 0, fanatics: 0, heritage: 0, dropped: 1, newestSoldAt: "2026-12-19T04:00:00.000Z" });
   assert.equal(stored.length, 0);
 });
