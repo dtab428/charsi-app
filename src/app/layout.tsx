@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Instrument_Serif } from "next/font/google";
 import { CurrencyProvider } from "@/components/currency";
 import { SiteFooter } from "@/components/site-footer";
@@ -20,6 +20,12 @@ const serif = Instrument_Serif({
 export const metadata: Metadata = {
   title: "Charsi",
   description: "Lay down a Pokémon card list. Pull the pictures, then open the market around each card.",
+};
+
+// Brand slice (Dec 25): mobile browser chrome matches the forge-dark
+// tile the favicon sits on.
+export const viewport: Viewport = {
+  themeColor: "#14110e",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
