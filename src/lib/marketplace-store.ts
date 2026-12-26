@@ -682,10 +682,19 @@ export async function createListing(input: {
     // Auctions are quantity 1, always.
     quantity = 1;
   }
+  // ends_at: no CASE here, on purpose. The old form was
+  // `CASE WHEN $19 IS NULL THEN NULL ELSE now() + ($19 || ' days')::interval END`,
+  // and a bare `$19 IS NULL` in the CASE condition leaves Postgres
+  // unable to infer the parameter's type (42P08 "could not determine
+  // data type of parameter $19") — every createListing call failed,
+  // which is what killed all Discord-pull drafts on Dec 25. NULL
+  // arithmetic already yields NULL, so a null durationDays lands a
+  // null ends_at with no CASE; `$19::int` gives the parser the
+  // explicit type the bare parameter never had.
   const row = await dbOne<ListingRow>(
     `INSERT INTO listings
        (seller_id, seller_name, seller_avatar, card_id, print_slug, kind, company, grade, wear, quantity, price_cents, currency, notes, status, photos, cert_number, source, origin_ref, listing_type, ends_at, starting_bid_cents)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, $13, $14, $15, $16, $17, $18, CASE WHEN $19 IS NULL THEN NULL ELSE now() + ($19 || ' days')::interval END, $20)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'USD', $12, $13, $14, $15, $16, $17, $18, now() + ($19::int * interval '1 day'), $20)
      RETURNING ${LISTING_COLS}`,
     [
       input.sellerId,
