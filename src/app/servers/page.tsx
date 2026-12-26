@@ -57,6 +57,9 @@ export default async function ServersPage() {
                 <div className="flex items-center gap-3">
                   <ServerIcon name={server.name} iconUrl={iconUrl} className="h-10 w-10 rounded-xl text-xl" />
                   <span className="font-serif text-xl leading-tight">{server.name}</span>
+                  {server.botRemovedAt ? (
+                    <span className="ml-auto shrink-0 rounded-full border border-amber-400/40 bg-amber-950/40 px-2 py-0.5 text-xs text-amber-200">Bot removed</span>
+                  ) : null}
                 </div>
                 <p className="mt-3 text-sm text-[#b3a694]">{resolveCategories(server).map(categoryLabel).join(" · ")}</p>
               </Link>

@@ -3,13 +3,15 @@ import Link from "next/link";
 import { Check, Download, Plus, Save, Trash2, X } from "lucide-react";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/account-menu";
+import { ChannelName } from "@/components/channel-name";
 import { PaymentMethodPicker } from "@/components/payment-method-picker";
 import { BillingModeBadge } from "@/components/billing-mode-badge";
 import { Tooltip } from "@/components/tooltip";
 import { backfillSummary, listBackfillRuns, type BackfillRun } from "@/lib/discord-backfill";
-import { fetchGuildMember } from "@/lib/discord-guild";
+import { fetchGuildChannels, fetchGuildMember } from "@/lib/discord-guild";
 import { billingLabel, canManageServer, getGuildConfig, listMonitoredChannels } from "@/lib/guild-config";
 import { listSavedPaymentMethods, type SavedPaymentMethod } from "@/lib/saved-payment-methods";
+import { firstChargeDateLabel } from "@/lib/server-subscription";
 import { currentUser } from "@/lib/session";
 import { stripePublishableKey, stripeStatus } from "@/lib/stripe";
 
@@ -19,16 +21,18 @@ const FIELD = "w-full rounded-lg border border-white/10 bg-[#1c1814] px-2.5 py-2
 const LABEL = "mb-1 block text-xs font-medium tracking-wide text-[#b3a694] uppercase";
 
 /**
- * Storefront settings (slice 11): the server owner and its mods manage
- * branding and monitored channels. Custom domain is a paid-tier feature
- * — later, not here. Plan & billing lives here too (migration 039):
- * the owner can cancel the $19/month plan at the end of its paid
- * period, with a confirm step that says plainly what happens next.
- * The Cancel plan action is unmissable — a full-width danger button,
- * not a small link (Dan Dec 25, ~03:50am). Saved cards live here
- * too (migration 043): add, remove, set default. Removing the
- * server (unenlist, from the account page) is the separate,
- * immediate path — it ends the plan at once.
+ * Storefront settings (slice 11): the stakeholder who enlisted the
+ * server manages branding and monitored channels — staff roles do not
+ * manage (Dec 25 final model: only the stakeholder). Custom domain is
+ * a paid-tier feature — later, not here. Plan & billing lives here too
+ * (migration 039): the stakeholder can cancel the $19/month plan at
+ * the end of its paid period, with a confirm step that says plainly
+ * what happens next. The Cancel plan action is unmissable — a
+ * full-width danger button, not a small link (Dan Dec 25, ~03:50am).
+ * Saved cards live here too (migration 043): add, remove, set
+ * default. Removing the server (unenlist, from My servers) is the
+ * separate, immediate path — it ends the plan at once and removes all
+ * of the server's content.
  */
 export default async function StorefrontSettingsPage({
   params,
@@ -46,6 +50,13 @@ export default async function StorefrontSettingsPage({
   const member = user ? await fetchGuildMember(guildId, user.id).catch(() => null) : null;
   const canManage = user ? canManageServer(user.id, config, member?.roles ?? null) : false;
   const channels = canManage ? await listMonitoredChannels(guildId).catch(() => []) : [];
+  // Channel names for the monitored list and the backfill checklist
+  // (My servers flow): raw ids are unreadable. Best-effort — an
+  // unreadable channel still shows its id.
+  const channelNames = new Map<string, string>();
+  if (canManage) {
+    for (const channel of await fetchGuildChannels(guildId).catch(() => [])) channelNames.set(channel.id, channel.name);
+  }
   const backfillRuns: BackfillRun[] = canManage ? await listBackfillRuns(guildId).catch(() => []) : [];
   // Saved cards for the Plan & billing section (migration 043).
   let savedCards: SavedPaymentMethod[] = [];
@@ -53,7 +64,9 @@ export default async function StorefrontSettingsPage({
     savedCards = await listSavedPaymentMethods(user.id).catch(() => []);
   }
   const publishableKey = stripePublishableKey();
+  const firstChargeDate = firstChargeDateLabel();
   const saved = query.saved === "1";
+  const subscriptionDone = query.subscription === "done";
   const error = typeof query.error === "string" ? query.error : null;
   const cancelled = query.cancelled === "1";
   const confirmCancel = query.cancel === "confirm";
@@ -81,6 +94,11 @@ export default async function StorefrontSettingsPage({
           </p>
         </div>
         {saved ? <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#ecd0ab]">Settings saved.</p> : null}
+        {subscriptionDone ? (
+          <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#ecd0ab]">
+            Subscription set up — the $19/month subscription is in place (30-day trial, then $19/month).
+          </p>
+        ) : null}
         {cancelled ? (
           <p className="rounded-lg border border-white/10 bg-[#1c1814] p-3 text-sm text-[#ecd0ab]">
             Plan cancelled — your storefront stays live until {cancelEndLabel}. The $19/month stops after that.
@@ -96,8 +114,8 @@ export default async function StorefrontSettingsPage({
           </p>
         ) : !canManage ? (
           <p className="rounded-2xl border border-white/10 bg-[#1c1814] p-4 text-sm">
-            Only the server owner or a staff role can manage this storefront. If you are the owner, make sure you signed in with the
-            Discord account that owns the server.
+            Only the stakeholder who enlisted this server can manage it. If you enlisted it, make sure you signed in with the Discord
+            account that did.
           </p>
         ) : (
           <>
@@ -127,15 +145,20 @@ export default async function StorefrontSettingsPage({
                   The card on file for this plan — it is charged $19/month from the end of the trial, and it is the card the
                   subscription renews on. Charsi never sees the number, only the last 4 digits.
                 </p>
-                <PaymentMethodPicker publishableKey={publishableKey} initialCards={savedCards} mode="manage" />
+                {config.billingStatus === "pilot" ? (
+                  <p className="text-sm text-[#b3a694]">No plan to charge yet — the card is picked in the subscription setup below.</p>
+                ) : (
+                  <PaymentMethodPicker publishableKey={publishableKey} initialCards={savedCards} mode="manage" />
+                )}
               </div>
               {config.billingStatus === "active" || config.billingStatus === "past_due" ? (
                 confirmCancel ? (
                   <div className="rounded-xl border border-white/10 p-3">
                     <p className="text-sm font-medium text-[#f3ecdf]">Cancel this plan?</p>
                     <p className="mt-1 text-sm text-[#b3a694]">
-                      Your storefront stays live until {cancelEndLabel}. After that the storefront goes inactive and the $19/month stops —
-                      nothing is charged for cancelling. Your listings stay saved, and you can resubscribe anytime from the join flow.
+                      Your storefront stays live until {cancelEndLabel}. After that the storefront goes inactive, the $19/month stops,
+                      and the server&apos;s content is removed — its listings leave the marketplace and its digests are deleted. Nothing
+                      is charged for cancelling. You can re-enlist anytime from the join flow, as a fresh server.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <form method="post" action={`/api/servers/${config.guildId}/subscription/cancel`}>
@@ -164,23 +187,30 @@ export default async function StorefrontSettingsPage({
               ) : null}
               {config.billingStatus === "canceling" ? (
                 <p className="text-sm text-[#b3a694]">
-                  Your plan ends on {cancelEndLabel}. The $19/month stops after that — no further charge. Your listings stay saved, and you can
-                  resubscribe anytime from the join flow.
+                  Your plan ends on {cancelEndLabel}. The $19/month stops after that — no further charge. When it ends, the
+                  server&apos;s content is removed — its listings leave the marketplace and its digests are deleted. You can re-enlist
+                  anytime from the join flow, as a fresh server.
                 </p>
               ) : null}
               {config.billingStatus === "pilot" ? (
-                <p className="text-sm text-[#b3a694]">
-                  There is no paid plan to cancel yet — the free pilot is still running. Set up the subscription from{" "}
-                  <Link href={`/servers/join?step=4&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
-                    the join flow
-                  </Link>
-                  .
-                </p>
+                <form method="post" action={`/api/servers/${config.guildId}/subscription`} className="flex flex-col gap-3 border-t border-white/10 pt-3">
+                  <input type="hidden" name="returnTo" value={`/servers/${config.guildId}/settings`} />
+                  <h3 className="text-sm font-medium text-[#ecd0ab]">Set up the $19/month subscription</h3>
+                  <p className="text-sm text-[#f3ecdf]">
+                    The free 30-day pilot needs a card on file before it starts — pick a saved card or add a new one below.
+                  </p>
+                  <p className="text-sm text-[#b3a694]">
+                    {stripe === "test"
+                      ? `Nothing is charged until ${firstChargeDate}. Billing starts automatically then — $19/month — unless you cancel before.`
+                      : "Set up the plan now so billing starts when the pilot ends — no live payment until live keys are connected."}
+                  </p>
+                  <PaymentMethodPicker publishableKey={publishableKey} initialCards={savedCards} mode="pick" submitLabel="Set up the $19/month subscription" />
+                </form>
               ) : null}
               {config.billingStatus === "cancelled" ? (
                 <p className="text-sm text-[#b3a694]">
-                  This plan is cancelled. Resubscribe anytime from{" "}
-                  <Link href={`/servers/join?step=4&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
+                  This plan is cancelled, and the server&apos;s content was removed when it ended. Re-enlist anytime from{" "}
+                  <Link href={`/servers/join?step=3&guild=${config.guildId}`} className="text-[#ecd0ab] hover:underline">
                     the join flow
                   </Link>
                   .
@@ -250,8 +280,7 @@ export default async function StorefrontSettingsPage({
                     .filter((channel) => channel.enabled)
                     .map((channel) => (
                       <li key={channel.channelId} className="flex items-center justify-between gap-2 text-sm">
-                        <span className="font-mono text-xs">{channel.channelId}</span>
-                        <span className="text-[#b3a694]">{channel.kind}</span>
+                        <ChannelName name={channelNames.get(channel.channelId) ?? channel.channelId} channelId={channel.channelId} kind={channel.kind} />
                         <form method="post" action={`/api/servers/${config.guildId}/settings`}>
                           <input type="hidden" name="removeChannels" value={channel.channelId} />
                           <button type="submit" className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-xs hover:underline">
@@ -290,8 +319,7 @@ export default async function StorefrontSettingsPage({
                         .map((channel) => (
                           <label key={channel.channelId} className="flex cursor-pointer items-center gap-2 text-sm">
                             <input type="checkbox" name="channelIds" value={channel.channelId} className="accent-[#d4a574]" />
-                            <span className="font-mono text-xs">{channel.channelId}</span>
-                            <span className="text-[#b3a694]">{channel.kind}</span>
+                            <ChannelName name={channelNames.get(channel.channelId) ?? channel.channelId} channelId={channel.channelId} kind={channel.kind} />
                           </label>
                         ))}
                     </div>

@@ -1,7 +1,9 @@
 import { getCatalog } from "@/lib/catalog";
 import { processPendingBackfills } from "@/lib/discord-backfill";
+import { fetchGuildPresence } from "@/lib/discord-guild";
 import { discordScrapeConfigured, fetchChannelMessages, newestMessageId } from "@/lib/discord-scrape";
 import { buildPullRunStats, finishPullRun, listEnabledChannels, listImportedMessageIds, markChannelSeen, startPullRun } from "@/lib/discord-scrape-store";
+import { markBotRemoved } from "@/lib/guild-config";
 import { importDiscordPost, sendWishlistDMsForDrafts } from "@/lib/discord-import-run";
 import { cronGuard, dbErrorResponse, noStore } from "@/lib/market-guard";
 import { appOrigin } from "@/lib/session";
@@ -76,6 +78,9 @@ export function pullBudgetExceeded(startedAt: number, now: number, budgetMs: num
   return now - startedAt > budgetMs;
 }
 
+/** The per-channel error when the bot was kicked from the guild (Dec 25: never lose eyes on an enlisted server). */
+export const BOT_REMOVED_ERROR = "The Charsi bot was removed from this server in Discord — re-add it to resume reading.";
+
 type ChannelSummary = {
   channelId: string;
   guildId: string;
@@ -108,6 +113,13 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   const summary: ChannelSummary[] = [];
   const runId = await startPullRun();
+  // Guilds the bot was kicked from, found this run — every channel
+  // in one fails the same way, so the rest are skipped without a
+  // fetch each. `presenceChecked` is the once-per-guild-per-run
+  // probe: only a 404 ("not-in") marks a server bot-removed, never
+  // a stale token or a blip (fetchGuildPresence's contract).
+  const botGoneGuilds = new Set<string>();
+  const presenceChecked = new Set<string>();
   // Set when the time budget stops the run early: remaining channels
   // and backfills wait for the next run, and the row records the
   // partial run instead of looking complete.
@@ -137,6 +149,12 @@ export async function GET(request: Request) {
         continue;
       }
       let fetched;
+      // A guild already found bot-less this run fails every channel
+      // the same way — record it without another Discord call.
+      if (botGoneGuilds.has(channel.guildId)) {
+        channelSummary.error = BOT_REMOVED_ERROR;
+        continue;
+      }
       try {
         fetched = await fetchChannelMessages(channel.channelId, { after: channel.lastMessageId ?? undefined });
       } catch {
@@ -146,6 +164,18 @@ export async function GET(request: Request) {
       }
       if (!fetched.ok) {
         channelSummary.error = fetched.error ?? "Discord did not return the channel history.";
+        // A failed channel read may mean the bot was kicked from the
+        // guild — probe once per guild per run. A timeout above does
+        // not probe: a blip is not a kick.
+        if (!presenceChecked.has(channel.guildId)) {
+          presenceChecked.add(channel.guildId);
+          const presence = await fetchGuildPresence(channel.guildId).catch(() => "unknown" as const);
+          if (presence === "not-in") {
+            botGoneGuilds.add(channel.guildId);
+            await markBotRemoved(channel.guildId).catch(() => false);
+            channelSummary.error = BOT_REMOVED_ERROR;
+          }
+        }
         continue;
       }
       if (fetched.contentEmpty) contentEmpty = true;
