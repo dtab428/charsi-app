@@ -9,7 +9,7 @@ import { isSnowflake } from "./discord-scrape";
  * itself; Charsi reads that property from the Discord API (member
  * roles) and shows it. A role badge is earned standing imported from
  * the server — never sold, never a Charsi invention — and it is always
- * labeled by the source server, like imported reputation (§30).
+ * labeled by the source server, like imported standing (§30).
  *
  * This is a separate badge source from the slice-12 Charsi-side Seller
  * badge (seller-badge.ts: account age + attestation, one row per user
@@ -262,8 +262,8 @@ async function listEnlistedGuilds(): Promise<EnlistedGuild[]> {
 
 /**
  * Sync one user's badge in one guild: read their member roles from
- * Discord (the same bot-token REST read the reputation score uses),
- * resolve the tier, and write the snapshot + the check row. A member
+ * Discord (the same bot-token REST read role badges use), resolve
+ * the tier, and write the snapshot + the check row. A member
  * with no matching role loses the badge row for that guild — roles
  * are read live, so a removed role stops showing. Throws only when
  * the DB write itself fails; a Discord failure (or an unset bot

@@ -26,15 +26,14 @@ function deps(overrides: Partial<AnnouncementDeps> = {}): { deps: AnnouncementDe
   const base: AnnouncementDeps = {
     channels: async () => [{ guildId: "1169678288780804176", channelId: "1584680973507891260" }],
     sellerNameConsented: async () => false,
-    reputation: async () => ({
-      score: 82,
-      band: "Trusted",
+    feedback: async () => ({
       completedSales: 12,
       disputes: 0,
       refunds: 0,
+      feedbackCount: 12,
+      feedbackScore: 12,
+      positivePercent: 100,
       accountAgeDays: 400,
-      rolesCounted: false,
-      breakdown: { sales: 40, disputes: 30, accountAge: 10, roles: 2 },
     }),
     send: async (channelId) => {
       sent.push({ channelId });
@@ -84,7 +83,7 @@ describe("announceSale", () => {
     assert.match(seen[1] ?? "", /sold by Dan/);
   });
 
-  it("shows the seller reputation only alongside a consented name", async () => {
+  it("shows the seller feedback only alongside a consented name", async () => {
     const fields: unknown[] = [];
     const { deps: d } = deps({
       sellerNameConsented: async () => true,
@@ -94,8 +93,8 @@ describe("announceSale", () => {
       },
     });
     await announceSale(announcement(), d);
-    assert.equal((fields[0] as { name: string }[] | undefined)?.[0]?.name, "Seller reputation");
-    assert.match((fields[0] as { value: string }[] | undefined)?.[0]?.value ?? "", /Reputation 82 · Trusted/);
+    assert.equal((fields[0] as { name: string }[] | undefined)?.[0]?.name, "Seller feedback");
+    assert.match((fields[0] as { value: string }[] | undefined)?.[0]?.value ?? "", /100% positive feedback · 12 feedback/);
   });
 
   it("never throws — a failed send is reported, not raised", async () => {

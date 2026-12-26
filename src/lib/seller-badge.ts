@@ -1,5 +1,5 @@
 import { dbOne, dbQuery, isDbNotSetupError } from "./db";
-import { discordAccountAgeDays } from "./reputation";
+import { discordAccountAgeDays } from "./seller-feedback";
 
 /**
  * Seller badge (slice 12, spec §16.3, §17.3). A Seller badge after a
@@ -12,7 +12,7 @@ import { discordAccountAgeDays } from "./reputation";
  * purpose): the seller's Discord account is at least 30 days old AND
  * they attest — one click — that the card is theirs to sell and they
  * agree to Charsi's seller terms. Account age comes from the Discord
- * snowflake itself (reputation.ts), so no lookup is needed; the
+ * snowflake itself (seller-feedback.ts), so no lookup is needed; the
  * attestation is the seller's own word, not Charsi's claim. A badge
  * is a trust signal, never a guarantee — same honesty rule as the
  * slice-9 timestamp badge.
