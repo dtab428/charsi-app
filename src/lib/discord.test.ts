@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { buildAlertDMComponents, buildAlertDMContent, buildAlertDMEmbeds, buildAlertDMLead, buildListingFeedEmbed, createGuildTextChannel, discordConfigured, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
+import { buildAlertDMComponents, buildAlertDMContent, buildAlertDMEmbeds, buildAlertDMLead, buildListingFeedEmbed, createGuildTextChannel, discordConfigured, editChannelMessage, sendChannelMessage, sendDiscordDM, verifyDiscordInteraction, type DiscordEmbed } from "./discord";
 import type { AlertListing } from "./email";
 
 // Discord bot transport (slice 1: DM alerts; slice 2: interaction
@@ -286,7 +286,7 @@ describe("sendChannelMessage", () => {
     const result = await sendChannelMessage("123456789", [{ title: "Drop live" }], [
       { type: 1, components: [{ type: 2, style: 1, label: "Claim one", custom_id: "claim:abc" }] },
     ]);
-    assert.deepEqual(result, { configured: true, ok: true });
+    assert.deepEqual(result, { configured: true, ok: true, messageId: "msg-1" });
     assert.equal(calls.length, 1);
     assert.match(calls[0]?.url ?? "", /\/channels\/123456789\/messages$/);
     assert.match(calls[0]?.body ?? "", /Drop live/);
@@ -310,7 +310,7 @@ describe("sendChannelMessage", () => {
     status = 200;
     calls = [];
     const result = await sendChannelMessage("123456789", [{ title: "Pop count" }], undefined, "Karen's Umbreon PSA 8: 42 graded");
-    assert.deepEqual(result, { configured: true, ok: true });
+    assert.deepEqual(result, { configured: true, ok: true, messageId: "msg-1" });
     assert.equal(calls.length, 1);
     assert.match(calls[0]?.body ?? "", /Karen's Umbreon PSA 8: 42 graded/);
   });
@@ -320,8 +320,66 @@ describe("sendChannelMessage", () => {
     status = 200;
     calls = [];
     const result = await sendChannelMessage("123456789", [], undefined, "hello");
-    assert.deepEqual(result, { configured: true, ok: true });
+    assert.deepEqual(result, { configured: true, ok: true, messageId: "msg-1" });
     assert.match(calls[0]?.body ?? "", /"content":"hello"/);
+  });
+});
+
+describe("editChannelMessage", () => {
+  const realFetch = globalThis.fetch;
+  let calls: { url: string; method?: string; body: string }[] = [];
+  let status = 200;
+
+  before(() => {
+    globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body ?? "" });
+      return { ok: status === 200, status, json: async () => ({ id: "msg-1" }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+
+  it("reports unconfigured without a token and never fetches", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    calls = [];
+    const result = await editChannelMessage("123456789", "987654321098765432", [], undefined, "hello");
+    assert.deepEqual(result, { configured: false, ok: false });
+    assert.equal(calls.length, 0);
+  });
+
+  it("PATCHes the same message with the new content and keeps its id", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await editChannelMessage("123456789", "987654321098765432", [], undefined, "Watching this listing.");
+    assert.deepEqual(result, { configured: true, ok: true, messageId: "987654321098765432" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.method, "PATCH");
+    assert.match(calls[0]?.url ?? "", /\/channels\/123456789\/messages\/987654321098765432$/);
+    assert.match(calls[0]?.body ?? "", /Watching this listing/);
+  });
+
+  it("a 404 means the message is gone, and a bad id never fetches", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 404;
+    calls = [];
+    const gone = await editChannelMessage("123456789", "987654321098765432", [], undefined, "hello");
+    assert.equal(gone.ok, false);
+    const badId = await editChannelMessage("123456789", "not-a-message", [], undefined, "hello");
+    assert.equal(badId.ok, false);
+    assert.equal(calls.length, 1);
+  });
+
+  it("refuses an empty edit", async () => {
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    status = 200;
+    calls = [];
+    const result = await editChannelMessage("123456789", "987654321098765432", []);
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 0);
   });
 });
 

@@ -1,7 +1,8 @@
-import { sendChannelMessage } from "./discord";
+import { editChannelMessage, sendChannelMessage } from "./discord";
 import { fetchChannelMessage } from "./discord-scrape";
 import { createMemoryListingFlowStore, type ListingFlowStore } from "./discord-listing-flow";
 import { detectNaturalIntent, formatNaturalReply, runNaturalLanguage, stripBotAddressing, type NaturalDeps } from "./discord-nl";
+import { detectListingWatchIntent } from "./ebay-listing-watch";
 
 /**
  * Natural-language replies on the gateway (Dan, Dec 24 ~11:52pm) —
@@ -58,6 +59,8 @@ export type GatewayNlDeps = {
   fetchMessageFn: typeof fetchChannelMessage;
   runNlFn: (text: string, userId: string | null, deps: NaturalDeps, context: Parameters<typeof runNaturalLanguage>[3]) => ReturnType<typeof runNaturalLanguage>;
   sendFn: typeof sendChannelMessage;
+  /** Edit for the progress→result flow; defaults to the real editChannelMessage. */
+  editFn?: typeof editChannelMessage;
   /** Defaults to a fresh in-memory store per call — pass the worker's shared one in production. */
   flowStore?: ListingFlowStore;
 };
@@ -66,6 +69,7 @@ export const defaultGatewayNlDeps: GatewayNlDeps = {
   fetchMessageFn: fetchChannelMessage,
   runNlFn: (text, userId, deps, context) => runNaturalLanguage(text, userId, deps, context),
   sendFn: sendChannelMessage,
+  editFn: editChannelMessage,
 };
 
 export async function handleGatewayNaturalLanguage(
@@ -117,7 +121,18 @@ export async function handleGatewayNaturalLanguage(
   }
   if (!question) return { outcome: "ignored-not-addressed" };
 
+  // A listing watch pulls from eBay, which takes seconds — the user
+  // sees "Pulling that listing from eBay…" first, and the same
+  // message becomes the extracted details when the pull lands (or
+  // the specific reason it failed), instead of a bare spinner or a
+  // second message. If the edit fails the reply goes out fresh.
+  let progressMessageId: string | undefined;
+  const editFn = deps.editFn ?? editChannelMessage;
   try {
+    if (detectListingWatchIntent(question)) {
+      const progress = await deps.sendFn(event.channel_id, [], undefined, "Pulling that listing from eBay…").catch(() => ({ ok: false as const }));
+      if (progress.ok) progressMessageId = progress.messageId;
+    }
     const nl = await deps.runNlFn(question, authorId, {}, {
       seller: {
         userId: authorId,
@@ -132,6 +147,10 @@ export async function handleGatewayNaturalLanguage(
       origin: input.origin,
     });
     const reply = formatNaturalReply(nl, input.origin, authorId);
+    if (progressMessageId) {
+      const edited = await editFn(event.channel_id, progressMessageId, reply.embeds ?? [], reply.components, reply.content).catch(() => ({ ok: false as const }));
+      if (edited.ok) return { outcome: "replied" };
+    }
     const sent = await deps.sendFn(event.channel_id, reply.embeds ?? [], reply.components, reply.content);
     if (!sent.ok) return { outcome: "reply-failed", error: sent.error ?? "Discord did not send the reply." };
     return { outcome: "replied" };
@@ -140,6 +159,10 @@ export async function handleGatewayNaturalLanguage(
       error instanceof RangeError
         ? "Keep it to one question — I take a single question at a time."
         : "Something went wrong looking that up — try /popcount or /ask.";
+    if (progressMessageId) {
+      const edited = await editFn(event.channel_id, progressMessageId, [], undefined, fallback).catch(() => ({ ok: false as const }));
+      if (edited.ok) return { outcome: "replied" };
+    }
     const sent = await deps.sendFn(event.channel_id, [], undefined, fallback).catch(() => ({ ok: false as const }));
     if (!sent.ok) return { outcome: "reply-failed", error: "Discord did not send the reply." };
     return { outcome: "replied" };

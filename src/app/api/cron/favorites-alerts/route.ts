@@ -38,6 +38,8 @@ import { appOrigin } from "@/lib/session";
 import { finalizeExpiredAuctions, sendReservedReminder } from "@/lib/auction-notify";
 import { isAuctionsNotSetupError, listReservedAuctions } from "@/lib/auction-store";
 import { sweepStaleReservations } from "@/lib/order-store";
+import { pollEbayListingWatches } from "@/lib/ebay-listing-watch";
+import { defaultListingWatchStore } from "@/lib/ebay-listing-watch-store";
 
 /**
  * Vercel Cron: notify users about new listings for their favorited cards.
@@ -108,6 +110,30 @@ export async function GET(request: Request) {
       if (!isAuctionsNotSetupError(error)) throw error;
       auctionsSkipped = true;
     }
+    // Listing-watch pass: one light Browse API check per active
+    // eBay listing watch (at most 10 a run, ending-soonest first),
+    // DM before it ends, when the bid passes the watcher's max, and
+    // the result when it ends. Best-effort — a missing migration 054
+    // skips quietly, one bad watch never fails the favorites run,
+    // and an eBay wall stops the pass instead of hammering. Runs even
+    // when no delivery channel is configured, so ended watches still
+    // close on time.
+    let watchChecked = 0;
+    let watchAlerted = 0;
+    let watchClosed = 0;
+    let watchSkipped = false;
+    try {
+      const polled = await pollEbayListingWatches({
+        store: defaultListingWatchStore,
+        notify: (input) => emitNotification(input, origin),
+      });
+      watchChecked = polled.checked;
+      watchAlerted = polled.alerted;
+      watchClosed = polled.closed;
+      watchSkipped = polled.error != null;
+    } catch {
+      watchSkipped = true;
+    }
     const users = await listEnabledAlertUsers(50);
     // Delivery needs at least one channel: email (ReSend) or Discord DMs
     // (bot token). With neither configured the scan is pointless, so the
@@ -125,6 +151,10 @@ export async function GET(request: Request) {
         reservationsReleased,
         dmSent: 0,
         dmFailed: 0,
+        watchChecked,
+        watchAlerted,
+        watchClosed,
+        watchSkipped,
       });
     }
     const channels = await getAlertChannels(users.map((user) => user.userId));
@@ -345,7 +375,7 @@ export async function GET(request: Request) {
         skipped += 1;
       }
     }
-    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased, dmSent, dmFailed });
+    return Response.json({ sent, users: users.length, skipped, unconfigured: false, ebayChecked, auctionsClosed, auctionReminders, auctionsSkipped, reservationsReleased, dmSent, dmFailed, watchChecked, watchAlerted, watchClosed, watchSkipped });
   } catch (error) {
     return dbErrorResponse(error);
   }

@@ -45,6 +45,8 @@ export type DiscordSendResult = {
   configured: boolean;
   ok: boolean;
   error?: string;
+  /** The Discord message id, when the send landed — the caller needs it to edit the message later (listing-watch progress → result). */
+  messageId?: string;
 };
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -273,7 +275,43 @@ export async function sendChannelMessage(
       signal: AbortSignal.timeout(10000),
     });
     if (!send.ok) return { configured: true, ok: false, error: channelError(send.status) };
-    return { configured: true, ok: true };
+    const sent = (await send.json().catch(() => null)) as { id?: unknown } | null;
+    return { configured: true, ok: true, messageId: typeof sent?.id === "string" ? sent.id : undefined };
+  } catch {
+    return { configured: true, ok: false, error: "Discord did not answer in time." };
+  }
+}
+
+/**
+ * Edit a channel message the bot sent (listing-watch progress →
+ * result: "Pulling that listing from eBay…" becomes the extracted
+ * details, in place, instead of a second message). Same never-throw
+ * shape as sendChannelMessage. A 404 means the message is gone —
+ * the caller sends a fresh one instead.
+ */
+export async function editChannelMessage(
+  channelId: string,
+  messageId: string,
+  embeds: DiscordEmbed[],
+  components?: DiscordComponent[],
+  content?: string,
+): Promise<DiscordSendResult> {
+  const token = process.env.DISCORD_BOT_TOKEN?.trim();
+  if (!token) return { configured: false, ok: false };
+  if (!/^[0-9]{5,25}$/.test(channelId) || !/^[0-9]{5,25}$/.test(messageId)) {
+    return { configured: true, ok: false, error: "Not a Discord channel or message id." };
+  }
+  const text = content?.trim() ? content.trim().slice(0, 2000) : undefined;
+  if (embeds.length === 0 && (components ?? []).length === 0 && !text) return { configured: true, ok: false, error: "Nothing to send." };
+  try {
+    const edited = await fetch(`${DISCORD_API}/channels/${channelId}/messages/${messageId}`, {
+      method: "PATCH",
+      headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...(text ? { content: text } : {}), embeds, ...(components ? { components } : {}) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!edited.ok) return { configured: true, ok: false, error: channelError(edited.status) };
+    return { configured: true, ok: true, messageId };
   } catch {
     return { configured: true, ok: false, error: "Discord did not answer in time." };
   }

@@ -271,3 +271,112 @@ describe("naturalLeadLine — human voice over the facts (Dan, Dec 25 ~01:30am)"
     assert.equal(gradeText(null), "");
   });
 });
+
+describe("watch-listing intent (Dec 25 ~11:03pm — watch one eBay auction)", () => {
+  const LINK = "https://www.ebay.com/itm/117581193435";
+  const canned = {
+    ok: true as const,
+    watch: {
+      id: "watch-1",
+      userId: "148966559056920577",
+      ebayItemId: "117581193435",
+      listingUrl: LINK,
+      title: "Rayquaza C LV.X DP47 Promo 2009 Pokemon Card PSA 8",
+      imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg",
+      listedAt: "2026-12-25T20:00:00.000Z",
+      endsAt: "2026-12-27T03:00:00.000Z",
+      currentPriceCents: 199900,
+      currency: "USD",
+      bidCount: 2,
+      cardId: "dpp-DP47",
+      cardName: "Rayquaza C LV.X",
+      printSlug: "holo",
+      gradeCompany: "PSA",
+      grade: "8",
+      maxBidCents: 50000,
+      status: "active" as const,
+      lastCheckedAt: null,
+      lastError: null,
+      consecutiveFailures: 0,
+      notified1h: false,
+      notified15m: false,
+      notified5m: false,
+      notifiedPassedMax: false,
+      notifiedEnded: false,
+      createdAt: "2026-12-25T23:00:00.000Z",
+      updatedAt: "2026-12-25T23:00:00.000Z",
+      closedAt: null,
+    },
+    already: false,
+    listing: {
+      itemId: "117581193435",
+      title: "Rayquaza C LV.X DP47 Promo 2009 Pokemon Card PSA 8",
+      imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg",
+      listedAt: "2026-12-25T20:00:00.000Z",
+      endsAt: "2026-12-27T03:00:00.000Z",
+      currentPriceCents: 199900,
+      currency: "USD",
+      bidCount: 2,
+      isAuction: true,
+      cardId: "dpp-DP47",
+      cardName: "Rayquaza C LV.X",
+      printSlug: "holo",
+      gradeCompany: "PSA",
+      grade: "8",
+      note: null,
+    },
+    cardWatch: { added: true, already: false, label: "Rayquaza C LV.X · PSA 8" },
+    note: null,
+  };
+
+  it("detects link + watch verb + max as a watch-listing intent", () => {
+    const parsed = detectNaturalIntent(`watch this ${LINK}, I want to win it, my max is $500`);
+    assert.equal(parsed.intent, "watch-listing");
+    assert.equal(parsed.listingWatch?.itemId, "117581193435");
+    assert.equal(parsed.listingWatch?.maxBidCents, 50000);
+  });
+
+  it("a bare link with no watch language is not a watch intent", () => {
+    const parsed = detectNaturalIntent(`check out this one ${LINK}`);
+    assert.notEqual(parsed.intent, "watch-listing");
+  });
+
+  it("runs the watch with the injected dep and formats the extracted details", async () => {
+    const seen: { userId: string; link: string; maxBidCents: number | null }[] = [];
+    const nl = await runNaturalLanguage(
+      `watch this ${LINK}, I want to win it, my max is $500`,
+      "148966559056920577",
+      {
+        watchListing: async (userId, input) => {
+          seen.push({ userId, ...input });
+          return canned;
+        },
+      },
+    );
+    assert.equal(nl.intent, "watch-listing");
+    assert.deepEqual(seen, [{ userId: "148966559056920577", link: LINK, maxBidCents: 50000 }]);
+    const reply = formatNaturalReply(nl, "https://charsi-app.vercel.app");
+    assert.match(reply.content ?? "", /Watching this listing/);
+    assert.match(reply.content ?? "", /Rayquaza C LV\.X/);
+    assert.match(reply.content ?? "", /Your max: \$500/);
+    assert.match(reply.content ?? "", /2 bids/);
+  });
+
+  it("a bad max answers with the specific reason, never a watch", async () => {
+    const nl = await runNaturalLanguage(`watch this ${LINK}, my max is $abc`, "148966559056920577", {
+      watchListing: async () => canned,
+    });
+    assert.equal(nl.intent, "flow");
+    if (nl.intent !== "flow") return;
+    assert.match(nl.reply, /doesn't look like a price/);
+  });
+
+  it("with no known user it says so instead of watching anonymously", async () => {
+    const nl = await runNaturalLanguage(`watch this ${LINK}, my max is $500`, null, {
+      watchListing: async () => canned,
+    });
+    assert.equal(nl.intent, "flow");
+    if (nl.intent !== "flow") return;
+    assert.match(nl.reply, /can't tell who you are/);
+  });
+});
