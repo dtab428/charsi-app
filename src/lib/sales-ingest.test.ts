@@ -86,6 +86,25 @@ test("priceSaleRowForCanonical maps the target fields onto price_sales", () => {
   assert.equal(row.title, "Dragonite PSA 8");
 });
 
+test("priceSaleRowForCanonical: a native eBay sourceUrl is stored with ?nordt=true; an aggregator citation passes through (Dan Dec 25 ~11:52pm)", () => {
+  const native = priceSaleRowForCanonical(
+    canonical({ itemId: "123456789012", source: "ebay", grade: "9", sourceUrl: "https://www.ebay.com/itm/123456789012" }),
+    "pop5-16::normal",
+    "PSA-9",
+    "pop5-16",
+  );
+  assert.ok(native);
+  assert.equal(native.url, "https://www.ebay.com/itm/123456789012?nordt=true");
+  const cited = priceSaleRowForCanonical(
+    canonical({ itemId: "ebay:pop5-16:2026-12-01:PSA-9:850000", source: "ebay", grade: "9", sourceUrl: "https://hoshino.com/card/pop5-16/" }),
+    "pop5-16::normal",
+    "PSA-9",
+    "pop5-16",
+  );
+  assert.ok(cited);
+  assert.equal(cited.url, "https://hoshino.com/card/pop5-16/");
+});
+
 test("priceSaleRowForCanonical drops unusable rows: no price, junk, unpaid, estimate, venue-ebay", () => {
   assert.equal(priceSaleRowForCanonical(canonical({ allInPriceCents: null }), "k", "PSA-8", "c"), null);
   assert.equal(priceSaleRowForCanonical(canonical({ allInPriceCents: 0 }), "k", "PSA-8", "c"), null);

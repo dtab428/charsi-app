@@ -199,7 +199,15 @@ export type FreeLaneRawSale = {
   conditionRaw: string | null;
   certNumber: string | null;
   saleType: string | null;
-  /** The page this row came from — kept as the sale's link. */
+  /**
+   * The native venue link when the page publishes one that is NOT an
+   * eBay /itm/ id — a Fanatics / Goldin / Heritage lot URL on the
+   * row's item cell (CardTrack) or in the page's data (Gempire).
+   * eBay rows carry the id in itemId instead. Null when the page
+   * publishes no native link: the aggregator page stays the citation.
+   */
+  nativeHref?: string | null;
+  /** The page this row came from — kept as the sale's link when no native link exists. */
   sourceUrl: string;
 };
 
@@ -332,6 +340,30 @@ export function ebayItemIdFromHref(href: string | null): string | null {
   return /\/itm\/(\d{8,})/.exec(href)?.[1] ?? null;
 }
 
+/**
+ * Pure: the native venue link for a row whose item cell links out —
+ * a Fanatics / Goldin / Heritage lot URL — or null. The href must
+ * belong to the row's own venue: a PSA cert link (psacard.com/cert)
+ * on an Alt row is a cert page, not the sale, and never counts.
+ * eBay is excluded here on purpose: eBay rows carry the id in
+ * itemId and the /itm/ URL is built from it, which also normalizes
+ * ebay.co.uk links onto ebay.com.
+ */
+export function nativeHrefForVenue(venue: string | null, href: string | null): string | null {
+  if (!venue || !href) return null;
+  const lower = venue.toLowerCase();
+  let host: string;
+  try {
+    host = new URL(href).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (lower.includes("fanatics") && host.endsWith("fanaticscollect.com")) return href;
+  if (lower.includes("goldin") && host.endsWith("goldin.co")) return href;
+  if (lower.includes("heritage") && (host.endsWith("heritageauctions.com") || host.endsWith("ha.com"))) return href;
+  return null;
+}
+
 /** Pure: a venue word to the SaleSource it maps to, or null when the funnel has no such source (TCGplayer). Slice 3b added "alt" to SaleSource, so Alt-venue rows (Hoshino, CardTrack) store as "alt" — the slice-2 claim that Alt had no funnel source was stale against current main, and this mapping is the one-line gap it left. */
 export function venueToSource(venue: string | null): SaleSource | null {
   if (!venue) return null;
@@ -358,28 +390,38 @@ function isHeaderRow(row: TableRow): boolean {
  * Pure: CardTrack's recent-sales table — columns Item sold | Grade |
  * Venue | Date | Certificate | Price (verified Dec 25 on the
  * Espeon ☆ page). The item cell may link to the eBay listing, which
- * is the native item id when present.
+ * is the native item id when present; a Fanatics / Goldin /
+ * Heritage item cell links to the native lot instead. Dec 26 the
+ * page grew a leading thumbnail column (7 cells, the first empty),
+ * so the parser shifts by one when it sees it and keeps the old
+ * 6-cell layout working.
  */
 export function parseCardTrackTable(html: string, sourceUrl: string): FreeLaneRawSale[] {
   const sales: FreeLaneRawSale[] = [];
   for (const row of extractTableRows(html)) {
     if (row.length < 6 || isHeaderRow(row)) continue;
-    const title = cellText(row, 0);
-    const grade = parseGradeCell(cellText(row, 1));
+    // A 7-cell row is the thumbnail layout: [thumb, item, grade,
+    // venue, date, cert, price]. A 6-cell row is the old layout.
+    const offset = row.length >= 7 && row[0]?.text.trim() === "" ? 1 : 0;
+    const title = cellText(row, 0 + offset);
+    const grade = parseGradeCell(cellText(row, 1 + offset));
     if (!grade) continue;
-    const certText = cellText(row, 4);
+    const venue = cellText(row, 2 + offset) || null;
+    const certText = cellText(row, 4 + offset);
     const certNumber = /^\d{5,}$/.test(certText.trim()) ? certText.trim() : null;
+    const itemHref = row[0 + offset]?.href ?? null;
     sales.push({
-      itemId: ebayItemIdFromHref(row[0]?.href ?? null),
+      itemId: ebayItemIdFromHref(itemHref),
       title,
-      priceCents: parseUsdCents(cellText(row, 5)),
-      soldAt: parseSoldDate(cellText(row, 3)),
-      venue: cellText(row, 2) || null,
+      priceCents: parseUsdCents(cellText(row, 5 + offset)),
+      soldAt: parseSoldDate(cellText(row, 3 + offset)),
+      venue,
       grader: grade.grader,
       grade: grade.grade,
       conditionRaw: grade.conditionRaw,
       certNumber,
       saleType: null,
+      nativeHref: nativeHrefForVenue(venue, itemHref),
       sourceUrl,
     });
   }
@@ -527,6 +569,90 @@ function textsHref(row: TableRow): string | null {
 }
 
 /**
+ * Pure: Gempire's embedded sale history — flat JSON records inside
+ * the page's scripts, one per sale: {"asset_id": "...", "date":
+ * "2026-12-02", "price": 3000, "auction_house": "eBay",
+ * "auction_type": "BEST_OFFER", "url":
+ * "https://www.ebay.com/itm/...", "grading_company": "PSA",
+ * "grade_num": "6", ...}. The static table the old parser reads is
+ * a recent window with no links at all; the JSON is the full history
+ * and carries the native venue URL per sale. Only flat, well-formed
+ * records parse — anything else is skipped, never guessed.
+ */
+export function parseGempireJson(html: string, sourceUrl: string): FreeLaneRawSale[] {
+  const sales: FreeLaneRawSale[] = [];
+  const seen = new Set<string>();
+  const candidates = html.match(/\{[^{}]*"auction_house"\s*:\s*"[^"]*"[^{}]*\}/g) ?? [];
+  for (const text of candidates) {
+    let record: Record<string, unknown>;
+    try {
+      record = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const url = typeof record.url === "string" ? record.url : null;
+    const date = typeof record.date === "string" ? record.date : null;
+    const price = typeof record.price === "number" ? record.price : null;
+    const house = typeof record.auction_house === "string" ? record.auction_house : null;
+    const company = typeof record.grading_company === "string" ? record.grading_company : null;
+    const gradeNum =
+      typeof record.grade_num === "string" || typeof record.grade_num === "number" ? String(record.grade_num) : null;
+    if (!date || price == null || price <= 0 || !house) continue;
+    const priceCents = Math.round(price * 100);
+    const key = `${date}|${priceCents}|${company ?? ""}|${gradeNum ?? ""}|${house}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const auctionType = typeof record.auction_type === "string" ? record.auction_type : "";
+    sales.push({
+      itemId: ebayItemIdFromHref(url),
+      title: `${company ?? ""} ${gradeNum ?? ""} sale`.trim(),
+      priceCents,
+      soldAt: parseSoldDate(date),
+      venue: house,
+      grader: company?.toUpperCase() ?? null,
+      grade: gradeNum,
+      conditionRaw: null,
+      certNumber: null,
+      saleType: /^auction$/i.test(auctionType)
+        ? "AUCTION"
+        : /^best_offer$/i.test(auctionType)
+          ? "best_offer_accepted"
+          : null,
+      nativeHref: nativeHrefForVenue(house, url),
+      sourceUrl,
+    });
+  }
+  return sales;
+}
+
+/**
+ * Pure: a Gempire page — the embedded JSON history when the page
+ * has one, else the static table. The JSON is authoritative: every
+ * record carries its own grade and native venue URL, and it is the
+ * page's full history. The static table is a recent window with no
+ * links and NO grade column, so it is only usable on a per-grade
+ * page (the ?company=&grade= form, grade read from the URL) — a
+ * ?card= page mixes grades, and stamping one grade onto every row
+ * would misattribute sales, so it yields nothing without JSON.
+ */
+export function parseGempirePage(html: string, sourceUrl: string, grade: SoldGrade): FreeLaneRawSale[] {
+  const json = parseGempireJson(html, sourceUrl);
+  if (json.length > 0) return json;
+  let tableGrade: SoldGrade = grade;
+  try {
+    const params = new URL(sourceUrl).searchParams;
+    const company = params.get("company");
+    const gradeText = params.get("grade");
+    if (company && gradeText) tableGrade = { company, grade: gradeText };
+    else if (params.has("card")) return [];
+  } catch {
+    return [];
+  }
+  if (!tableGrade) return [];
+  return parseGempireTable(html, sourceUrl, tableGrade);
+}
+
+/**
  * Pure: TCGX's "Last Sold" list — lines like "- Listing November
  * 26, 2026 $3,371.12 Near Mint" and "- Best Accepted Offer
  * November 13, 2026 $2,225.00 Near Mint" (verified Dec 25). The
@@ -649,7 +775,7 @@ export function parseFreeLanePage(source: FreeLaneSource, html: string, sourceUr
     case "tcgparty":
       return parseTcgPartyTable(html, sourceUrl);
     case "gempire":
-      return parseGempireTable(html, sourceUrl, grade);
+      return parseGempirePage(html, sourceUrl, grade);
     case "tcgx":
       return parseTcgxLastSold(html, sourceUrl);
     case "psa-apr":
@@ -683,6 +809,18 @@ export function normalizeFreeLaneRow(
   const datePart = row.soldAt ? row.soldAt.slice(0, 10) : "nodate";
   const dedupeId = row.itemId ?? `${source}:${card.id}:${datePart}:${scope}:${row.priceCents}`;
   const itemId = source === "ebay" && row.itemId && /^\d+$/.test(row.itemId) ? row.itemId : row.itemId ? `${source}:${row.itemId}` : dedupeId;
+  // Native venue URL when the page published one (Dan Dec 25 ~11:52pm):
+  // an eBay row carrying its /itm/ id links straight to the sale
+  // itself instead of the aggregator page it was scraped from; a
+  // Fanatics / Goldin / Heritage row carrying its native lot link
+  // does the same. The funnel's priceSaleRowForCanonical runs
+  // ebaySoldItemUrl over this, so ?nordt=true lands at store time;
+  // the render helper covers it too. Rows with no native link keep
+  // the aggregator page as their citation — never invent a URL.
+  const sourceUrl =
+    source === "ebay" && /^\d+$/.test(itemId)
+      ? `https://www.ebay.com/itm/${itemId}`
+      : (row.nativeHref ?? row.sourceUrl);
   const isGraded = grade != null;
   return {
     itemId,
@@ -699,7 +837,7 @@ export function normalizeFreeLaneRow(
     certMissing: isGraded && row.certNumber == null,
     bidCount: null,
     soldAt: row.soldAt,
-    sourceUrl: row.sourceUrl,
+    sourceUrl,
     listingTitleRaw: row.title,
     flags: junkFlagsForTitle(row.title),
     tier: null,
