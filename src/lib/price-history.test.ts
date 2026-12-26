@@ -125,8 +125,8 @@ test("refresh selection with heat signals puts the hottest series first, not the
     ["vintage-psa9::holo::PSA-9", "2026-12-02"],
   ]);
   const signals = new Map([
-    ["cheap-raw::holo::raw", { latestMedianCents: 5_000, latestDay: "2026-11-28", setId: "sv3pt5" }],
-    ["vintage-psa9::holo::PSA-9", { latestMedianCents: 250_000, latestDay: "2026-12-02", setId: "ex8" }],
+    ["cheap-raw::holo::raw", { latestMedianCents: 5_000, latestDay: "2026-11-28", latestFetchedAt: null, setId: "sv3pt5" }],
+    ["vintage-psa9::holo::PSA-9", { latestMedianCents: 250_000, latestDay: "2026-12-02", latestFetchedAt: null, setId: "ex8" }],
   ]);
   // The PSA 9 is fresher but far hotter (grade + value) — heat wins over staleness.
   assert.deepEqual(

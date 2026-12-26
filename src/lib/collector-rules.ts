@@ -309,6 +309,8 @@ export type HeatSignal = {
   latestMedianCents: number | null;
   /** Latest stored price_history day (YYYY-MM-DD) — the staleness tiebreak. Null when never refreshed. */
   latestDay: string | null;
+  /** Latest price_history fetched_at (ISO) — the 12h on-demand cooldown reads this, not the day. Null when never refreshed. */
+  latestFetchedAt: string | null;
   /** Catalog set id (e.g. "ecard1") — whole-set seeds match on it. Null when unknown. */
   setId: string | null;
 };

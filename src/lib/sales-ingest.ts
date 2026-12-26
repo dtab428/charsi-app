@@ -10,6 +10,19 @@ import { fetchFanaticsSales, fetchGoldinSales, fetchHeritageSales, type Canonica
 import { notifyWatchersForSaleRecord, parseGradeScope } from "./notifications";
 import { buildSoldQuery, fetchSoldComps, type SoldGrade, type SoldSale } from "./soldcomps";
 import { fetchFreeLaneSeries, type FreeLaneDeps, type FreeLaneResult } from "./free-lane-ebay";
+import {
+  claimNextOnDemandEntry,
+  failOnDemandAttempt,
+  getOnDemandLastAttempts,
+  getStoredPrices,
+  isWithinCooldown,
+  markOnDemandFailed,
+  ON_DEMAND_SOURCES,
+  quartileStats,
+  recordOnDemandAttempt,
+  soldGradeFromScope,
+  type OnDemandDeps,
+} from "./sales-ondemand";
 import { buildSealedSoldQuery, findSealedProduct, SEALED_GRADE_SCOPE, SEALED_PRINT_SLUG, type SealedProduct } from "./sealed";
 import {
   houseKeysConfigured,
@@ -794,13 +807,39 @@ export async function refreshEbaySalesForFavorites(
  * sealed heat-top series used to block every free-lane tick. A
  * walled run stores nothing and reports walled:true; the next
  * tick resumes.
+ *
+ * Slice 3a shares the on-demand 12h cooldown with this worker: a
+ * series fetched on-demand (the queue row's last attempt) is
+ * skipped by the next batch tick even across midnight, where the
+ * day-granularity latestDay check alone would miss a 23:00
+ * on-demand fetch at 01:00. The one-series-per-tick budget is
+ * unchanged.
  */
 export async function refreshFreeLaneSalesForFavorites(
-  deps: { fetchFreeLane?: typeof fetchFreeLaneSeries; store?: typeof storeCanonicalSales; certDeps?: CertCheckDeps; freeLaneDeps?: FreeLaneDeps } & BatchQueueRefreshDeps = {},
+  deps: {
+    fetchFreeLane?: typeof fetchFreeLaneSeries;
+    store?: typeof storeCanonicalSales;
+    certDeps?: CertCheckDeps;
+    freeLaneDeps?: FreeLaneDeps;
+    /** Test seam: last on-demand attempt per "key::scope", instead of reading the queue table. */
+    onDemandAttempts?: (keys: string[]) => Promise<Map<string, string | null>>;
+    /** Test seam: "now" for the 12h cooldown. */
+    now?: () => Date;
+  } & BatchQueueRefreshDeps = {},
 ): Promise<EbayRefreshSummary> {
   const empty: EbayIngestCounts = { stored: 0, dropped: 0, walled: false, configured: true, newestSoldAt: null };
   const queue = deps.queue ?? (await (deps.loadQueue ?? loadBatchQueue)());
-  const target = nextDueCardSeries(queue);
+  const dueCards = queue.filter((series) => series.due && !findSealedProduct(series.cardId));
+  if (dueCards.length === 0) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
+  // Shared 12h cooldown (slice 3a): drop any due series fetched
+  // on-demand within the last 12 hours — the queue row's last
+  // attempt — before taking the heat-top pick, so the batch tick
+  // never re-spends a tick the on-demand drain just covered.
+  const attempts = await (deps.onDemandAttempts ?? getOnDemandLastAttempts)(
+    dueCards.map((series) => `${series.key}::${series.gradeScope}`),
+  ).catch(() => new Map<string, string | null>());
+  const now = deps.now?.() ?? new Date();
+  const target = dueCards.find((series) => !isWithinCooldown(attempts.get(`${series.key}::${series.gradeScope}`) ?? null, now));
   if (!target) return { refreshed: 0, skipped: queue.length, counts: empty, seriesKey: null };
   const catalog = getCatalog();
   const card = catalog.cards.find((entry) => entry.id === target.cardId);
@@ -808,6 +847,77 @@ export async function refreshFreeLaneSalesForFavorites(
   const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), target.printSlug, target.grade, deps);
   await stampWatermark(target, counts.newestSoldAt);
   return { refreshed: 1, skipped: queue.length - 1, counts, seriesKey: seriesKeyFor(target.key, target.gradeScope) };
+}
+
+/** One drained on-demand entry: 0 when the queue is empty, 1 when an entry was claimed (even when it failed). */
+export type OnDemandDrainResult = {
+  drained: 0 | 1;
+  /** Rows the drain stored, when it ran a fetch. */
+  stored?: number;
+  /** True when the drain stored nothing and the series has no stored rows — the batch SoldComps slot is the only fill left. */
+  gap?: boolean;
+  failed?: boolean;
+  reason?: "unknown-card" | "sealed" | "error";
+};
+
+/**
+ * The on-demand drain (slice 3a): claim one pending queue entry and
+ * fetch it through the free lane, aggregators only
+ * (ON_DEMAND_SOURCES — the eBay public-page lane is batch-only).
+ * Never throws: an empty queue drains 0, a missing card or a sealed
+ * product fails the row without a fetch call, and a throwing fetch
+ * burns one of the row's three attempts. The 12:00 UTC SoldComps
+ * slot is untouched — this never spends SoldComps.
+ */
+export async function drainOnDemandQueue(
+  deps: {
+    fetchFreeLane?: typeof fetchFreeLaneSeries;
+    store?: typeof storeCanonicalSales;
+    certDeps?: CertCheckDeps;
+    freeLaneDeps?: FreeLaneDeps;
+    /** Test seam: catalog, instead of reading the files. */
+    getCatalogFn?: typeof getCatalog;
+    /** On-demand queue/database seams (query, tx, now, stored-price reads). */
+    onDemand?: OnDemandDeps;
+  } = {},
+): Promise<OnDemandDrainResult> {
+  const onDemand = deps.onDemand ?? {};
+  const entry = await claimNextOnDemandEntry(onDemand);
+  if (!entry) return { drained: 0 };
+  const catalog = (deps.getCatalogFn ?? getCatalog)();
+  // A sealed id is a known product, not an unknown card — report it
+  // as sealed so the row fails for the right reason.
+  const sealed = findSealedProduct(entry.cardId);
+  const card = sealed ? null : catalog.cards.find((candidate) => candidate.id === entry.cardId);
+  if (!card) {
+    await markOnDemandFailed(entry, onDemand);
+    return { drained: 1, failed: true, reason: sealed ? "sealed" : "unknown-card" };
+  }
+  try {
+    const counts = await ingestFreeLaneSalesForCard(toPublic(catalog, card), entry.printSlug, soldGradeFromScope(entry.gradeScope), {
+      fetchFreeLane: deps.fetchFreeLane,
+      store: deps.store,
+      certDeps: deps.certDeps,
+      freeLaneDeps: { ...(deps.freeLaneDeps ?? {}), sources: ON_DEMAND_SOURCES },
+    });
+    const prices = await (onDemand.getStoredPrices ?? getStoredPrices)(entry.printKey, entry.gradeScope).catch(() => []);
+    const stats = quartileStats(prices);
+    await recordOnDemandAttempt(
+      entry,
+      {
+        stored: counts.stored,
+        medianCents: stats?.median ?? null,
+        p25Cents: stats?.p25 ?? null,
+        p75Cents: stats?.p75 ?? null,
+        saleCount: stats?.count ?? 0,
+      },
+      onDemand,
+    );
+    return { drained: 1, stored: counts.stored, gap: counts.stored === 0 && (stats?.count ?? 0) === 0 };
+  } catch {
+    await failOnDemandAttempt(entry, onDemand).catch(() => undefined);
+    return { drained: 1, failed: true, reason: "error" };
+  }
 }
 
 /** The comp summary for one print + grade scope, from stored rows only — the same rows the chart draws. The window runs three years back (§34.5). */

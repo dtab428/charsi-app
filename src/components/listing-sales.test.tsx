@@ -289,3 +289,21 @@ test("listing sales: freshness line still shows when the estimate is hidden, and
   assert.doesNotMatch(empty, /Last updated/);
   assert.doesNotMatch(empty, /in the last 30 days/);
 });
+
+test("listing sales: a queued fresh check changes the empty state, never the rows", () => {
+  const queued = html({ scope: "PSA-8", summary: null, sales: [], priceCents: null, refreshQueued: true });
+  assert.match(queued, /No sales recorded yet\. A fresh check is queued\./);
+  const bare = html({ scope: "PSA-8", summary: null, sales: [], priceCents: null });
+  assert.match(bare, /No sales recorded yet\./);
+  assert.doesNotMatch(bare, /fresh check is queued/);
+  const withRows = html({
+    scope: "PSA-8",
+    summary: summary({ saleCount: 1, recent30dCount: 1 }),
+    sales: [row()],
+    priceCents: null,
+    refreshQueued: true,
+  });
+  assert.doesNotMatch(withRows, /fresh check is queued/);
+  assert.match(withRows, /\$1,000</);
+  assert.match(withRows, /Dec 10, 2026/);
+});

@@ -10,6 +10,7 @@ import { printKey, printsForCard, type Print } from "./prints";
 import { cardHref } from "./printing";
 import { resolveText } from "./resolve";
 import { buildGraderOnlySoldQuery, buildSoldQuery, fetchSoldComps, type SoldCompsResult } from "./soldcomps";
+import { enqueueOnDemandSales } from "./sales-ondemand";
 import { money } from "./format";
 import { withTimeout, TimeoutError } from "./timeout";
 import {
@@ -349,6 +350,16 @@ export async function runCardDetailForCard(card: PublicCard, finish: "normal" | 
     withTimeout(soldSummaryForCard(card, prints, finish), BOT_STAGE_TIMEOUT_MS, "sold summary").catch((): CardSoldSummary | null => null),
   ]);
   logStep("market+solds done", card.id, started);
+  // Slice 3a: the card resolved, so ask for a fresh check of its raw
+  // series — the next /card (or card page) shows the new rows. One
+  // indexed upsert, no fetch, no reply-text change; the enqueue
+  // degrades silently and never fails the answer. (runAskForCard and
+  // the favorite-intent path share this function, so /ask enqueues
+  // the same series too — same resolution, same cooldown gate.)
+  const slug = soldPrintSlug(prints, finish);
+  await enqueueOnDemandSales({ printKey: printKey(card.id, slug), scope: "raw", cardId: card.id, printSlug: slug, source: "bot" }).catch(
+    () => undefined,
+  );
   return { ok: true, card: cardSummary(card), finish, prints, requestedPrint, market, sold };
 }
 
@@ -689,6 +700,16 @@ export async function runPriceForCard(
     runLastsoldForCard(card, finish, grade, null, deps),
     withTimeout(summarizeMarketForCard(card, finish, grade), BOT_STAGE_TIMEOUT_MS, "ebay market").catch((): CardMarketSummary => ({ configured: false, count: 0, min: null, max: null, searchUrl: "" })),
   ]);
+  // Slice 3a: same ask as /card, for the print + grade this lookup
+  // resolved — no fetch, no reply-text change, never fails the
+  // answer. printsForBotCard rides the bot's 8-minute quotes cache,
+  // which runLastsoldForCard just warmed.
+  const prints = await printsForBotCard(card).catch((): Print[] => []);
+  const slug = lastsoldPrintSlug(prints, finish) ?? "normal";
+  const scope = grade === "raw" || grade == null ? "raw" : gradeScope(grade);
+  await enqueueOnDemandSales({ printKey: printKey(card.id, slug), scope, cardId: card.id, printSlug: slug, source: "bot" }).catch(
+    () => undefined,
+  );
   return {
     ok: true,
     card: cardSummary(card),

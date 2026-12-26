@@ -2,8 +2,11 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getCatalog } from "@/lib/catalog";
 import { loadCardAliases } from "@/lib/card-alias-store";
+import { gradeScope } from "@/lib/grade-scope";
+import { printKey } from "@/lib/prints";
 import { parseNaturalQuery } from "@/lib/query-parse";
 import { limited } from "@/lib/rate-limit";
+import { enqueueOnDemandSales, exactSingleCardMatch } from "@/lib/sales-ondemand";
 import { suggestItems, type SealedSearchItem } from "@/lib/searchable";
 
 /**
@@ -53,6 +56,23 @@ export async function GET(request: Request) {
   }
   const parsed = parseNaturalQuery(q);
   const suggestions = suggestItems(getCatalog(), parsed, await loadCardAliases(), await loadSealedItems());
+  // Slice 3a: enqueue a fresh check only for an exact single-card
+  // match — never per result. The Desk calls this same route, and
+  // nothing distinguishes its calls from site search, so both report
+  // source "search". One indexed upsert, no external fetch, and the
+  // enqueue degrades silently — the suggestions answer never waits
+  // on it failing.
+  const exact = exactSingleCardMatch(suggestions, parsed.name);
+  if (exact) {
+    const scope = parsed.grade?.grade ? gradeScope({ company: parsed.grade.company, grade: parsed.grade.grade }) : "raw";
+    await enqueueOnDemandSales({
+      printKey: printKey(exact.cardId, "normal"),
+      scope,
+      cardId: exact.cardId,
+      printSlug: "normal",
+      source: "search",
+    }).catch(() => undefined);
+  }
   return Response.json(
     {
       suggestions,

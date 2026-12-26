@@ -1,6 +1,6 @@
 import { cronGuard, dbErrorResponse, noStore } from "@/lib/market-guard";
 import { pollTickPlan } from "@/lib/collector-rules";
-import { refreshEbaySalesForFavorites, refreshFreeLaneSalesForFavorites } from "@/lib/sales-ingest";
+import { drainOnDemandQueue, refreshEbaySalesForFavorites, refreshFreeLaneSalesForFavorites } from "@/lib/sales-ingest";
 
 /**
  * 15-minute eBay sales poll (slice 18B, spec §34.1 — Dan, Dec 25
@@ -39,6 +39,24 @@ export async function GET(request: Request) {
   const plan = pollTickPlan(new Date());
   try {
     if (!plan.soldCompsSlot) {
+      // Slice 3a: drain ONE pending on-demand entry first — a card
+      // page, search, Desk, or bot ask for a fresh check. Only when
+      // the queue is empty does the tick run the favorites free-lane
+      // refresh. The 12:00 UTC SoldComps slot below is untouched:
+      // on-demand never spends SoldComps.
+      const drained = await drainOnDemandQueue().catch(() => null);
+      if (drained?.drained === 1) {
+        return Response.json(
+          {
+            ok: true,
+            poll: plan,
+            onDemand: drained,
+            freeLane: true,
+            note: "On-demand tick: drained one queued series through the free lane (aggregators only, no SoldComps credits).",
+          },
+          { headers: noStore },
+        );
+      }
       const freeLane = await refreshFreeLaneSalesForFavorites().catch(() => ({
         refreshed: 0,
         skipped: 0,
