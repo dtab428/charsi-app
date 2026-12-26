@@ -19,7 +19,7 @@ import { getAlertChannel, getAlertSettings } from "@/lib/favorites-store";
 import { getAnnounceSellerName } from "@/lib/user-preferences";
 import { listSharedServers } from "@/lib/seller-loop";
 import { getSellerUsername } from "@/lib/seller-username";
-import { discordAccountAgeDays } from "@/lib/reputation";
+import { discordAccountAgeDays } from "@/lib/seller-feedback";
 import { getSellerBadge, grantSellerBadge, badgeEligibility, badgeEligibilityNote, sellerBadgeLine } from "@/lib/seller-badge";
 import { feeFramingLine } from "@/lib/server-billing";
 import { getNotificationPreferences } from "@/lib/notifications";
@@ -194,7 +194,7 @@ async function AccountBody({ userId, userName, payoutsNotice, payoutsParam, soci
   }
   // Slice 12: the Seller badge. Reads as "no badge" until migration
   // 020 is applied — never an error page. Account age comes from the
-  // Discord snowflake itself (reputation.ts), so no lookup is needed.
+  // Discord snowflake itself (seller-feedback.ts), so no lookup is needed.
   let sellerBadge = null as Awaited<ReturnType<typeof getSellerBadge>> | null;
   let sellerAccountAgeDays: number | null = null;
   try {

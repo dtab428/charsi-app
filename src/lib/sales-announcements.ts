@@ -1,6 +1,6 @@
-import { buildSaleAnnouncementEmbed, getGuildMemberRoleNames, sendChannelMessage, type DiscordEmbed } from "./discord";
+import { buildSaleAnnouncementEmbed, sendChannelMessage, type DiscordEmbed } from "./discord";
 import { listAnnouncementChannels } from "./discord-scrape-store";
-import { getSellerReputation, reputationEmbedField, type ReputationScore } from "./reputation";
+import { feedbackEmbedField, getSellerFeedback, type SellerFeedback } from "./seller-feedback-store";
 import { getAnnounceSellerName } from "./user-preferences";
 import type { PublicListing } from "./marketplace";
 
@@ -10,7 +10,7 @@ import type { PublicListing } from "./marketplace";
  * the announcements channel of every enabled server that configured
  * one: "Karen's Umbreon PSA 8 sold for $X on Charsi". Seller name
  * only with their consent (user_preferences, default off); the
- * seller's reputation rides along only when the name does.
+ * seller's feedback rides along only when the name does.
  *
  * The payment gate lives in the caller: the Stripe webhook calls
  * announceSale only inside the unpaid→paid transition (the same
@@ -39,14 +39,14 @@ export type SaleAnnouncement = {
 export type AnnouncementDeps = {
   channels: () => Promise<{ guildId: string; channelId: string }[]>;
   sellerNameConsented: (sellerId: string) => Promise<boolean>;
-  reputation: (sellerId: string, guildId: string) => Promise<ReputationScore>;
+  feedback: (sellerId: string) => Promise<SellerFeedback>;
   send: (channelId: string, embeds: DiscordEmbed[]) => Promise<{ configured: boolean; ok: boolean; error?: string }>;
 };
 
 export const defaultAnnouncementDeps: AnnouncementDeps = {
   channels: () => listAnnouncementChannels(),
   sellerNameConsented: (sellerId) => getAnnounceSellerName(sellerId),
-  reputation: async (sellerId, guildId) => getSellerReputation(sellerId, await getGuildMemberRoleNames(guildId, sellerId)),
+  feedback: async (sellerId) => getSellerFeedback(sellerId),
   send: (channelId, embeds) => sendChannelMessage(channelId, embeds),
 };
 
@@ -77,12 +77,12 @@ export async function announceSale(input: SaleAnnouncement, deps: AnnouncementDe
     let lastError: string | undefined;
     let sawUnconfigured = false;
     for (const channel of channels) {
-      const reputation = sellerName ? reputationEmbedField(await deps.reputation(input.sellerId, channel.guildId)) : null;
+      const feedback = sellerName ? feedbackEmbedField(await deps.feedback(input.sellerId)) : null;
       const embed = buildSaleAnnouncementEmbed({
         cardLabel: input.cardLabel,
         priceCents: input.priceCents,
         sellerName,
-        reputation,
+        feedback,
         listingUrl: input.listingUrl,
       });
       const result = await deps.send(channel.channelId, [embed]);

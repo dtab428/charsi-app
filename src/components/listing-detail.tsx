@@ -11,8 +11,8 @@ import { CardPicture } from "@/components/card-picture";
 import { useCurrency } from "@/components/currency";
 import { ListingPhotos } from "@/components/listing-photos";
 import { certLookupUrl } from "@/lib/cert";
-import type { ReputationScore } from "@/lib/reputation-pure";
-import { SellerReputationChips } from "@/components/seller-reputation-chips";
+import type { SellerFeedback } from "@/lib/seller-feedback";
+import { SellerFeedbackChips } from "@/components/seller-feedback-chips";
 import { OFFER_STATUS_TONES, StatusPill } from "@/components/list-row";
 import { sellerHref } from "@/lib/seller-profile";
 import { finishOf, releaseYear } from "@/lib/format";
@@ -158,8 +158,7 @@ export function ListingDetail({
   orderUnpaid = false,
   drop = null,
   giveaway = null,
-  sellerReputation = null,
-  sellerReputationScore = null,
+  sellerFeedback = null,
 }: {
   /** Slice 17: the offer the seller's DM named — highlight that row on landing. */
   highlightOfferId?: string | null;
@@ -192,14 +191,8 @@ export function ListingDetail({
   drop?: DropView | null;
   /** Slice 15: an open giveaway for this listing, if the seller runs one. */
   giveaway?: { id: string; title: string; endsAt: string | null; entryCount: number } | null;
-  /** Slice 10: the seller's unified reputation line (spec §19.3), computed by the page. Null when it could not be read. */
-  sellerReputation?: string | null;
-  /**
-   * Slice 10, structured form of sellerReputation: the full score so
-   * the seller block can render it as a tight chip row with a band
-   * explainer. When present it replaces the plain line above.
-   */
-  sellerReputationScore?: ReputationScore | null;
+  /** Dec 25: the seller's eBay-style feedback (score, percent, count), computed by the page from real orders. Null when it could not be read — the chips simply do not render. */
+  sellerFeedback?: SellerFeedback | null;
 }) {
   const router = useRouter();
   const isMine = viewerId === listing.sellerId;
@@ -1112,6 +1105,7 @@ export function ListingDetail({
             Sold by{" "}
             <Link href={sellerHref(listing.sellerId)} className="text-[#ecd0ab] hover:underline">
               {listing.sellerName}
+              {sellerFeedback ? ` (${sellerFeedback.feedbackScore})` : ""}
             </Link>
             {sellerDiscordUsername ? <span className="text-[#b3a694]"> (@{sellerDiscordUsername})</span> : null}
             {listing.productType === "card" || listing.productType === "physical_item"
@@ -1155,11 +1149,7 @@ export function ListingDetail({
             ))}
           </p>
           {showTimestampBadge ? <p className="text-sm leading-relaxed text-[#b3a694]">{TIMESTAMP_BADGE_NOTE}</p> : null}
-          {sellerReputationScore ? (
-            <SellerReputationChips score={sellerReputationScore} />
-          ) : sellerReputation ? (
-            <p className="text-sm text-[#b3a694]">{sellerReputation}</p>
-          ) : null}
+          {sellerFeedback ? <SellerFeedbackChips feedback={sellerFeedback} sellerId={listing.sellerId} /> : null}
 
           {!viewerId ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-4 text-sm text-[#b3a694]">

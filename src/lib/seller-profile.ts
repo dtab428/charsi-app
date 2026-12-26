@@ -15,6 +15,11 @@ export function sellerHref(sellerId: string): string {
   return `/sellers/${encodeURIComponent(sellerId)}`;
 }
 
+/** Public URL of a seller's feedback detail page — the breakdown behind the listing-page chip. */
+export function sellerFeedbackHref(sellerId: string): string {
+  return `${sellerHref(sellerId)}/feedback`;
+}
+
 export type SellerUserRow = {
   id: string;
   /** May be blank: the users row defaults name to ''. */

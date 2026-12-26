@@ -10,7 +10,7 @@ import { getVerification, publicVerification } from "@/lib/ebay-verify";
 import { getOpenGiveawayForListing } from "@/lib/giveaways";
 import { getListing } from "@/lib/marketplace-store";
 import { getOrderForListing } from "@/lib/order-store";
-import { getSellerReputation, reputationLine } from "@/lib/reputation";
+import { getSellerFeedback } from "@/lib/seller-feedback-store";
 import { currentUser } from "@/lib/session";
 import { stripeStatus } from "@/lib/stripe";
 import { dropView, getDropInfo } from "@/lib/drops";
@@ -82,11 +82,12 @@ export default async function ListingPage({
   // the page renders the ordinary listing.
   const dropInfo = await getDropInfo(listing.id, user?.id).catch(() => null);
   const drop = dropInfo ? dropView(dropInfo, listing.status) : null;
-  // Slice 10: the seller's unified reputation score (spec §19.3) —
-  // completed sales, disputes, account age. No guild context on the
-  // web, so the role part is not counted here; Discord embeds count
-  // it. A missing 009 reads as no sales yet, never an error page.
-  const reputation = await getSellerReputation(listing.sellerId).catch(() => null);
+  // Dec 25: the seller's eBay-style feedback — completed sales,
+  // disputes, refunds from the orders table (migration 009). No
+  // guild context, no tiers: the percent and count come from real
+  // orders only. A missing 009 reads as no feedback yet, never an
+  // error page.
+  const sellerFeedback = await getSellerFeedback(listing.sellerId).catch(() => null);
   // Dec 25: the seller's Discord username (dtab428) — shown next to
   // the display name wherever contact happens, so buyers can find the
   // seller on Discord. Best-effort; a missing handle reads as null
@@ -108,8 +109,7 @@ export default async function ListingPage({
           viewerId={user?.id ?? null}
           paymentMode={paymentMode}
           canPayNow={canPayNow}
-          sellerReputation={reputation ? reputationLine(reputation) : null}
-          sellerReputationScore={reputation}
+          sellerFeedback={sellerFeedback}
           orderUnpaid={orderUnpaid}
           drop={drop}
           highlightOfferId={highlightOfferId}
