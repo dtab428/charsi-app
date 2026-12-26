@@ -242,3 +242,76 @@ describe("importDiscordPost — one shared runner for pull + gateway (Dec 24)", 
     assert.equal(created.length, 1);
   });
 });
+
+describe("importDiscordPost — sale-URL hook logs every sale seen (slice 3b)", () => {
+  test("a post that is only a sale link still logs the sale, outcome unchanged", async () => {
+    const attempted: string[] = [];
+    const logSaleFn = (async (url: string) => {
+      attempted.push(url);
+      return {
+        ok: true,
+        stored: 1,
+        dropped: 0,
+        duplicate: false,
+        source: "goldin",
+        cardId: "pop5-16",
+        printSlug: "normal",
+        scope: "PSA-9",
+        priceCents: 120000,
+        soldAt: "2026-12-12T00:00:00.000Z",
+      };
+    }) as NonNullable<DiscordImportRunDeps["logSaleFn"]>;
+    const { deps } = harness({ logSaleFn });
+    const result = await importDiscordPost(
+      { catalog, message: message("Just sold this one https://goldin.co/item/2026-lot-abc123"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.deepEqual(attempted, ["https://goldin.co/item/2026-lot-abc123"]);
+    assert.equal(result.salesLogged, 1);
+  });
+
+  test("a WTS post with a sale link drafts as usual AND logs the sale", async () => {
+    const attempted: string[] = [];
+    const logSaleFn = (async (url: string) => {
+      attempted.push(url);
+      return {
+        ok: true,
+        stored: 1,
+        dropped: 0,
+        duplicate: false,
+        source: "goldin",
+        cardId: "pop5-16",
+        printSlug: "normal",
+        scope: "PSA-9",
+        priceCents: 120000,
+        soldAt: "2026-12-12T00:00:00.000Z",
+      };
+    }) as NonNullable<DiscordImportRunDeps["logSaleFn"]>;
+    const { deps, created } = harness({ logSaleFn });
+    const result = await importDiscordPost(
+      { catalog, message: message("WTS Espeon Gold Star $50 — my last sale https://goldin.co/item/2026-lot-abc123"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "gateway" },
+      deps,
+    );
+    assert.deepEqual(attempted, ["https://goldin.co/item/2026-lot-abc123"]);
+    assert.equal(result.salesLogged, 1);
+    assert.equal(result.outcome, "drafted");
+    assert.ok(created.some((listing) => listing.cardId === "pop5-16" && listing.priceCents === 5000));
+  });
+
+  test("a post with no sale link logs nothing and drafts exactly as before", async () => {
+    let calls = 0;
+    const logSaleFn = (async () => {
+      calls += 1;
+      return { ok: false, reason: "nope" };
+    }) as NonNullable<DiscordImportRunDeps["logSaleFn"]>;
+    const { deps, created } = harness({ logSaleFn });
+    const result = await importDiscordPost(
+      { catalog, message: message("WTS Espeon Gold Star $50"), guildId: GUILD, channelId: CHANNEL, origin: "https://charsi.example", source: "pull" },
+      deps,
+    );
+    assert.equal(calls, 0);
+    assert.equal(result.salesLogged, 0);
+    assert.equal(result.outcome, "drafted");
+    assert.equal(created.length, 1);
+  });
+});

@@ -6,6 +6,7 @@ import { buildAlertDMComponents, buildAlertDMEmbeds, buildAlertDMLead, discordCo
 import { enrichDiscordPlan, planDiscordImport, type DraftCandidate } from "./discord-import";
 import { messageToTradePost, type DiscordMessage } from "./discord-scrape";
 import { isMessageImported, recordImport } from "./discord-scrape-store";
+import { logSaleSeenFromUrl, logSaleUrlsFromText, type LogSaleSeenFn } from "./sale-url-parser";
 import { wishlistMatchesForDrafts, type DraftedPostListing } from "./discord-wishlist";
 import {
   channelSendsDiscord,
@@ -73,6 +74,8 @@ export type DiscordImportRunResult = {
   skippedNoPrice: number;
   failed: number;
   collectionMatched: number;
+  /** Slice 3b (log every sale seen): NEW price_sales rows logged from sale URLs in this message. Optional so older callers keep compiling. */
+  salesLogged?: number;
   draftedListings: DraftedPostListing[];
   error?: string;
 };
@@ -85,6 +88,8 @@ export type DiscordImportRunDeps = {
   listCollectionFn: typeof listCollection;
   createListingFn: typeof createListing;
   buildCompsSnapshotFn: typeof buildCompsSnapshot;
+  /** Slice 3b: the sale-URL logger for the bot hook — defaults to the real funnel. */
+  logSaleFn?: LogSaleSeenFn;
 };
 
 export const defaultDiscordImportRunDeps: DiscordImportRunDeps = {
@@ -95,6 +100,7 @@ export const defaultDiscordImportRunDeps: DiscordImportRunDeps = {
   listCollectionFn: listCollection,
   createListingFn: createListing,
   buildCompsSnapshotFn: buildCompsSnapshot,
+  logSaleFn: logSaleSeenFromUrl,
 };
 
 /** The collection matcher only reads cardId/kind/company/grade/printSlug — the rest is filler from the catalog card. */
@@ -125,6 +131,7 @@ export async function importDiscordPost(
     skippedNoPrice: 0,
     failed: 0,
     collectionMatched: 0,
+    salesLogged: 0,
     draftedListings: [],
   };
   const normalized = messageToTradePost(input.message, input.guildId, input.channelId);
@@ -162,6 +169,16 @@ export async function importDiscordPost(
     : await deps.isImportedFn(input.message.id).catch(() => false);
   if (alreadyImported) return { ...empty, outcome: "already-imported" };
   const rawText = input.message.content.slice(0, 2000);
+
+  // Slice 3b (log every sale seen): a sale URL in the post — "just
+  // sold this, here's the Goldin lot" — is logged into price_sales
+  // through the same funnel as the collectors, before any draft
+  // work. Additive only: it never touches the draft-insert path
+  // below, never throws, and never changes the outcome — a post
+  // that is only a sale link still drafts (or skips) exactly as it
+  // would have. Both the pull and the gateway run this runner, so
+  // one hook covers both arrival paths.
+  empty.salesLogged = await logSaleUrlsFromText(input.message.content, input.catalog, deps.logSaleFn ?? logSaleSeenFromUrl).catch(() => 0);
 
   const plan = deps.planFn(input.catalog, normalized.post);
   if (plan.candidates.length === 0) {
