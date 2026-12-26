@@ -76,6 +76,14 @@ test("all-servers feed is the marketplace, not a second feed", () => {
 // a signed-out visitor who taps it opens the Desk directly instead of
 // landing back on the landing page and wondering if the link is broken.
 
+test("the cart is in the site map — menu and footer reach /cart", () => {
+  const cart = NAV_LINKS.find((link) => link.href === "/cart");
+  assert.ok(cart, "site map has a Cart link");
+  assert.ok(cart.placement.includes("menu"), "cart must be in the mobile menu");
+  assert.ok(cart.placement.includes("footer"), "cart must be in the footer");
+  assert.ok(!cart.placement.includes("header"), "the cart is a header icon, not a pill");
+});
+
 test("the Desk link points at home and says the Desk lives there", () => {
   const desk = NAV_LINKS.find((link) => link.label === "Desk");
   assert.ok(desk, "site map has a Desk link");

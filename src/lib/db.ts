@@ -37,6 +37,16 @@ export function isDbNotSetupError(error: unknown): boolean {
   );
 }
 
+/**
+ * True when Postgres rejects an ON CONFLICT target: no unique or
+ * exclusion constraint matches it (42P10). The cart checkout uses
+ * this to fall back to the legacy single-order conflict on a
+ * database where migration 054 hasn't been applied yet.
+ */
+export function isMissingUniqueConstraintError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42P10";
+}
+
 export function dbConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim());
 }

@@ -285,3 +285,169 @@ describe("createCheckoutSession", () => {
     assert.deepEqual(result, { ok: false, status: 409, error: "That's a live drop — claim one unit first, then pay for your claim." });
   });
 });
+
+// Cart checkout (Dec 25): several fixed-price listings from ONE
+// seller in a single Checkout Session — one destination, one 2% fee
+// on the session total, one order per listing sharing the session id.
+describe("createCheckoutSession — cart (listingIds)", () => {
+  function multiDeps(overrides: CheckoutDeps = {}): { deps: CheckoutDeps; reserved: string[]; released: { listingId: string; buyerId?: string }[]; captured: { sessionParams: unknown }; orderIds: string[] } {
+    const reserved: string[] = [];
+    const released: { listingId: string; buyerId?: string }[] = [];
+    const captured: { sessionParams: unknown } = { sessionParams: null };
+    const orderIds: string[] = [];
+    const listings: Record<string, PublicListing> = {
+      "listing-1": makeListing({ id: "listing-1", priceCents: 1000, quantity: 2 }),
+      "listing-2": makeListing({ id: "listing-2", priceCents: 1500, quantity: 1 }),
+    };
+    const { deps } = fakeDeps({
+      getListingFn: async (id: string) => listings[id] ?? null,
+      reserveListingFn: async (id: string) => {
+        reserved.push(id);
+        return true;
+      },
+      releaseReservationFn: async (listingId, buyerId) => {
+        released.push({ listingId, buyerId });
+        return true;
+      },
+      createStripeSessionFn: async (params) => {
+        captured.sessionParams = params;
+        return { id: "cs_test_cart", url: "https://checkout.stripe.test/pay/cs_test_cart" };
+      },
+      createOrderFn: async () => {
+        const id = `order-${orderIds.length + 1}`;
+        orderIds.push(id);
+        return id;
+      },
+      ...overrides,
+    });
+    return { deps, reserved, released, captured, orderIds };
+  }
+
+  it("same seller: one session, N line items, one 2% fee on the total, N orders", async () => {
+    const ctx = multiDeps();
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: "Buyer", origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.url, "https://checkout.stripe.test/pay/cs_test_cart");
+    assert.equal(result.amountCents, 3500);
+    assert.deepEqual(result.orderIds, ["order-1", "order-2"]);
+    assert.equal(result.orderId, "order-1");
+    assert.deepEqual(ctx.reserved, ["listing-1", "listing-2"]);
+    const params = ctx.captured.sessionParams as {
+      line_items: { price_data: { unit_amount: number }; quantity: number }[];
+      payment_intent_data: { application_fee_amount: number };
+      metadata: Record<string, string>;
+      success_url: string;
+    };
+    assert.equal(params.line_items.length, 2);
+    assert.deepEqual(
+      params.line_items.map((line) => line.price_data.unit_amount),
+      [2000, 1500],
+    );
+    assert.deepEqual(
+      params.line_items.map((line) => line.quantity),
+      [1, 1],
+    );
+    assert.equal(params.payment_intent_data.application_fee_amount, 70);
+    assert.equal(params.success_url, "https://example.com/cart?checkout=success");
+    const cartItems = JSON.parse(params.metadata.cartItems) as { listingId: string; amountCents: number; feeCents: number }[];
+    assert.deepEqual(
+      cartItems.map((entry) => [entry.listingId, entry.amountCents, entry.feeCents]),
+      [
+        ["listing-1", 2000, 40],
+        ["listing-2", 1500, 30],
+      ],
+    );
+  });
+
+  it("mixed sellers: 400, nothing reserved", async () => {
+    const ctx = multiDeps({
+      getListingFn: async (id: string) =>
+        id === "listing-2" ? makeListing({ id: "listing-2", sellerId: "seller-2", priceCents: 1500, quantity: 1 }) : makeListing({ id: "listing-1", priceCents: 1000, quantity: 2 }),
+    });
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.deepEqual(result, { ok: false, status: 400, error: "Those listings have different sellers — check out one seller at a time." });
+    assert.deepEqual(ctx.reserved, []);
+  });
+
+  it("self-purchase in the cart: 400", async () => {
+    const ctx = multiDeps();
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "seller-1", buyerName: null, origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.deepEqual(result, { ok: false, status: 400, error: "That’s your own listing." });
+  });
+
+  it("a failed reservation releases the listings already held", async () => {
+    const ctx = multiDeps({
+      reserveListingFn: async (id: string) => id === "listing-1",
+    });
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.deepEqual(result, { ok: false, status: 409, error: "Someone else is paying for one of those listings right now." });
+    assert.deepEqual(ctx.released.map((entry) => entry.listingId), ["listing-1"]);
+  });
+
+  it("coupons, drops, and auctions never ride a multi checkout", async () => {
+    const coupon = multiDeps();
+    assert.deepEqual(
+      await createCheckoutSession(
+        { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com", couponCode: "WELCOME10" },
+        coupon.deps,
+      ),
+      { ok: false, status: 400, error: "Coupons apply to one listing at a time — check out a single listing to use one." },
+    );
+    const drop = multiDeps();
+    assert.deepEqual(
+      await createCheckoutSession(
+        { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com", dropClaimId: "claim-1" },
+        drop.deps,
+      ),
+      { ok: false, status: 400, error: "Drop claims check out one listing at a time." },
+    );
+    const auction = multiDeps({
+      getListingFn: async (id: string) =>
+        id === "listing-2" ? makeListing({ id: "listing-2", listingType: "auction", status: "reserved", currentBidCents: 5000, currentBidderId: "buyer-1", priceCents: 5000, quantity: 1 }) : makeListing({ id: "listing-1", priceCents: 1000, quantity: 2 }),
+    });
+    assert.deepEqual(
+      await createCheckoutSession(
+        { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com" },
+        auction.deps,
+      ),
+      { ok: false, status: 400, error: "Auctions check out one at a time — pay for the winning bid from the listing." },
+    );
+  });
+
+  it("a missing listing 404s before anything is reserved", async () => {
+    const ctx = multiDeps({ getListingFn: async (id: string) => (id === "listing-1" ? makeListing({ id: "listing-1", priceCents: 1000, quantity: 2 }) : null) });
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.deepEqual(result, { ok: false, status: 404, error: "No listing like that." });
+    assert.deepEqual(ctx.reserved, []);
+  });
+
+  it("an order that cannot be recorded releases the reservations and 503s", async () => {
+    const ctx = multiDeps({ createOrderFn: async () => null });
+    const result = await createCheckoutSession(
+      { listingId: "listing-1", listingIds: ["listing-1", "listing-2"], buyerId: "buyer-1", buyerName: null, origin: "https://example.com" },
+      ctx.deps,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 503);
+      assert.ok(result.error.includes("054_cart_multi_order_sessions"), result.error);
+    }
+    assert.deepEqual(ctx.released.map((entry) => entry.listingId).sort(), ["listing-1", "listing-2"]);
+  });
+});

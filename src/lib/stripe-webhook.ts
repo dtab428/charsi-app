@@ -17,10 +17,11 @@ import { computeFee } from "./fees";
 import { getListing } from "./marketplace-store";
 import {
   createOrder,
-  getOrderByChargeId,
-  getOrderByPaymentIntentId,
   getOrderBySessionId,
   getOrderDropClaimId,
+  getOrdersByChargeId,
+  getOrdersByPaymentIntentId,
+  getOrdersBySessionId,
   markListingSold,
   recordPaymentEvent,
   releaseReservation,
@@ -241,6 +242,49 @@ export type CompletedSaleOrderInput = {
   dropClaimId?: string | null;
 };
 
+/** One line of a cart Checkout Session, as the funnel writes it into the session metadata (see checkout.ts). */
+export type CartSessionItem = {
+  listingId: string;
+  amountCents: number;
+  feeCents: number;
+  sellerReceivesCents: number;
+};
+
+/**
+ * Pure: parse the cart items off a Checkout Session's metadata. Null
+ * when there are none — a legacy single-listing session, or malformed
+ * metadata — so the caller falls back to the single-order path. The
+ * amounts are the funnel's own per-listing figures, never recomputed
+ * here: the webhook trusts what the session says it charged.
+ */
+export function cartItemsFromSessionMetadata(metadata: Stripe.Metadata | null | undefined): CartSessionItem[] | null {
+  const raw = metadata?.cartItems;
+  if (typeof raw !== "string" || !raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  const items: CartSessionItem[] = [];
+  for (const entry of parsed) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.listingId !== "string" || !record.listingId) return null;
+    if (typeof record.amountCents !== "number" || !Number.isFinite(record.amountCents) || record.amountCents < 50) return null;
+    if (typeof record.feeCents !== "number" || !Number.isFinite(record.feeCents) || record.feeCents < 0) return null;
+    if (typeof record.sellerReceivesCents !== "number" || !Number.isFinite(record.sellerReceivesCents) || record.sellerReceivesCents < 0) return null;
+    items.push({
+      listingId: record.listingId,
+      amountCents: record.amountCents,
+      feeCents: record.feeCents,
+      sellerReceivesCents: record.sellerReceivesCents,
+    });
+  }
+  return items;
+}
+
 /**
  * Pure: the order row for a completed sale — the 2% per-sale take
  * (fees.ts, decided Dec 23) recorded on the order at creation, so the
@@ -270,6 +314,35 @@ export function orderInputForCompletedSale(input: {
     stripeCheckoutSessionId: input.sessionId,
     dropClaimId: input.dropClaimId ?? null,
   };
+}
+
+/**
+ * Pure: the order rows for a completed CART sale — one per metadata
+ * line, each carrying the amount + fee the funnel already recorded
+ * for that listing. The fees are carried, never recomputed: the
+ * session metadata is what the funnel charged, and the webhook must
+ * not disagree with it by a rounding cent.
+ */
+export function orderInputsForCompletedSale(input: {
+  items: CartSessionItem[];
+  buyerId: string;
+  buyerName: string | null;
+  sellerId: string;
+  sessionId: string;
+  /** A drop claim order carries its claim id so the paid path pays one unit, not the whole listing. */
+  dropClaimId?: string | null;
+}): CompletedSaleOrderInput[] {
+  return input.items.map((entry) => ({
+    listingId: entry.listingId,
+    buyerId: input.buyerId,
+    buyerName: input.buyerName,
+    sellerId: input.sellerId,
+    finalCents: entry.amountCents,
+    feeCents: entry.feeCents,
+    sellerReceivesCents: entry.sellerReceivesCents,
+    stripeCheckoutSessionId: input.sessionId,
+    dropClaimId: input.dropClaimId ?? null,
+  }));
 }
 
 export type WebhookHandleResult = { handled: boolean; skipped?: boolean; reason?: string };
@@ -340,6 +413,92 @@ async function announceConfirmedSale(input: { sellerId: string; buyerId: string;
   ).catch(() => undefined);
 }
 
+/**
+ * The shared unpaid → paid transition for ONE order (cart checkout,
+ * Dec 25): both paid handlers — checkout.session.completed and
+ * payment_intent.succeeded — run this per order, so a cart session's
+ * N orders each get the same collection move, delivery, comp row,
+ * announcement, and sale.completed emission. Returns true only when
+ * the flip happened: a redelivered event finds the order already
+ * paid and does nothing, so the same sale never decrements twice.
+ * The listing is NOT marked sold here — the callers mark it sold in
+ * their own place (checkout.completed marks it outside the flip,
+ * payment_intent inside it), exactly as before.
+ */
+async function finalizePaidOrder(input: {
+  order: Awaited<ReturnType<typeof getOrderBySessionId>>;
+  dropClaimId: string | null;
+  extras: { stripePaymentIntentId?: string | null; stripeChargeId?: string | null; paymentMethod?: string | null; shippingAddress?: string | null };
+  origin: string;
+}): Promise<boolean> {
+  const order = input.order;
+  if (!order) return false;
+  const paidNow = await updateOrderStatus(order.id, "paid", input.extras);
+  if (!paidNow) return false;
+  const soldListing = await getListing(order.listingId).catch(() => null);
+  if (input.dropClaimId) {
+    // Drop claim sale (slice 13): the claim flips to paid and the
+    // listing's quantity drops by ONE — never the whole stock —
+    // and the drop closes itself at zero. payDropClaim is the
+    // idempotency guard: a redelivered webhook sees the claim
+    // already paid and decrements nothing. The seller's collection
+    // drops by one unit for the same reason.
+    await payDropClaim(input.dropClaimId, input.origin);
+    if (soldListing) await recordCharsiSale(order.sellerId, soldListing, { quantity: 1 });
+  } else if (soldListing && soldListing.productType === "card") {
+    // Charsi-checkout sale (slice 8): payment confirmed, so the
+    // seller's collection drops by the listing quantity automatically.
+    // Gated on the status transition itself — a redelivered webhook
+    // sees 'paid' and skips, so the same sale never decrements twice.
+    // Cards only (slice 14): a non-card sale has no collection entry
+    // to move.
+    await recordCharsiSale(order.sellerId, soldListing);
+  }
+  // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed —
+  // deliverProductPurchase is the ONE place a paid sale's product
+  // delivery is created (a file for a download, a key for a license
+  // key). It no-ops for cards, physical items, and services, and it
+  // never delivers before this paid transition. Drops are cards, so
+  // it no-ops for them too.
+  if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
+  // Slice 18 (§20): the same confirmed sale feeds the comp
+  // engine as a first-class source (charsi_internal) — payment
+  // confirmed only, same gate, best-effort so a comp-store
+  // failure never fails the webhook. A drop sale feeds it too:
+  // it is a confirmed sale of one card unit.
+  if (soldListing) {
+    await recordCharsiInternalSale({
+      orderId: order.id,
+      finalCents: order.finalCents,
+      cardId: soldListing.cardId,
+      printSlug: soldListing.printSlug,
+      kind: soldListing.kind,
+      company: soldListing.company,
+      grade: soldListing.grade,
+      certNumber: soldListing.certNumber,
+      listingType: soldListing.listingType,
+      listingUrl: `${input.origin}/listings/${order.listingId}`,
+    }).catch(() => undefined);
+  }
+  // Slice 10: same gate, same reason — the sale is announced only
+  // on the first confirmed payment, never on a redelivery. A drop
+  // sale announces too: it is a confirmed sale, for one unit.
+  await announceConfirmedSale({ sellerId: order.sellerId, buyerId: order.buyerId, orderId: order.id, listingId: order.listingId, amountCents: order.finalCents, origin: input.origin });
+  // Slice 16: the sale is confirmed — emit sale.completed once.
+  // The dedupe key is the order id, so a redelivered webhook (or
+  // an API confirm re-run) never emits the same sale twice.
+  // §25 seam: this is the single funnel for `sale.completed`.
+  await emitCharsiWebhook("sale.completed", `sale:${order.id}`, {
+    orderId: order.id,
+    listingId: order.listingId,
+    sellerId: order.sellerId,
+    buyerId: order.buyerId,
+    amountCents: order.finalCents,
+    feeCents: order.feeCents,
+  });
+  return true;
+}
+
 async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
   const session = event.data.object as Stripe.Checkout.Session;
   const listingId = typeof session.metadata?.listingId === "string" ? session.metadata.listingId : "";
@@ -369,111 +528,83 @@ async function handleCheckoutCompleted(event: Stripe.Event, origin: string): Pro
   // A drop claim order (slice 13): the session metadata carries the
   // claim id — one unit, not the whole listing.
   const dropClaimId = typeof session.metadata?.dropClaimId === "string" && session.metadata.dropClaimId ? session.metadata.dropClaimId : null;
-  let order = await getOrderBySessionId(session.id);
-  if (!order) {
-    // The checkout route normally creates the order first; this is the
-    // fallback for a session created before this code existed. Created
-    // unpaid, then the shared path below marks it paid with the payment
-    // details. The 2% per-sale take is recorded on the order here, the
-    // same way the checkout route records it (orderInputForCompletedSale).
+  // Cart checkout (Dec 25): one session can carry N orders — one per
+  // listing — so the flip loops over every order on the session, not
+  // just the first. The fallback below rebuilds them all from the
+  // session metadata when the checkout route never recorded them.
+  const cartItems = cartItemsFromSessionMetadata(session.metadata);
+  let orders = await getOrdersBySessionId(session.id);
+  if (orders.length === 0) {
+    // The checkout route normally creates the orders first; this is
+    // the fallback for a session created before this code existed.
+    // Created unpaid, then the shared path below marks each paid with
+    // the payment details. The 2% per-sale take is recorded on each
+    // order here, the same way the checkout route records it
+    // (orderInputForCompletedSale / orderInputsForCompletedSale).
     // A drop claim order (slice 13) carries its claim id so the paid
     // path below pays one unit instead of the whole listing.
-    const id = await createOrder(
-      orderInputForCompletedSale({
-        listingId,
-        buyerId,
-        buyerName: session.customer_details?.name ?? null,
-        sellerId,
-        amountCents,
-        sessionId: session.id,
-        dropClaimId,
-      }),
-    );
-    if (!id) return { handled: false, skipped: true, reason: "payments-not-setup" };
-    order = await getOrderBySessionId(session.id);
-    if (!order) return { handled: false, reason: "order-missing" };
-  }
-  if (order.status === "unpaid") {
-    const paidNow = await updateOrderStatus(order.id, "paid", {
-      stripePaymentIntentId: paymentIntentId,
-      stripeChargeId: chargeId,
-      paymentMethod,
-      shippingAddress: shippingAddressForSession(session),
-    });
-    if (paidNow) {
-      const soldListing = await getListing(listingId).catch(() => null);
-      if (dropClaimId) {
-        // Drop claim sale (slice 13): the claim flips to paid and the
-        // listing's quantity drops by ONE — never the whole stock —
-        // and the drop closes itself at zero. payDropClaim is the
-        // idempotency guard: a redelivered webhook sees the claim
-        // already paid and decrements nothing. The seller's collection
-        // drops by one unit for the same reason.
-        await payDropClaim(dropClaimId, origin);
-        if (soldListing) await recordCharsiSale(sellerId, soldListing, { quantity: 1 });
-      } else {
-        // Charsi-checkout sale (slice 8): payment confirmed, so the
-        // seller's collection drops by the listing quantity automatically.
-        // Gated on the status transition itself — a redelivered webhook
-        // sees 'paid' and skips, so the same sale never decrements twice.
-        // Cards only (slice 14): a non-card sale has no collection entry
-        // to move.
-        if (soldListing && soldListing.productType === "card") await recordCharsiSale(sellerId, soldListing);
-      }
-      // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed —
-      // deliverProductPurchase is the ONE place a paid sale's product
-      // delivery is created (a file for a download, a key for a license
-      // key). It no-ops for cards, physical items, and services, and it
-      // never delivers before this paid transition. Drops are cards, so
-      // it no-ops for them too.
-      if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
-      // Slice 18 (§20): the same confirmed sale feeds the comp
-      // engine as a first-class source (charsi_internal) — payment
-      // confirmed only, same gate, best-effort so a comp-store
-      // failure never fails the webhook. A drop sale feeds it too:
-      // it is a confirmed sale of one card unit.
-      if (soldListing) {
-        await recordCharsiInternalSale({
-          orderId: order.id,
-          finalCents: order.finalCents,
-          cardId: soldListing.cardId,
-          printSlug: soldListing.printSlug,
-          kind: soldListing.kind,
-          company: soldListing.company,
-          grade: soldListing.grade,
-          certNumber: soldListing.certNumber,
-          listingType: soldListing.listingType,
-          listingUrl: `${origin}/listings/${listingId}`,
-        }).catch(() => undefined);
-      }
-      // Slice 10: same gate, same reason — the sale is announced only
-      // on the first confirmed payment, never on a redelivery. A drop
-      // sale announces too: it is a confirmed sale, for one unit.
-      await announceConfirmedSale({ sellerId, buyerId, orderId: order.id, listingId, amountCents, origin });
-      // Slice 16: the sale is confirmed — emit sale.completed once.
-      // The dedupe key is the order id, so a redelivered webhook (or
-      // an API confirm re-run) never emits the same sale twice.
-      // §25 seam: this is the single funnel for `sale.completed`.
-      await emitCharsiWebhook("sale.completed", `sale:${order.id}`, {
-        orderId: order.id,
-        listingId,
-        sellerId,
-        buyerId,
-        amountCents,
-        feeCents: order.feeCents,
-      });
+    const inputs = cartItems
+      ? orderInputsForCompletedSale({
+          items: cartItems,
+          buyerId,
+          buyerName: session.customer_details?.name ?? null,
+          sellerId,
+          sessionId: session.id,
+          dropClaimId,
+        })
+      : [
+          orderInputForCompletedSale({
+            listingId,
+            buyerId,
+            buyerName: session.customer_details?.name ?? null,
+            sellerId,
+            amountCents,
+            sessionId: session.id,
+            dropClaimId,
+          }),
+        ];
+    for (const orderInput of inputs) {
+      const id = await createOrder(orderInput);
+      if (!id) return { handled: false, skipped: true, reason: "payments-not-setup" };
     }
+    orders = await getOrdersBySessionId(session.id);
+    if (orders.length === 0) return { handled: false, reason: "order-missing" };
   }
-  // A drop listing is NOT marked sold here — it stays live until its
-  // stock hits zero, which payDropClaim closes. markListingSold would
-  // end the whole drop after the first unit.
-  if (!dropClaimId) await markListingSold(listingId);
-  const isNew = await recordPaymentEvent({ orderId: order.id, type: "checkout_completed", stripeEventId: event.id, amountCents });
+  for (const order of orders) {
+    // Only the order that actually flipped gets marked sold — a
+    // redelivered event re-runs this loop, and marking an already-sold
+    // listing sold again is a redundant write (the payment_intent
+    // handler below already gates on the flip this way).
+    const flipped = await finalizePaidOrder({
+      order,
+      dropClaimId,
+      extras: {
+        stripePaymentIntentId: paymentIntentId,
+        stripeChargeId: chargeId,
+        paymentMethod,
+        shippingAddress: shippingAddressForSession(session),
+      },
+      origin,
+    });
+    // A drop listing is NOT marked sold here — it stays live until its
+    // stock hits zero, which payDropClaim closes. markListingSold would
+    // end the whole drop after the first unit.
+    if (flipped && !dropClaimId) await markListingSold(order.listingId);
+  }
+  // The ledger holds ONE row per Stripe event (stripe_event_id is
+  // UNIQUE), even when the event flips N orders — the per-order flip
+  // above is the idempotency guard, gated on the unpaid → paid
+  // transition, so a redelivery flips nothing twice.
+  const isNew = await recordPaymentEvent({ orderId: orders[0].id, type: "checkout_completed", stripeEventId: event.id, amountCents });
   if (!isNew) return { handled: true, reason: "duplicate" };
-  const { cardName, printLabel } = await listingCard(listingId);
-  const orderUrl = `${origin}/account/orders/${order.id}`;
-  await sendTo(buyerId, buildPaymentReceivedBuyerEmail({ buyerName: session.customer_details?.name ?? "", sellerName: order.sellerName, cardName, printLabel, amountCents, url: orderUrl }));
-  await sendTo(sellerId, buildPaymentReceivedSellerEmail({ sellerName: order.sellerName, buyerName: session.customer_details?.name ?? buyerId, cardName, printLabel, amountCents, url: orderUrl }));
+  // One payment-received email per order — a two-item cart is two
+  // purchases to confirm, each with its own card, price, and link.
+  for (const order of orders) {
+    const { cardName, printLabel } = await listingCard(order.listingId);
+    const orderUrl = `${origin}/account/orders/${order.id}`;
+    await sendTo(order.buyerId, buildPaymentReceivedBuyerEmail({ buyerName: session.customer_details?.name ?? "", sellerName: order.sellerName, cardName, printLabel, amountCents: order.finalCents, url: orderUrl }));
+    await sendTo(order.sellerId, buildPaymentReceivedSellerEmail({ sellerName: order.sellerName, buyerName: session.customer_details?.name ?? order.buyerId, cardName, printLabel, amountCents: order.finalCents, url: orderUrl }));
+  }
   return { handled: true };
 }
 
@@ -482,110 +613,75 @@ async function handleCheckoutExpired(event: Stripe.Event): Promise<WebhookHandle
   const listingId = typeof session.metadata?.listingId === "string" ? session.metadata.listingId : "";
   const buyerId = typeof session.metadata?.buyerId === "string" ? session.metadata.buyerId : "";
   if (!listingId) return { handled: false, reason: "missing-metadata" };
-  const order = await getOrderBySessionId(session.id);
-  if (order && order.status === "unpaid") await updateOrderStatus(order.id, "cancelled");
+  // A cart session carries N unpaid orders — cancel all of them, not just the first.
+  const orders = await getOrdersBySessionId(session.id);
+  for (const order of orders) {
+    if (order.status === "unpaid") await updateOrderStatus(order.id, "cancelled");
+  }
   // A drop claim's session expiring frees its unit right away instead
   // of waiting out the claim hour — the claim id rides on the session
   // metadata, or on the order row when the metadata is not in hand.
   const dropClaimId =
     (typeof session.metadata?.dropClaimId === "string" && session.metadata.dropClaimId ? session.metadata.dropClaimId : null) ??
-    (order ? await getOrderDropClaimId(order.id) : null);
+    (orders.length > 0 ? await getOrderDropClaimId(orders[0].id) : null);
   if (dropClaimId) await releaseDropClaim(dropClaimId);
-  await releaseReservation(listingId, buyerId || undefined);
+  // A cart session reserved N listings — release all of them.
+  const listingIds = cartItemsFromSessionMetadata(session.metadata)?.map((item) => item.listingId) ?? [listingId];
+  for (const id of listingIds) await releaseReservation(id, buyerId || undefined);
   return { handled: true };
 }
 
 async function handlePaymentIntentSucceeded(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
   const intent = event.data.object as Stripe.PaymentIntent;
-  const order = await getOrderByPaymentIntentId(intent.id);
-  if (!order) return { handled: false, reason: "no-order" };
+  // A cart checkout's orders share one PaymentIntent — flip all of
+  // them, not just the first. Normally checkout.session.completed
+  // already flipped them and this is a no-op; this path is the
+  // fallback when that event never arrived.
+  const orders = await getOrdersByPaymentIntentId(intent.id);
+  if (orders.length === 0) return { handled: false, reason: "no-order" };
   const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : (intent.latest_charge?.id ?? null);
-  if (order.status === "unpaid") {
-    const paidNow = await updateOrderStatus(order.id, "paid", { stripeChargeId: chargeId });
-    if (paidNow) {
-      // Same slice-8 collection hook as checkout.session.completed —
-      // gated on the transition so only the first confirmed event
-      // decrements. A drop claim order (slice 13) pays one unit
-      // through payDropClaim instead of marking the listing sold.
-      const dropClaimId = await getOrderDropClaimId(order.id);
-      const soldListing = await getListing(order.listingId).catch(() => null);
-      if (dropClaimId) {
-        await payDropClaim(dropClaimId, origin);
-        if (soldListing) await recordCharsiSale(order.sellerId, soldListing, { quantity: 1 });
-      } else {
-        await markListingSold(order.listingId);
-        // Cards only (slice 14: a non-card sale has no collection entry
-        // to move).
-        if (soldListing && soldListing.productType === "card") await recordCharsiSale(order.sellerId, soldListing);
-      }
-      // Slice 14 (§16.3) + §25 seam (slice 22): sale.completed — the
-      // same single delivery funnel as checkout.session.completed
-      // above; a redelivered event hits the same order and the
-      // delivery's ON CONFLICT guard means it is recorded once.
-      if (soldListing) await deliverProductPurchase({ id: order.id, status: "paid" }, soldListing).catch(() => null);
-      // Slice 10: same gate — the sale is announced only on the first
-      // confirmed payment. The origin is the request origin (the
-      // dispatch passes it); the announcement link just needs the
-      // listing path.
-      await announceConfirmedSale({ sellerId: order.sellerId, buyerId: order.buyerId, orderId: order.id, listingId: order.listingId, amountCents: intent.amount, origin });
-      // Slice 16: same sale.completed funnel as checkout.completed —
-      // the dedupe key (order id) is what keeps the two paths from
-      // emitting the same sale twice.
-      await emitCharsiWebhook("sale.completed", `sale:${order.id}`, {
-        orderId: order.id,
-        listingId: order.listingId,
-        sellerId: order.sellerId,
-        buyerId: order.buyerId,
-        amountCents: intent.amount,
-        feeCents: order.feeCents,
-      });
-      // Slice 18 (§20): the same confirmed sale feeds the comp
-      // engine as charsi_internal — see checkout.session.completed.
-      if (soldListing) {
-        await recordCharsiInternalSale({
-          orderId: order.id,
-          finalCents: order.finalCents,
-          cardId: soldListing.cardId,
-          printSlug: soldListing.printSlug,
-          kind: soldListing.kind,
-          company: soldListing.company,
-          grade: soldListing.grade,
-          certNumber: soldListing.certNumber,
-          listingType: soldListing.listingType,
-          listingUrl: `${origin}/listings/${order.listingId}`,
-        }).catch(() => undefined);
-      }
-    }
+  for (const order of orders) {
+    // A drop claim order (slice 13) pays one unit through
+    // payDropClaim instead of marking the listing sold (see
+    // finalizePaidOrder); a normal sale marks its listing sold here,
+    // on the flip.
+    const dropClaimId = await getOrderDropClaimId(order.id);
+    const flipped = await finalizePaidOrder({ order, dropClaimId, extras: { stripeChargeId: chargeId }, origin });
+    if (flipped && !dropClaimId) await markListingSold(order.listingId);
   }
-  const isNew = await recordPaymentEvent({ orderId: order.id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
+  const isNew = await recordPaymentEvent({ orderId: orders[0].id, type: "payment_succeeded", stripeEventId: event.id, amountCents: intent.amount });
   return { handled: true, reason: isNew ? undefined : "duplicate" };
 }
 
 async function handlePaymentIntentFailed(event: Stripe.Event): Promise<WebhookHandleResult> {
   const intent = event.data.object as Stripe.PaymentIntent;
-  const order = await getOrderByPaymentIntentId(intent.id);
-  if (!order) return { handled: false, reason: "no-order" };
-  await recordPaymentEvent({ orderId: order.id, type: "payment_failed", stripeEventId: event.id, amountCents: intent.amount });
+  const orders = await getOrdersByPaymentIntentId(intent.id);
+  if (orders.length === 0) return { handled: false, reason: "no-order" };
+  await recordPaymentEvent({ orderId: orders[0].id, type: "payment_failed", stripeEventId: event.id, amountCents: intent.amount });
   return { handled: true };
 }
 
 async function handleChargeRefunded(event: Stripe.Event, origin: string): Promise<WebhookHandleResult> {
   const charge = event.data.object as Stripe.Charge;
-  const order = await getOrderByChargeId(charge.id);
-  if (!order) return { handled: false, reason: "no-order" };
+  // A cart checkout's orders share one charge — refund all of them,
+  // not just the first.
+  const orders = await getOrdersByChargeId(charge.id);
+  if (orders.length === 0) return { handled: false, reason: "no-order" };
   const refundedCents = charge.amount_refunded ?? charge.amount;
-  if (order.status === "paid" || order.status === "shipped" || order.status === "delivered") {
-    await updateOrderStatus(order.id, "refunded", { refundRequested: false });
+  for (const order of orders) {
+    if (order.status === "paid" || order.status === "shipped" || order.status === "delivered") {
+      await updateOrderStatus(order.id, "refunded", { refundRequested: false });
+    }
+    // Slice 18 (§20): a refunded sale is not a sale — its Charsi-
+    // internal comp row comes out, so the median never prices a sale
+    // that was unwound. Best-effort; a missing row is a no-op.
+    await removeCharsiInternalSale(order.id).catch(() => undefined);
   }
-  // Slice 18 (§20): a refunded sale is not a sale — its Charsi-
-  // internal comp row comes out, so the median never prices a sale
-  // that was unwound. Best-effort; a missing row is a no-op.
-  await removeCharsiInternalSale(order.id).catch(() => undefined);
-  const isNew = await recordPaymentEvent({ orderId: order.id, type: "refund", stripeEventId: event.id, amountCents: refundedCents });
+  const isNew = await recordPaymentEvent({ orderId: orders[0].id, type: "refund", stripeEventId: event.id, amountCents: refundedCents });
   if (!isNew) return { handled: true, reason: "duplicate" };
-  const { cardName, printLabel } = await listingCard(order.listingId);
-  const orderUrl = `${origin}/account/orders/${order.id}`;
-  await sendTo(order.buyerId, buildRefundIssuedBuyerEmail({ buyerName: order.buyerName ?? "", cardName, printLabel, amountCents: refundedCents, url: orderUrl }));
+  const { cardName, printLabel } = await listingCard(orders[0].listingId);
+  const orderUrl = `${origin}/account/orders/${orders[0].id}`;
+  await sendTo(orders[0].buyerId, buildRefundIssuedBuyerEmail({ buyerName: orders[0].buyerName ?? "", cardName, printLabel, amountCents: refundedCents, url: orderUrl }));
   return { handled: true };
 }
 
@@ -593,15 +689,16 @@ async function handleDisputeCreated(event: Stripe.Event, origin: string): Promis
   const dispute = event.data.object as Stripe.Dispute;
   const chargeId = typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id ?? null;
   if (!chargeId) return { handled: false, reason: "missing-charge" };
-  const order = await getOrderByChargeId(chargeId);
-  if (!order) return { handled: false, reason: "no-order" };
-  await updateOrderStatus(order.id, "disputed");
-  const isNew = await recordPaymentEvent({ orderId: order.id, type: "dispute_opened", stripeEventId: event.id, amountCents: dispute.amount });
+  // A cart checkout's orders share one charge — dispute all of them.
+  const orders = await getOrdersByChargeId(chargeId);
+  if (orders.length === 0) return { handled: false, reason: "no-order" };
+  for (const order of orders) await updateOrderStatus(order.id, "disputed");
+  const isNew = await recordPaymentEvent({ orderId: orders[0].id, type: "dispute_opened", stripeEventId: event.id, amountCents: dispute.amount });
   if (!isNew) return { handled: true, reason: "duplicate" };
-  const { cardName, printLabel } = await listingCard(order.listingId);
-  const orderUrl = `${origin}/account/orders/${order.id}`;
-  await sendTo(order.sellerId, buildDisputeOpenedSellerEmail({ sellerName: order.sellerName, cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
-  await sendTo(order.buyerId, buildDisputeOpenedBuyerEmail({ buyerName: order.buyerName ?? "", cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
+  const { cardName, printLabel } = await listingCard(orders[0].listingId);
+  const orderUrl = `${origin}/account/orders/${orders[0].id}`;
+  await sendTo(orders[0].sellerId, buildDisputeOpenedSellerEmail({ sellerName: orders[0].sellerName, cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
+  await sendTo(orders[0].buyerId, buildDisputeOpenedBuyerEmail({ buyerName: orders[0].buyerName ?? "", cardName, printLabel, amountCents: dispute.amount, url: orderUrl }));
   return { handled: true };
 }
 
@@ -609,12 +706,19 @@ async function handleDisputeClosed(event: Stripe.Event): Promise<WebhookHandleRe
   const dispute = event.data.object as Stripe.Dispute;
   const chargeId = typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id ?? null;
   if (!chargeId) return { handled: false, reason: "missing-charge" };
-  const order = await getOrderByChargeId(chargeId);
-  if (!order) return { handled: false, reason: "no-order" };
-  const target = orderStatusForDisputeClosed(dispute.status, order.statusBeforeDispute);
+  // A cart checkout's orders share one charge — close all of them,
+  // each restoring its own pre-dispute status.
+  const orders = await getOrdersByChargeId(chargeId);
+  if (orders.length === 0) return { handled: false, reason: "no-order" };
+  let target: OrderStatus | null = null;
+  for (const order of orders) {
+    const orderTarget = orderStatusForDisputeClosed(dispute.status, order.statusBeforeDispute);
+    if (!orderTarget) continue;
+    target = orderTarget;
+    if (order.status === "disputed") await updateOrderStatus(order.id, orderTarget, { refundRequested: orderTarget === "refunded" ? false : undefined });
+  }
   if (!target) return { handled: false, reason: "not-a-close" };
-  if (order.status === "disputed") await updateOrderStatus(order.id, target, { refundRequested: target === "refunded" ? false : undefined });
-  await recordPaymentEvent({ orderId: order.id, type: "dispute_closed", stripeEventId: event.id, amountCents: dispute.amount });
+  await recordPaymentEvent({ orderId: orders[0].id, type: "dispute_closed", stripeEventId: event.id, amountCents: dispute.amount });
   return { handled: true };
 }
 

@@ -51,6 +51,14 @@ export type CheckoutInput = {
   dropClaimId?: string;
   /** A coupon code for the listing seller (slice 15, fixed-price only). */
   couponCode?: string | null;
+  /**
+   * Cart checkout (Dec 25): several listings from ONE seller, paid
+   * in a single Checkout Session. When given (2+ ids) the multi
+   * branch below runs instead of the single-listing path; a single
+   * id here behaves exactly like listingId. Drops and coupons never
+   * ride a multi checkout — one listing at a time for those.
+   */
+  listingIds?: string[];
 };
 
 export type CheckoutSession = { id: string; url: string | null };
@@ -78,7 +86,7 @@ export type CheckoutDeps = {
 };
 
 export type CheckoutResult =
-  | { ok: true; url: string; orderId: string; testMode: boolean; amountCents: number; discountCents?: number; couponCode?: string | null }
+  | { ok: true; url: string; orderId: string; orderIds?: string[]; testMode: boolean; amountCents: number; discountCents?: number; couponCode?: string | null }
   | { ok: false; status: number; error: string; unconfigured?: boolean; sellerNotified?: boolean };
 
 const defaultDeps: Required<CheckoutDeps> = {
@@ -110,9 +118,166 @@ export function checkoutAmountCents(listing: PublicListing): number | null {
   return listing.priceCents * listing.quantity;
 }
 
+/** The Checkout line-item description, shared by the single and multi paths so the two can never drift. */
+function checkoutLineDescription(listing: PublicListing, testMode: boolean): string {
+  const soldBy = `sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`;
+  if (listing.productType === "card") {
+    return `${listing.kind === "graded" ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw")} · ${soldBy}`;
+  }
+  return `${fulfillmentForProductType(listing.productType).buyerLine} · ${soldBy}`;
+}
+
+/**
+ * Cart checkout (Dec 25): several fixed-price listings from ONE
+ * seller in a single Checkout Session — one destination, one 2% fee
+ * on the session total, N orders sharing the session id. The single
+ * path below is untouched; this branch returns before it.
+ *
+ * Money movement is unchanged: the same destination charge, the
+ * same application fee, the same webhook flip — the funds hold is
+ * still NOT enforced in code (destination charges pay the seller
+ * immediately), and a true hold is a separate design tied to the
+ * pending chargeback/dispute design.
+ */
+async function createMultiCheckoutSession(
+  input: CheckoutInput,
+  listingIds: string[],
+  testMode: boolean,
+  deps: Required<CheckoutDeps>,
+): Promise<CheckoutResult> {
+  // Drops and coupons check out one listing at a time.
+  if (input.dropClaimId) return { ok: false, status: 400, error: "Drop claims check out one listing at a time." };
+  if (input.couponCode) return { ok: false, status: 400, error: "Coupons apply to one listing at a time — check out a single listing to use one." };
+  // Load and validate every listing first: nothing is reserved until
+  // all of them are known good, so a bad line never locks the good ones.
+  const listings: PublicListing[] = [];
+  for (const id of listingIds) {
+    const listing = await deps.getListingFn(id);
+    if (!listing) return { ok: false, status: 404, error: "No listing like that." };
+    listings.push(listing);
+  }
+  // One session supports ONE destination: a single seller, or 400.
+  const sellerIds = [...new Set(listings.map((listing) => listing.sellerId))];
+  if (sellerIds.length > 1) return { ok: false, status: 400, error: "Those listings have different sellers — check out one seller at a time." };
+  const sellerId = listings[0].sellerId;
+  const items: { listing: PublicListing; amountCents: number; fee: { feeCents: number; sellerReceivesCents: number } }[] = [];
+  for (const listing of listings) {
+    if (listing.sellerId === input.buyerId) return { ok: false, status: 400, error: "That’s your own listing." };
+    if (listing.listingType === "auction") return { ok: false, status: 400, error: "Auctions check out one at a time — pay for the winning bid from the listing." };
+    const priceCents = listing.priceCents;
+    if (priceCents === null) return { ok: false, status: 409, error: "This listing has no price yet — make an offer and ask the seller instead." };
+    const dropError = dropCheckoutWithoutClaimError(await deps.getDropInfoFn(listing.id));
+    if (dropError) return { ok: false, status: 409, error: dropError };
+    if (listing.status !== "active" && listing.status !== "reserved") {
+      return { ok: false, status: 409, error: "That listing isn’t for sale right now." };
+    }
+    const amountCents = priceCents * listing.quantity;
+    items.push({ listing, amountCents, fee: deps.computeFeeFn({ finalCents: amountCents, buyerId: input.buyerId, sellerId }) });
+  }
+  // The seller must be payable (soft gate): without a ready Connect
+  // account there is nowhere for the destination charge to go.
+  let connect = await deps.getConnectAccountFn(sellerId);
+  if (!connect || connect.onboardingStatus !== "ready") {
+    connect = await deps.refreshConnectAccountFn(sellerId);
+  }
+  if (!connect || connect.onboardingStatus !== "ready") {
+    return { ok: false, status: 409, error: "The seller hasn’t finished payout setup yet, so this card can’t be paid for right now. Check back soon." };
+  }
+  // One 2% fee on the SESSION total (fees.ts — never recomputed
+  // here); each order still records its own 2% of its own amount, so
+  // the per-order rows add up to within a cent of the session fee.
+  const amountCents = items.reduce((sum, entry) => sum + entry.amountCents, 0);
+  const fee = deps.computeFeeFn({ finalCents: amountCents, buyerId: input.buyerId, sellerId });
+  // Reserve every listing; a failure anywhere releases the ones
+  // already held, so a half-reserved cart never strands a listing.
+  const reserved: PublicListing[] = [];
+  for (const entry of items) {
+    if (!(await deps.reserveListingFn(entry.listing.id, input.buyerId))) {
+      for (const held of reserved) await deps.releaseReservationFn(held.id, input.buyerId).catch(() => undefined);
+      return { ok: false, status: 409, error: "Someone else is paying for one of those listings right now." };
+    }
+    reserved.push(entry.listing);
+  }
+  let session: CheckoutSession;
+  try {
+    const customerId = await deps.getOrCreateStripeCustomerFn(input.buyerId);
+    session = await deps.createStripeSessionFn({
+      mode: "payment",
+      ...(customerId ? { customer: customerId } : {}),
+      line_items: items.map((entry) => ({
+        price_data: {
+          currency: entry.listing.currency.toLowerCase(),
+          product_data: {
+            name: listingDisplayTitle(entry.listing),
+            description: checkoutLineDescription(entry.listing, testMode),
+          },
+          // One line per listing, quantity 1: the unit amount already
+          // covers the listing's copies (price × quantity).
+          unit_amount: entry.amountCents,
+        },
+        quantity: 1,
+      })),
+      payment_intent_data: {
+        application_fee_amount: fee.feeCents,
+        transfer_data: { destination: connect.stripeAccountId },
+      },
+      metadata: {
+        listingId: listings[0].id,
+        buyerId: input.buyerId,
+        sellerId,
+        auction: "false",
+        feeCents: String(fee.feeCents),
+        // The webhook's fallback (order missing) rebuilds one order
+        // per listing from this — the per-listing amounts, not the
+        // session total, so each order carries its own price + fee.
+        cartItems: JSON.stringify(
+          items.map((entry) => ({ listingId: entry.listing.id, amountCents: entry.amountCents, feeCents: entry.fee.feeCents, sellerReceivesCents: entry.fee.sellerReceivesCents })),
+        ),
+      },
+      success_url: input.successUrl ?? `${input.origin}/cart?checkout=success`,
+      cancel_url: input.cancelUrl ?? `${input.origin}/cart?checkout=cancelled`,
+    });
+    if (!session.url) throw new Error("Stripe returned a Checkout Session with no URL.");
+  } catch (error) {
+    for (const held of reserved) await deps.releaseReservationFn(held.id, input.buyerId).catch(() => undefined);
+    throw error;
+  }
+  // N orders sharing the session id — one per listing, each with its
+  // own 2% fee (migration 054: the session id is unique per
+  // (session, listing), not per session alone). A null anywhere means
+  // the orders table isn't there — or 054 isn't applied yet — so the
+  // reservations release and the buyer gets the setup error, never a
+  // half-created cart.
+  const orderIds: string[] = [];
+  for (const entry of items) {
+    const orderId = await deps.createOrderFn({
+      listingId: entry.listing.id,
+      buyerId: input.buyerId,
+      buyerName: input.buyerName,
+      sellerId,
+      finalCents: entry.amountCents,
+      feeCents: entry.fee.feeCents,
+      sellerReceivesCents: entry.fee.sellerReceivesCents,
+      stripeCheckoutSessionId: session.id,
+      dropClaimId: null,
+    });
+    if (!orderId) {
+      for (const held of reserved) await deps.releaseReservationFn(held.id, input.buyerId).catch(() => undefined);
+      return {
+        ok: false,
+        status: 503,
+        error: "Payments aren’t set up yet. Apply db/migrations/009_payments.sql and db/migrations/054_cart_multi_order_sessions.sql in the Neon SQL Editor, then redeploy.",
+        unconfigured: true,
+      };
+    }
+    orderIds.push(orderId);
+  }
+  return { ok: true, url: session.url, orderId: orderIds[0], orderIds, testMode, amountCents };
+}
+
 export async function createCheckoutSession(input: CheckoutInput, depsInput: CheckoutDeps = {}): Promise<CheckoutResult> {
   const deps = { ...defaultDeps, ...depsInput };
-  if (!input.listingId) return { ok: false, status: 400, error: "Pick a listing first." };
+  if (!input.listingId && !(input.listingIds?.length)) return { ok: false, status: 400, error: "Pick a listing first." };
   const status = deps.stripeStatusFn();
   if (status === "unconfigured" || status === "mismatched") {
     return {
@@ -123,7 +288,12 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
     };
   }
   const testMode = status === "test";
-  const listing = await deps.getListingFn(input.listingId);
+  // Cart checkout (Dec 25): 2+ listings from one seller take the
+  // multi branch above; a single id falls through to the path below,
+  // exactly as before.
+  const listingIds = input.listingIds?.length ? [...new Set(input.listingIds)] : [input.listingId];
+  if (listingIds.length > 1) return createMultiCheckoutSession(input, listingIds, testMode, deps);
+  const listing = await deps.getListingFn(listingIds[0]);
   if (!listing) return { ok: false, status: 404, error: "No listing like that." };
   if (listing.sellerId === input.buyerId) return { ok: false, status: 400, error: "That’s your own listing." };
   // Slice 17: whether the seller ever signed in decides whether a
@@ -296,10 +466,7 @@ export async function createCheckoutSession(input: CheckoutInput, depsInput: Che
   // a physical item ships like a card. Cards keep the grade/condition
   // line they already had.
   const name = listingDisplayTitle(listing);
-  const description =
-    listing.productType === "card"
-      ? `${listing.kind === "graded" ? `${listing.company} ${listing.grade}` : (listing.wear ?? "Raw")} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`
-      : `${fulfillmentForProductType(listing.productType).buyerLine} · sold by ${listing.sellerName} on Charsi${testMode ? " (test mode)" : ""}`;
+  const description = checkoutLineDescription(listing, testMode);
   let session: CheckoutSession;
   try {
     const customerId = await deps.getOrCreateStripeCustomerFn(input.buyerId);
