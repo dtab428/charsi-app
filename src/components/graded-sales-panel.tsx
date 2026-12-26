@@ -56,14 +56,31 @@ export function GradedSalesPanel({
   const key = printKey(cardId, printSlug ?? "normal");
   const [sales, setSales] = useState<PriceSaleRow[] | null>(null);
   const [summary, setSummary] = useState<CompSummary | null>(null);
+  const [refreshQueued, setRefreshQueued] = useState(false);
 
   useEffect(() => {
     let live = true;
+    setRefreshQueued(false);
     void fetchGradedSales(key, scope).then(({ rows, summary: nextSummary }) => {
       if (!live) return;
       setSales(rows);
       setSummary(nextSummary);
     });
+    // Slice 3a: ask for a fresh check in parallel, fire-and-forget —
+    // never awaited for render, failures swallowed. Stored rows are
+    // the display either way; the poll drains the queue within
+    // ~15 minutes and the rows appear on the next view. When the ask
+    // queues, the empty state says a check is in flight.
+    void fetch("/api/sales/ondemand", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ printKey: key, scope, source: "card-page" }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: unknown) => {
+        if (live && (payload as { status?: unknown } | null)?.status === "queued") setRefreshQueued(true);
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -76,5 +93,5 @@ export function GradedSalesPanel({
       </section>
     );
   }
-  return <ListingSalesView scope={scope} summary={summary} sales={sales} priceCents={null} ebayHref={ebayHref ?? null} />;
+  return <ListingSalesView scope={scope} summary={summary} sales={sales} priceCents={null} ebayHref={ebayHref ?? null} refreshQueued={refreshQueued} />;
 }
