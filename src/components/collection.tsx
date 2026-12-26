@@ -84,20 +84,40 @@ export function gradedCompKey(entry: Entry): string | null {
  * (Dan Dec 25 ~04:46am — no "no free feed" dead end). Null while the
  * comp fetch hasn't settled, so the no-data state never flashes
  * before the fetch lands, and for entries with no company/grade.
+ *
+ * The visible text is compact — a number first. When the number alone
+ * isn't the whole story, `tooltip` carries the confidence explanation
+ * one tap/hover away (Dan Dec 25 ~8:54pm): when recorded sales
+ * disagree too much for a comp estimate, the line shows just the range
+ * and the reason lives in the tooltip. The "No sales recorded yet."
+ * line is untouched by that change — it stays short inline text.
  */
-export function gradedValueLine(entry: Entry, comp: GradedComp | undefined, loaded: boolean): string | null {
+export type GradedValueLine = {
+  /** The compact visible text — a number first. */
+  text: string;
+  /** Confidence explanation for the tooltip, when the number alone isn't the whole story. */
+  tooltip?: string;
+  /** Accessible label for the tooltip trigger. */
+  tooltipLabel?: string;
+};
+
+export function gradedValueLine(entry: Entry, comp: GradedComp | undefined, loaded: boolean): GradedValueLine | null {
   if (entry.kind !== "graded" || !entry.company || !entry.grade || !loaded) return null;
   if (comp && comp.medianCents != null) {
-    return `${entry.company} ${entry.grade} comp ${money(comp.medianCents / 100, "USD")} each · ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}${comp.thinMarket ? " · Thin market — few recent sales" : ""}`;
+    return { text: `${entry.company} ${entry.grade} comp ${money(comp.medianCents / 100, "USD")} each · ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}${comp.thinMarket ? " · Thin market — few recent sales" : ""}` };
   }
   if (comp?.estimateHidden) {
     const range =
       comp.lowCents != null && comp.highCents != null
-        ? ` — ${money(comp.lowCents / 100, "USD")}–${money(comp.highCents / 100, "USD")} across ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}`
-        : "";
-    return `Recorded sales disagree too much for a comp estimate${range}.`;
+        ? `${money(comp.lowCents / 100, "USD")}–${money(comp.highCents / 100, "USD")}`
+        : null;
+    return {
+      text: range ?? "No comp estimate",
+      tooltip: `Recorded sales disagree too much for a comp estimate — ${comp.saleCount} sale${comp.saleCount === 1 ? "" : "s"}.`,
+      tooltipLabel: "Why no comp estimate?",
+    };
   }
-  if (comp && comp.saleCount === 0) return NO_RECORDED_SALES_HEADING;
+  if (comp && comp.saleCount === 0) return { text: NO_RECORDED_SALES_HEADING };
   return null;
 }
 
@@ -299,8 +319,14 @@ function Tile({ entry, value, comp, compsLoaded, onQuantity, onRemove, onSaved, 
         {entry.kind === "graded" ? (
           gradedLine ? (
             <p className="mt-2 text-sm leading-relaxed text-[#b3a694]">
-              {gradedLine}
-              {gradedLine === NO_RECORDED_SALES_HEADING ? (
+              {gradedLine.text}
+              {gradedLine.tooltip ? (
+                <>
+                  {" "}
+                  <Tooltip label={gradedLine.tooltipLabel ?? "About this value"}>{gradedLine.tooltip}</Tooltip>
+                </>
+              ) : null}
+              {gradedLine.text === NO_RECORDED_SALES_HEADING ? (
                 <>
                   {" "}
                   <Tooltip label="Why no sales yet?">{NO_RECORDED_SALES_BODY}</Tooltip>
